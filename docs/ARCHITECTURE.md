@@ -60,6 +60,10 @@ book stays current while pricing is busy, and the hop is paid per conflated upda
 
 These are expectations to be measured (roadmap, PR7), not results.
 
+Exact replay can be recovered: record what the price stage actually read, after conflation. Replaying that stream gives the
+same quotes, provided configuration changes and time also arrive as recorded inputs. This answers "why did we show that
+client that price?" without giving up the second thread.
+
 ### Trap: a ring shared by one thread
 
 If the producer and consumer of a ring are on the same thread, the producer must never wait for space. `next()` on a full
