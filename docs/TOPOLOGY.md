@@ -1,0 +1,54 @@
+# Topology
+
+Where the processes run, and why. This is a representative design for a colocated FX pricing estate, not a description of
+any particular firm's.
+
+## Production picture
+
+```
+ vendors (each covers       landing host                                   pricing box 1
+ many LPs)                                                              ┌──────────────────────┐
+                        ┌────────────────────┐                          │ Media ─┬─ instance 1 │
+  vendor A ──session──▶ │ feed handler A     │──┐                  ┌───▶ │ Driver └─ instance 2 │
+  vendor B ──session──▶ │ feed handler B     │──┼──▶ multicast ────┤     └──────────────────────┘
+                        │ vendor → internal  │  │    (the switch   │       pricing box 2
+                        └─────────┬──────────┘──┘     copies)      │     ┌──────────────────────┐
+                                  │                                └───▶ │ Media ─┬─ instance 3 │
+                              archive (records)                          │ Driver └─ instance 4 │
+                                                                         └──────────────────────┘
+```
+
+## Decisions and why
+
+| Decision | Why | What it costs |
+|---|---|---|
+| One session per vendor, plus a standby, at a landing point | Sessions are limited and cost money; decode once | The feed handler needs failover |
+| Feed handler maps to our format | Vendor quirks stop at one place; instances never see them | One more process on the path |
+| Multicast on the internal network | One send however many boxes; no relay per host | Loss is possible, and recovery must be designed |
+| One Media Driver per box, shared | The stream is received once and read by every instance | The driver is a shared dependency |
+| Each instance owns a shard of pairs | Single writer per pair; scales out | A shard map to manage |
+
+A republishing feed handler on every pricing host would remove a network hop at the price of a vendor session and a
+decode per host. That is only worth it when single microseconds matter more than sessions.
+
+## Sharding
+
+- **Everyone receives everything** and drops what it does not own. Simple; every box pays network and read cost.
+- **A multicast group per shard.** Unwanted data never arrives; moving a pair between shards is harder.
+
+We start with the first. Two traps either way:
+- Traffic is very uneven. EURUSD is far busier than most pairs, so balance shards by message rate, not pair count.
+- A synthetic cross is priced from two legs, so the instance that prices it needs both.
+
+## On one machine
+
+| Production | Here |
+|---|---|
+| Vendor's network | `VendorSimMain`, its own process and Media Driver, UDP to `localhost:40001` |
+| Feed handler host | A process of its own (PR3) |
+| Multicast | Aeron multi-destination cast over UDP (macOS multicast on loopback is awkward) |
+| Pricing boxes | Separate processes, one shard each (PR7) |
+
+## Inside a pricing instance
+
+See [ARCHITECTURE.md](ARCHITECTURE.md).

@@ -1,74 +1,49 @@
 # Architecture
 
-This describes the pricing engine we are building, not only what exists today. See the roadmap for progress.
+The design we are building, not only what exists today (see the roadmap). Where processes run is in
+[TOPOLOGY.md](TOPOLOGY.md).
 
-## The pipeline
+## A pricing instance
 
 ```
- simulated LP feed            pricing engine                                   consumers
-┌─────────────────┐     ┌───────────┐  ring  ┌─────────┐  ring  ┌──────────┐     ┌───────┐
-│ VendorFeedAgent │────▶│ Normalise │───────▶│ Cleanse │───────▶│ Conflate │     │       │
-└─────────────────┘ SBE └───────────┘        └─────────┘        └────┬─────┘     │       │
-                   over                                   latest book per pair   │       │
-                   Aeron                                     + changed pairs     │       │
-                                                                ┌────▼─────┐     │       │
-                                                                │  Price   │────▶│ quotes│
-                                                                └──────────┘ SBE └───────┘
+ internal market data     thread A: ingress                 conflating ring              thread B: pricing
+ ───────────────────▶  decode → shard filter → cleanse ──▶ latest book per pair ──▶  skew → tiers → throttle ──▶ client
+        (SBE)                       (plain method calls)    + "pair changed"              (plain method calls)   quotes
 ```
 
-| Stage     | One job                                                              |
-|-----------|----------------------------------------------------------------------|
-| Normalise | Decode the vendor's message into our internal tick event             |
-| Cleanse   | Reject prices that fail sanity checks                                |
-| Conflate  | Keep only the latest book per currency pair, and note what changed   |
-| Price     | Apply house configuration (skew, markup, throttle) per client tier   |
+A background thread reads counters and does everything else that must stay off the two critical threads.
 
 ## Stages are not threads
 
-Two decisions that are easy to blur together:
+Splitting logic into small stages and deciding which thread runs them are separate decisions. Stages are plain classes.
+Threads are assigned to Agrona `Agent`s (a `doWork()` that does a bounded amount of work and returns), as Aeron's own
+Media Driver does with `ThreadingMode`.
 
-1. **How the logic is split into stages.** Thin stages give small hot methods, a small working set each, an explicit
-   contract between neighbours, and tests that need no threads.
-2. **Which thread runs each stage.** This is configuration.
+| Topology | Threads | Use |
+|---|---|---|
+| `SPLIT` (default) | ingress and pricing each have one | Ingress keeps draining while pricing is busy |
+| `SINGLE` | both agents share one | Deterministic replay tests |
 
-Each stage is an Agrona `Agent` (a `doWork()` that does a bounded amount of work and returns). It reads from its input
-ring and writes to the next one. Because a stage never blocks and never owns a thread, we can schedule it anywhere.
+A queue appears only where the event rate changes. Between decode and cleanse, one tick in is one tick out, so a hop would
+cost a cache-line transfer and buy nothing.
 
-Aeron's own Media Driver works this way. Its conductor, sender and receiver are agents, and `ThreadingMode` decides
-whether they get three threads or share one.
+## The conflating ring (PR4)
 
-| Topology              | Threads                                  | What it shows                            |
-|-----------------------|------------------------------------------|------------------------------------------|
-| `SINGLE_CRITICAL`     | 1 critical + 1 background (default)      | No cross-core traffic, deterministic     |
-| `SPLIT_AT_CONFLATION` | 2 critical + 1 background                | Ingest keeps up while pricing is busy    |
-| `DEDICATED`           | 1 per stage + 1 background               | The cost of hops that buy nothing        |
+The Disruptor does not conflate: it never overwrites an unread slot. Neither it nor Agrona ships a keyed conflating
+buffer, so we build one:
 
-The **background thread** does everything that must stay off the critical path: reading counters, logging, admin.
+- `LatestBookStore`: one pre-allocated book per pair, guarded by a sequence lock so a reader never sees half a write.
+- A ring carrying only pair indexes, and a `pending` flag per pair.
+- **Writer:** update the book; publish the pair only if it was not already pending.
+- **Reader:** clear `pending` *first*, then read the book, so a write that lands afterwards announces itself again.
 
-### Why one critical thread by default
+Each pair is in the ring at most once, so a ring with at least as many slots as pairs can never be full.
 
-- Handing data to another core costs a cache-line transfer, typically tens to hundreds of nanoseconds. On one thread the
-  event a stage has just written is still in L1 cache for the next stage.
-- Replaying the same input gives the same output, provided conflation and throttling are driven by the input rather than
-  by wall-clock time.
+## Determinism
 
-### When a second thread earns its cost
-
-At the conflation boundary the event rate changes: many ticks become few price updates. With a thread on each side, the
-book stays current while pricing is busy, and the hop is paid per conflated update instead of per tick. The price is that
-*which* ticks get conflated now depends on timing, so replay is no longer exact.
-
-These are expectations to be measured (roadmap, PR7), not results.
-
-Exact replay can be recovered: record what the price stage actually read, after conflation. Replaying that stream gives the
-same quotes, provided configuration changes and time also arrive as recorded inputs. This answers "why did we show that
-client that price?" without giving up the second thread.
-
-### Trap: a ring shared by one thread
-
-If the producer and consumer of a ring are on the same thread, the producer must never wait for space. `next()` on a full
-`RingBuffer` spins until the consumer frees a slot, and that consumer cannot run: a self-deadlock. Use `tryNext()` and
-decide what a full ring means (drop and count, or stop reading input until there is room).
+With two threads, *which* ticks get conflated depends on timing, so replaying the market data does not reproduce the
+quotes exactly. Recording what the pricing thread actually read restores it, provided configuration changes and time also
+arrive as recorded inputs.
 
 ## Bad input on the hot path
 
@@ -79,13 +54,14 @@ Agrona `AtomicCounter`, and drop. Exceptions stay for programming errors, with a
 
 ## Roadmap
 
-| PR | Slice                                                  |
-|----|--------------------------------------------------------|
-| 0  | Build groundwork and these docs                        |
-| 1  | SBE message schema and code generation                 |
-| 2  | Simulated vendor feed                                  |
-| 3  | Stage framework and the normalise stage                |
-| 4  | Cleanse, conflate and price stages (no-op), quote store |
-| 5  | House configuration and real pricing                   |
-| 6  | Runnable vertical slice and archive replay             |
-| 7  | Topology benchmark                                     |
+| PR | Slice | State |
+|----|-------|-------|
+| 0 | Build groundwork | merged |
+| 1 | SBE schema and vendor quote codec | merged |
+| 2 | Topology and simulated vendor feed | in review |
+| 3 | Feed handler: vendor format to internal | |
+| 4 | Ingress thread and conflating ring | |
+| 5 | Pricing thread, quote store, counters | |
+| 6 | House configuration and real pricing | |
+| 7 | Run the whole topology, archive replay | |
+| 8 | Latency and staleness benchmark | |
