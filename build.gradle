@@ -1,6 +1,6 @@
 plugins {
     id 'java'
-    id 'com.github.johnrengelman.shadow' version '8.1.1'
+    id 'com.gradleup.shadow' version '9.6.1'
 }
 
 group = 'org.starquake'
@@ -10,35 +10,33 @@ repositories {
     mavenCentral()
 }
 
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
 dependencies {
     implementation 'io.aeron:aeron-client:1.46.7'
     implementation 'io.aeron:aeron-archive:1.46.7'
     implementation 'io.aeron:aeron-driver:1.46.7'
-    testImplementation platform('org.junit:junit-bom:5.10.0')
-    testImplementation 'org.junit.jupiter:junit-jupiter'
+    implementation 'com.lmax:disruptor:4.0.0'
 
+    testImplementation platform('org.junit:junit-bom:5.14.5')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
 shadowJar {
-    // Optional: customize the base name of the jar
     archiveBaseName.set('aeron-app')
     manifest {
-        attributes(
-            'Main-Class': 'org.starquake.HorizonArchive'
-        )
-    }
-
-    // Optional: if you need to relocate any dependencies to avoid conflicts
-    // relocate 'com.google.common', 'shadow.com.google.common'
-
-    // Ensure the manifest has the correct attributes
-    manifest {
-        attributes(
-                'Main-Class': 'org.starquake.driver.AeronDriver'  // This can be any of your main classes since we'll override in Docker
-        )
+        // Default only: docker-compose picks each service's main class explicitly with -cp.
+        attributes('Main-Class': 'org.starquake.archive.HorizonArchive')
     }
 }
 
 test {
     useJUnitPlatform()
+    // Aeron and Agrona reach into JDK internals for off-heap memory access.
+    jvmArgs '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED'
 }
