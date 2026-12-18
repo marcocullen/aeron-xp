@@ -1,4 +1,4 @@
-FROM amazoncorretto:23-jdk
+FROM amazoncorretto:25-jdk
 
 RUN yum update -y && \
     yum install -y procps && \

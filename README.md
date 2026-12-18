@@ -2,6 +2,8 @@
 
 This project demonstrates Aeron's archive messaging pattern, where publishers and consumers communicate through an Aeron Archive service. Each component runs as an isolated node with its own Media Driver, communicating over UDP to simulate real-world distributed systems.
 
+It is growing into a low-latency FX pricing pipeline: see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/GLOSSARY.md](docs/GLOSSARY.md).
+
 ## Architecture Overview
 Each Aeron entity runs on a dedicated host with its own Media Driver, with the Archive service mediating communication:
 
@@ -205,9 +207,9 @@ src/
 ```
 
 ## Prerequisites
-- Java 23 (Amazon Corretto)
+- Java 25
 - Docker
-- Gradle
+- Gradle (via the included wrapper)
 
 ## Building
 ```bash
