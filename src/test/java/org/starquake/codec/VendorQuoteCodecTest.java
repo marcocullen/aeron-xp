@@ -77,6 +77,20 @@ class VendorQuoteCodecTest {
     }
 
     @Test
+    void leavesTheTargetUntouchedWhenTheWireLadderIsTooDeep() {
+        VendorQuoteEncoder encoder = new VendorQuoteEncoder();
+        encoder.wrapAndApplyHeader(buffer, 0, new MessageHeaderEncoder()).quoteId(99);
+        VendorQuoteEncoder.LevelsEncoder levels = encoder.levelsCount(LadderQuote.MAX_LEVELS + 1);
+        for (int i = 0; i <= LadderQuote.MAX_LEVELS; i++) {
+            levels.next().volume(1).bid(1).ask(2);
+        }
+        LadderQuote target = quote(2);
+
+        assertThrows(IllegalArgumentException.class, () -> codec.decode(buffer, 0, target));
+        assertSameQuote(quote(2), target);
+    }
+
+    @Test
     void allocatesNothingPerMessageOnceWarm() {
         ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
         LadderQuote sent = quote(4);
