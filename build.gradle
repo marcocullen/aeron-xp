@@ -34,7 +34,8 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
-def sbeSchema = file('src/main/resources/sbe/pricing-schema.xml')
+// Two schemas on purpose: the vendor's wire format is external, ours is internal.
+def sbeSchemas = files('src/main/resources/sbe/pricing-schema.xml', 'src/main/resources/sbe/vendor-schema.xml')
 def sbeOutput = layout.buildDirectory.dir('generated/sources/sbe')
 
 def generateSbe = tasks.register('generateSbe', JavaExec) {
@@ -44,8 +45,8 @@ def generateSbe = tasks.register('generateSbe', JavaExec) {
     systemProperty 'sbe.output.dir', sbeOutput.get().asFile.absolutePath
     systemProperty 'sbe.target.language', 'Java'
     jvmArgs '--add-opens', 'java.base/jdk.internal.misc=ALL-UNNAMED'
-    args sbeSchema.absolutePath
-    inputs.file sbeSchema
+    args sbeSchemas.collect { it.absolutePath }
+    inputs.files sbeSchemas
     outputs.dir sbeOutput
 }
 
@@ -57,6 +58,14 @@ shadowJar {
         // Default only: docker-compose picks each service's main class explicitly with -cp.
         attributes('Main-Class': 'org.starquake.archive.HorizonArchive')
     }
+}
+
+tasks.register('vendorSim', JavaExec) {
+    group = 'application'
+    description = 'Runs the simulated vendor feed. Optional: --args="<messagesPerSecond>"'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'org.starquake.vendor.VendorSimMain'
+    jvmArgs '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED'
 }
 
 test {
