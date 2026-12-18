@@ -48,7 +48,7 @@ arrive as recorded inputs.
 ## Bad input on the hot path
 
 A malformed vendor message is expected data, not an exceptional event. Building an exception captures a stack trace and
-allocates, so a burst of bad messages would slow down the good ones. From the normalise stage on: check, count with an
+allocates, so a burst of bad messages would slow down the good ones. From the feed handler on: check, count with an
 Agrona `AtomicCounter`, and drop. Exceptions stay for programming errors, with a `CountedErrorHandler` around
 `DistinctErrorLog` as the safety net. `VendorQuoteCodec.decode` still throws today and changes in PR3.
 
