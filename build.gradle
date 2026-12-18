@@ -16,7 +16,14 @@ java {
     }
 }
 
+// The SBE code generator is a build tool, so it gets its own classpath and stays out of the application's.
+configurations {
+    sbeTool
+}
+
 dependencies {
+    sbeTool 'uk.co.real-logic:sbe-tool:1.33.2'
+
     implementation 'io.aeron:aeron-client:1.46.7'
     implementation 'io.aeron:aeron-archive:1.46.7'
     implementation 'io.aeron:aeron-driver:1.46.7'
@@ -26,6 +33,23 @@ dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
+
+def sbeSchema = file('src/main/resources/sbe/pricing-schema.xml')
+def sbeOutput = layout.buildDirectory.dir('generated/sources/sbe')
+
+def generateSbe = tasks.register('generateSbe', JavaExec) {
+    description = 'Generates Java flyweights from the SBE schema.'
+    classpath = configurations.sbeTool
+    mainClass = 'uk.co.real_logic.sbe.SbeTool'
+    systemProperty 'sbe.output.dir', sbeOutput.get().asFile.absolutePath
+    systemProperty 'sbe.target.language', 'Java'
+    jvmArgs '--add-opens', 'java.base/jdk.internal.misc=ALL-UNNAMED'
+    args sbeSchema.absolutePath
+    inputs.file sbeSchema
+    outputs.dir sbeOutput
+}
+
+sourceSets.main.java.srcDir(generateSbe)
 
 shadowJar {
     archiveBaseName.set('aeron-app')
