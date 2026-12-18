@@ -70,6 +70,13 @@ If the producer and consumer of a ring are on the same thread, the producer must
 `RingBuffer` spins until the consumer frees a slot, and that consumer cannot run: a self-deadlock. Use `tryNext()` and
 decide what a full ring means (drop and count, or stop reading input until there is room).
 
+## Bad input on the hot path
+
+A malformed vendor message is expected data, not an exceptional event. Building an exception captures a stack trace and
+allocates, so a burst of bad messages would slow down the good ones. From the normalise stage on: check, count with an
+Agrona `AtomicCounter`, and drop. Exceptions stay for programming errors, with a `CountedErrorHandler` around
+`DistinctErrorLog` as the safety net. `VendorQuoteCodec.decode` still throws today and changes in PR3.
+
 ## Roadmap
 
 | PR | Slice                                                  |
