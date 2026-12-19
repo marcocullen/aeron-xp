@@ -36,7 +36,12 @@ decode per host. That is only worth it when single microseconds matter more than
 - **Everyone receives everything** and drops what it does not own. Simple; every box pays network and read cost.
 - **A multicast group per shard.** Unwanted data never arrives; moving a pair between shards is harder.
 
-We start with the first. Two traps either way:
+We start with the first.
+
+**Shard by pair, never by vendor.** Each vendor session has its own feed handler, and an instance subscribes to all of
+them. Pricing a pair needs every source for it; splitting by vendor would scatter those sources across instances.
+
+Two traps either way:
 - Traffic is very uneven. EURUSD is far busier than most pairs, so balance shards by message rate, not pair count.
 - A synthetic cross is priced from two legs, so the instance that prices it needs both.
 

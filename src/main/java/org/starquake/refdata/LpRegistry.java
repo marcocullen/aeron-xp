@@ -11,15 +11,22 @@ public final class LpRegistry {
     public static final LpRegistry DEFAULT = new LpRegistry(List.of("LPAA", "LPBB", "LPCC"));
 
     private final Int2IntHashMap ids = new Int2IntHashMap(UNKNOWN);
+    private final int maxLpId;
 
     public LpRegistry(List<String> codes) {
         for (int i = 0; i < codes.size(); i++) {
             ids.put(key(codes.get(i)), i + 1);
         }
+        maxLpId = codes.size();
     }
 
     public int lpId(int key) {
         return ids.get(key);
+    }
+
+    /** Every id is between 1 and this, so a reader can reject one that is not. */
+    public int maxLpId() {
+        return maxLpId;
     }
 
     /** Appends one byte to a key: start from 0 and add the code's bytes in order. */

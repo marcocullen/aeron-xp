@@ -5,16 +5,16 @@ import org.starquake.vendor.sbe.MessageHeaderEncoder;
 import org.starquake.vendor.sbe.VendorTickEncoder;
 
 /** Builds vendor ticks for tests. Band i has size (i + 1) million and prices one step either side of the last. */
-final class Ticks {
-    long sequence = 5;
-    String symbol = "EURUSD";
-    String lp = "LPBB";
-    int exponent = -5;
-    long bid = 108_498;
-    long ask = 108_502;
-    int bands = 2;
+public final class Ticks {
+    public long sequence = 5;
+    public String symbol = "EURUSD";
+    public String lp = "LPBB";
+    public int exponent = -5;
+    public long bid = 108_498;
+    public long ask = 108_502;
+    public int bands = 2;
 
-    int encode(MutableDirectBuffer buffer) {
+    public int encode(MutableDirectBuffer buffer) {
         VendorTickEncoder tick = new VendorTickEncoder();
         tick.wrapAndApplyHeader(buffer, 0, new MessageHeaderEncoder())
                 .sequence(sequence)

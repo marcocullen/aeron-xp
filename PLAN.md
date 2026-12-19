@@ -12,29 +12,30 @@ Status: done (#2)
 Status: done (#3)
 
 ## PR3: Feed handler (`org.starquake.feed`)
-Status: in review
+Status: done (#4)
 - `VendorMapper`: vendor `VendorTick` → internal `VendorQuote`; symbol → pairId via `PairRegistry`; rescale mantissa × 10^exponent to 1e-8 units. Unknown symbol or bad price → counted reject.
 - `VendorQuoteCodec.decode` returns a reject reason instead of throwing, and checks `schemaId`.
 - `FeedHandlerAgent` + `FeedHandlerMain`: subscribe to the vendor stream, map, `tryClaim` into the internal publication (MDC). Never sleep on a failed publish: count and continue.
 - Tests: mapping table, rejects counted, end to end over IPC; first real UDP check against `VendorSimMain`.
 
 ## PR4: Pricing instance, ingress thread and conflating ring (`org.starquake.engine`)
-Status: pending
-- `ShardConfig` (instance id, owned pair ids); `IngressAgent`: decode → shard filter → `Cleanser` (no-op) → `LatestBookStore` write → publish to ring.
-- `LatestBookStore`: one pre-allocated `LadderQuote` per pair, per-slot seqlock.
-- Disruptor `RingBuffer<PairUpdated>` of pair indexes plus a per-pair `pending` flag. Writer publishes only if not already pending; reader clears `pending` first, then reads.
-- Tests: 1,000 ticks for one pair → one ring entry with the latest values; unowned pairs ignored and counted; ring never fills with every pair hot; concurrent stress test (no torn reads).
+Status: in review
+- `ShardConfig` (instance id, owned pair ids → dense slots); `IngressAgent` polls every feed handler stream: decode → shard filter → LP id, spot and level checks → `Cleanser` (no-op) → `CompositeBuilder` → `LatestBookStore` write → publish to ring.
+- `CompositeBuilder`: latest ladder per (feed, LP), private to ingress; composite is best bid/ask per volume band (full amount) with feed and LP ids.
+- `LatestBookStore`: one pre-allocated `CompositeBook` per pair, per-slot seqlock.
+- `ConflatingRing`: Disruptor ring of slots, sized 2 × pairs, plus a per-slot `pending` flag set and cleared with `getAndSet`. A throwing reader consumes its slot.
+- Tests only, no runnable main.
 
 ## PR5: Pricing thread, quote store, counters
 Status: pending
-- `PricingAgent` (EventPoller → read slot → `Pricer` pass-through → `ClientQuoteSink`); `InMemoryQuoteStore` (Agrona `Int2ObjectHashMap`); background `CountersReporter`.
+- `PricingAgent` (EventPoller → read slot → `Pricer` pass-through → `ClientQuoteSink`); `InMemoryQuoteStore` (Agrona `Int2ObjectHashMap`); background `CountersReporter`, including seqlock read retries.
 - Add `ClientQuote` message and `ClientTier` enum to `pricing-schema.xml`.
 - `Topology.SINGLE` / `SPLIT` assembly via `AgentRunner` and `CompositeAgent`.
 - Tests: end to end in both topologies; on output back-pressure the pair stays dirty and the latest price is sent next.
 
 ## PR6: House configuration and real pricing
 Status: pending
-- `PairConfig`, `PairConfigStore`; `Pricer`: mid → skew → per tier and band markup → round away from mid; per-pair throttle driven by input time, not wall clock.
+- `PairConfig`, `PairConfigStore`; `Pricer` reads the `CompositeBook`: mid → skew → per tier and band markup → round away from mid; per-pair throttle driven by input time, not wall clock.
 - Tests: table-driven pricing, rounding, throttle.
 
 ## PR7: Run the whole topology, archive replay
@@ -47,7 +48,7 @@ Status: pending
 - HdrHistogram tick-to-quote latency and staleness under burst, `SINGLE` vs `SPLIT`; archive write-rate sizing note. macOS numbers indicative only.
 
 ## Backlog
-Real cleanse rules, multi-LP composite book, A/B feed arbitration, per-shard multicast groups, Linux pinning, Docker multi-host, RFQ service.
+Real cleanse rules, LP quote expiry (stale LP removed from the composite), crossed composite rule, keep spot and forward books apart, A/B feed arbitration, per-shard multicast groups, Linux pinning, Docker multi-host, RFQ service.
 
 ## Notes
 
@@ -55,6 +56,9 @@ Real cleanse rules, multi-LP composite book, A/B feed arbitration, per-shard mul
 - Numbering shifted: topology doc joined PR2, the feed handler became PR3, and the run/replay and benchmark slices moved to PR7 and PR8.
 - No ring between every stage. Thread A (decode, filter, cleanse) and thread B (pricing) use plain method calls; the only queue is the conflating ring. `Topology` is just `SINGLE` and `SPLIT`.
 - Vendor → internal mapping happens once, in the feed handler, not in each pricing instance.
+- The multi-LP composite book moved from the backlog into PR4.
+- Shards are by pair, never by vendor.
+- The same LP on two vendor feeds is two separate prices, so ladders are keyed by feed and LP.
 - `ClientQuote` and `ClientTier` were deferred from PR1 to PR5.
 - Marco reads, reviews and is quizzed; Claude writes the code.
 
