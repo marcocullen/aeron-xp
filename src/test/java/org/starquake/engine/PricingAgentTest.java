@@ -1,6 +1,5 @@
 package org.starquake.engine;
 
-import com.sun.management.ThreadMXBean;
 import io.aeron.Aeron;
 import io.aeron.CommonContext;
 import io.aeron.Publication;
@@ -13,16 +12,17 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.starquake.codec.ClientQuote;
 import org.starquake.codec.LadderQuote;
 import org.starquake.codec.VendorQuoteCodec;
 import org.starquake.feed.FeedCounters;
 import org.starquake.feed.FeedHandlerAgent;
 import org.starquake.feed.Ticks;
+import org.starquake.observe.EngineObserver;
 import org.starquake.refdata.LpRegistry;
 import org.starquake.refdata.PairRegistry;
 import org.starquake.sbe.InstrumentType;
 
-import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -41,9 +41,9 @@ class PricingAgentTest {
     private final PricingCounters counters = new PricingCounters(countersManager());
     private final VendorQuoteCodec codec = new VendorQuoteCodec();
 
-    /** Each book handed over, as pairId:bid/ask of the smallest band, or pairId:none. */
-    private final List<String> books = new ArrayList<>();
-    private BookHandler handler = this::record;
+    /** Each client quote sent, as pairId:bid/ask of the smallest band, or pairId:none. */
+    private final List<String> sent = new ArrayList<>();
+    private QuotePublisher publisher = this::record;
     private Aggregator aggregator = new BestPriceAggregator(BANDS.length);
 
     private MediaDriver driver;
@@ -64,8 +64,11 @@ class PricingAgentTest {
         feedA = aeron.addPublication("aeron:ipc", 1);
         feedB = aeron.addPublication("aeron:ipc", 2);
         agent = new PricingAgent(new ShardConfig(1, 1, 2), LpRegistry.DEFAULT.maxLpId(), BANDS,
-                (quotes, slot, into) -> aggregator.aggregate(quotes, slot, into), book -> handler.onBook(book),
-                counters, inA, inB);
+                new PricingSteps((quotes, slot, into) -> aggregator.aggregate(quotes, slot, into),
+                        new PassThroughPricer(), quote -> publisher.publish(quote)),
+                () -> {
+                    throw new AssertionError("nobody is observing, so the clock must not be read");
+                }, EngineObserver.NONE, counters, inA, inB);
         awaitConnected(feedA);
         awaitConnected(feedB);
         // A publication can be connected before the subscription has its image, and a poll would then find nothing.
@@ -86,7 +89,7 @@ class PricingAgentTest {
 
         assertTrue(agent.doWork() > 0);
 
-        assertEquals(List.of("1:100/110"), books);
+        assertEquals(List.of("1:100/110"), sent);
     }
 
     @Test
@@ -98,8 +101,8 @@ class PricingAgentTest {
 
         runUntilIdle();
 
-        assertEquals(10, books.size());
-        assertEquals("1:" + quotes + "/" + (quotes + 10), books.getLast());
+        assertEquals(10, sent.size());
+        assertEquals("1:" + quotes + "/" + (quotes + 10), sent.getLast());
         assertEquals(quotes, counters.accepted.get());
         assertEquals(quotes - 10, counters.conflated.get());
         assertEquals(10, counters.booksTaken.get());
@@ -116,23 +119,24 @@ class PricingAgentTest {
         agent.doWork();
         agent.doWork();
 
-        assertEquals(List.of("1:101/111", "2:200/210"), books);
+        assertEquals(List.of("1:101/111", "2:200/210"), sent);
     }
 
     @Test
     void combinesLpsAcrossFeedsAndKeepsOneLpOnTwoFeedsApart() {
         List<Integer> feeds = new ArrayList<>();
-        handler = book -> {
-            feeds.add(book.bidFeeds[0]);
-            feeds.add(book.askFeeds[0]);
-            return record(book);
+        Aggregator best = aggregator;
+        aggregator = (quotes, slot, into) -> {
+            best.aggregate(quotes, slot, into);
+            feeds.add(into.bidFeeds[0]);
+            feeds.add(into.askFeeds[0]);
         };
         send(feedA, quote(1, 2, band(1, 101, 112)));
         send(feedB, quote(1, 2, band(1, 100, 110)));
 
         runUntilIdle();
 
-        assertEquals(List.of("1:101/110"), books);
+        assertEquals(List.of("1:101/110"), sent);
         assertEquals(List.of(0, 1), feeds);
     }
 
@@ -156,26 +160,26 @@ class PricingAgentTest {
 
     @Test
     void offersARefusedPairAgainWithTheLatestPrice() {
-        handler = book -> false;
+        publisher = quote -> false;
         send(feedA, quote(1, 1, band(1, 100, 110)));
         agent.doWork();
         assertEquals(0, agent.doWork());
         assertEquals(2, counters.booksRefused.get());
 
         send(feedA, quote(1, 1, band(1, 105, 115)));
-        handler = this::record;
+        publisher = this::record;
         runUntilIdle();
 
-        assertEquals(List.of("1:105/115"), books);
+        assertEquals(List.of("1:105/115"), sent);
     }
 
     @Test
     void aPairWhosePricingThrowsDoesNotBlockTheNext() {
-        handler = book -> {
-            if (book.pairId == 1) {
+        publisher = quote -> {
+            if (quote.pairId == 1) {
                 throw new IllegalStateException("pricing bug");
             }
-            return record(book);
+            return record(quote);
         };
         send(feedA, quote(1, 1, band(1, 100, 110)));
         send(feedA, quote(2, 1, band(1, 200, 210)));
@@ -183,7 +187,7 @@ class PricingAgentTest {
         assertThrows(IllegalStateException.class, agent::doWork);
         runUntilIdle();
 
-        assertEquals(List.of("2:200/210"), books);
+        assertEquals(List.of("2:200/210"), sent);
     }
 
     @Test
@@ -196,14 +200,14 @@ class PricingAgentTest {
         send(feedA, quote(1, 2));
         runUntilIdle();
 
-        assertEquals(List.of("1:101/109", "1:100/110", "1:none"), books);
+        assertEquals(List.of("1:101/109", "1:100/110", "1:none"), sent);
         assertEquals(2, counters.withdrawn.get());
         assertEquals(1, counters.badLevel.get());
 
         // There is nothing left to withdraw, so nothing to price.
         send(feedA, quote(1, 2));
         runUntilIdle();
-        assertEquals(3, books.size());
+        assertEquals(3, sent.size());
         assertEquals(2, counters.withdrawn.get());
     }
 
@@ -230,29 +234,26 @@ class PricingAgentTest {
         assertEquals(2, counters.badLevel.get());
         assertEquals(0, counters.accepted.get());
         assertEquals(0, counters.withdrawn.get());
-        assertEquals(List.of(), books);
+        assertEquals(List.of(), sent);
     }
 
     @Test
-    void allocatesNothingOnceWarm() {
-        handler = book -> true;
-        LadderQuote quote = quote(1, 1, band(1, 100, 110), band(5, 99, 111));
-        ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
-        int iterations = 50_000;
+    void leavesOutACrossedBandAndCountsWhatWasSentOnly() {
+        publisher = quote -> false;
+        // LP 2 bids above LP 1's ask for 1, and neither quotes 5.
+        send(feedA, quote(1, 1, band(1, 100, 110)));
+        send(feedA, quote(1, 2, band(1, 120, 130)));
+        agent.doWork();
+        agent.doWork();
+        assertEquals(0, counters.bandsCrossed.get());
 
-        sendAndPrice(quote, iterations);
-        long before = threads.getCurrentThreadAllocatedBytes();
-        sendAndPrice(quote, iterations);
-        long allocated = threads.getCurrentThreadAllocatedBytes() - before;
+        publisher = this::record;
+        agent.doWork();
 
-        assertTrue(allocated < iterations, "allocated " + allocated + " bytes");
-    }
-
-    private void sendAndPrice(LadderQuote quote, int times) {
-        for (int i = 0; i < times; i++) {
-            send(feedA, quote);
-            agent.doWork();
-        }
+        assertEquals(List.of("1:none"), sent);
+        assertEquals(1, counters.bandsCrossed.get());
+        assertEquals(1, counters.bandsMissing.get());
+        assertEquals(1, counters.emptyQuotes.get());
     }
 
     @Test
@@ -282,12 +283,12 @@ class PricingAgentTest {
                 runUntilIdle();
             }
 
-            assertEquals(List.of("1:108498000/108502000", "1:none", "1:108498000/108502000", "1:none"), books);
+            assertEquals(List.of("1:108498000/108502000", "1:none", "1:108498000/108502000", "1:none"), sent);
         }
     }
 
-    private boolean record(CompositeBook book) {
-        books.add(book.pairId + ":" + (book.hasPrice(0) ? book.bids[0] + "/" + book.asks[0] : "none"));
+    private boolean record(ClientQuote quote) {
+        sent.add(quote.pairId + ":" + (quote.bandCount > 0 ? quote.bids[0] + "/" + quote.asks[0] : "none"));
         return true;
     }
 

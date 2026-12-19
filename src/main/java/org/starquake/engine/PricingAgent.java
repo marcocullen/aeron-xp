@@ -4,9 +4,12 @@ import io.aeron.Subscription;
 import io.aeron.logbuffer.FragmentHandler;
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.Agent;
+import org.agrona.concurrent.NanoClock;
+import org.starquake.codec.ClientQuote;
 import org.starquake.codec.DecodeResult;
 import org.starquake.codec.LadderQuote;
 import org.starquake.codec.VendorQuoteCodec;
+import org.starquake.observe.EngineObserver;
 import org.starquake.sbe.InstrumentType;
 
 /**
@@ -28,26 +31,38 @@ public final class PricingAgent implements Agent {
     private final int maxLpId;
     private final ShardConfig shard;
     private final LatestQuotes quotes;
-    private final Aggregator aggregator;
-    private final BookHandler bookHandler;
+    private final PricingSteps steps;
+    private final NanoClock clock;
+    private final EngineObserver observer;
     private final PricingCounters counters;
 
     private final DirtyPairs dirty;
+    private final UnpricedTimes unpriced;
     private final VendorQuoteCodec codec = new VendorQuoteCodec();
     private final LadderQuote quote = new LadderQuote();
     private final CompositeBook book;
+    private final ClientQuote clientQuote = new ClientQuote();
 
-    /** @param bands the sizes we price, ascending */
-    public PricingAgent(ShardConfig shard, int maxLpId, long[] bands, Aggregator aggregator,
-                        BookHandler bookHandler, PricingCounters counters, Subscription... subscriptions) {
+    /**
+     * @param bands the sizes we price, ascending
+     * @param clock only read for the observer
+     */
+    public PricingAgent(ShardConfig shard, int maxLpId, long[] bands, PricingSteps steps, NanoClock clock,
+                        EngineObserver observer, PricingCounters counters, Subscription... subscriptions) {
+        if (bands.length > ClientQuote.MAX_BANDS) {
+            throw new IllegalArgumentException("more bands than a client quote can hold: " + bands.length);
+        }
         this.shard = shard;
         this.maxLpId = maxLpId;
-        this.aggregator = aggregator;
-        this.bookHandler = bookHandler;
+        this.steps = steps;
+        // With nobody to tell, do not pay for reading the time.
+        this.clock = observer == EngineObserver.NONE ? () -> 0 : clock;
+        this.observer = observer;
         this.counters = counters;
         this.quotes = new LatestQuotes(shard.slotCount(), subscriptions.length, maxLpId, bands);
         this.book = new CompositeBook(bands);
         this.dirty = new DirtyPairs(shard.slotCount());
+        this.unpriced = new UnpricedTimes(shard.slotCount());
         this.subscriptions = subscriptions.clone();
         this.handlers = new FragmentHandler[subscriptions.length];
         for (int i = 0; i < handlers.length; i++) {
@@ -68,6 +83,7 @@ public final class PricingAgent implements Agent {
     }
 
     private void onQuote(int feed, DirectBuffer buffer, int offset, int length) {
+        long read = clock.nanoTime();
         counters.received.incrementOrdered();
         if (codec.decode(buffer, offset, length, quote) != DecodeResult.OK) {
             counters.malformed.incrementOrdered();
@@ -92,28 +108,41 @@ public final class PricingAgent implements Agent {
         // price. We know whose price this replaces, so if we cannot use the new one, the old one is dead too.
         if (!hasValidLevels(quote)) {
             counters.badLevel.incrementOrdered();
-            withdraw(slot, feed);
+            withdraw(slot, feed, read);
             return;
         }
 
         counters.accepted.incrementOrdered();
         if (quote.levelCount == 0) {
-            withdraw(slot, feed);
+            withdraw(slot, feed, read);
             return;
         }
         if (!quotes.update(slot, feed, quote)) {
             counters.tooSmall.incrementOrdered();
         }
-        if (!dirty.mark(slot)) {
+        if (!markChanged(slot, read)) {
             counters.conflated.incrementOrdered();
         }
     }
 
-    private void withdraw(int slot, int feed) {
+    private void withdraw(int slot, int feed, long read) {
         if (quotes.withdraw(slot, feed, quote.lpId)) {
             counters.withdrawn.incrementOrdered();
-            dirty.mark(slot);
+            markChanged(slot, read);
         }
+    }
+
+    /**
+     * Call once the quote has changed what is stored. A withdrawal changes the client's price too, so it is timed like
+     * any other quote. One that had nothing to remove is not: no price will ever come of it.
+     *
+     * @return false if the pair was already waiting to be priced
+     */
+    private boolean markChanged(int slot, long read) {
+        long stored = clock.nanoTime();
+        unpriced.add(slot, quote.receiveTimeNanos, stored);
+        observer.onQuoteStored(quote.sendTimeNanos, read, stored);
+        return dirty.mark(slot);
     }
 
     private int priceNext() {
@@ -121,17 +150,40 @@ public final class PricingAgent implements Agent {
         if (slot == DirtyPairs.NONE) {
             return 0;
         }
-        aggregator.aggregate(quotes, slot, book);
+        // If a step throws, the pair has already been taken, so a pricing bug in one pair cannot hold up the others.
+        long taken = clock.nanoTime();
         book.pairId = shard.pairIdOf(slot);
-        // If this throws, the pair has already been taken, so a pricing bug in one pair cannot hold up the others.
-        if (bookHandler.onBook(book)) {
-            counters.booksTaken.incrementOrdered();
-            return 1;
+        steps.aggregator().aggregate(quotes, slot, book);
+        long aggregated = clock.nanoTime();
+        clientQuote.pairId = book.pairId;
+        clientQuote.newestReceiveTimeNanos = unpriced.newestReceived(slot);
+        steps.pricer().price(book, clientQuote);
+        long priced = clock.nanoTime();
+        if (!steps.publisher().publish(clientQuote)) {
+            // It goes to the back of the queue, and is rebuilt when its turn comes, so what is sent is never out of date.
+            counters.booksRefused.incrementOrdered();
+            dirty.mark(slot);
+            return 0;
         }
-        // It goes to the back of the queue, and is rebuilt when its turn comes, so what is sent is never out of date.
-        counters.booksRefused.incrementOrdered();
-        dirty.mark(slot);
-        return 0;
+        observer.onPriceSent(unpriced.newestReceived(slot), unpriced.oldestReceived(slot), unpriced.dirtySince(slot),
+                taken, aggregated, priced, clock.nanoTime());
+        unpriced.onPriceSent(slot);
+        countSent();
+        return 1;
+    }
+
+    private void countSent() {
+        counters.booksTaken.incrementOrdered();
+        if (clientQuote.bandCount == 0) {
+            counters.emptyQuotes.incrementOrdered();
+        }
+        for (int band = 0; band < book.bandCount; band++) {
+            if (!book.hasPrice(band)) {
+                counters.bandsMissing.incrementOrdered();
+            } else if (book.isCrossed(band)) {
+                counters.bandsCrossed.incrementOrdered();
+            }
+        }
     }
 
     private static boolean hasValidLevels(LadderQuote quote) {
