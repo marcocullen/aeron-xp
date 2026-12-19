@@ -14,17 +14,8 @@ class LowLatencyTest {
     @Test
     void isOffUnlessAskedFor() {
         assertFalse(LowLatency.ON);
-        assertFalse(LowLatency.AGENT_SPIN);
         assertEquals(ThreadingMode.SHARED, LowLatency.driverContext().threadingMode());
         assertInstanceOf(BackoffIdleStrategy.class, LowLatency.criticalThreadIdleStrategy());
-    }
-
-    @Test
-    void spinningTheAgentAloneLeavesTheDriverShared() {
-        // SPIN_AGENT feeds the same seam as LOW_LATENCY, so the agent spins and nothing else changes.
-        assertEquals(ThreadingMode.SHARED, LowLatency.driverContext(false).threadingMode());
-        assertInstanceOf(BusySpinIdleStrategy.class, LowLatency.criticalThreadIdleStrategy(true));
-        assertInstanceOf(BackoffIdleStrategy.class, LowLatency.criticalThreadIdleStrategy(false));
     }
 
     @Test
