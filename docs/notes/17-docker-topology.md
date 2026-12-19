@@ -15,6 +15,18 @@ TICKS_PER_SECOND=20000 docker compose -f docker-compose-topology.yml up --build
 docker compose -f docker-compose-topology.yml down
 ```
 
+On a host with Docker but no Java 25, build the jar in a container instead of with the first line:
+
+```bash
+docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle -v "$PWD":/src -w /src \
+    eclipse-temurin:25-jdk ./gradlew --no-daemon shadowJar
+```
+
+The dashboard listens on the host's own localhost only. From another machine, tunnel to it:
+`ssh -L 8080:localhost:8080 <host>`, then open http://localhost:8080.
+
+The vendor starts 5 seconds after the rest, so that no price waits for the client to connect and counts as latency.
+
 Until something subscribes on the internal network, the feed handler counts every quote as `notConnected`.
 
 ```mermaid
