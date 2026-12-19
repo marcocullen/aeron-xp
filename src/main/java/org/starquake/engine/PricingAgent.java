@@ -10,14 +10,25 @@ import org.starquake.codec.DecodeResult;
 import org.starquake.codec.LadderQuote;
 import org.starquake.codec.SendReason;
 import org.starquake.codec.VendorQuoteCodec;
+import org.starquake.config.ProductConfigs;
+import org.starquake.config.TierConfig;
 import org.starquake.observe.EngineObserver;
 import org.starquake.refdata.ClientTier;
+import org.starquake.refdata.PairRegistry;
+import org.starquake.refdata.StandardBands;
 import org.starquake.sbe.InstrumentType;
 
 /**
- * A whole pricing instance on one thread. Each duty cycle takes in what the feeds have, then prices the one pair that has
- * waited longest. While a pair is being priced, new quotes wait in Aeron's buffers, and the next cycle folds them into
- * the latest price per pair. The busier it gets, the more it conflates.
+ * A whole pricing instance on one thread. Each duty cycle takes in what the feeds have, then what the desk has changed,
+ * then prices one pair: the book once, and from it each tier in turn. While a pair is being priced, new quotes wait in
+ * Aeron's buffers, and the next cycle folds them into the latest price per pair. The busier it gets, the more it
+ * conflates.
+ *
+ * <p>A pair is priced because its quotes changed, or because the time has come to let go of a price that was held back
+ * for one of its tiers. When both kinds wait they take turns, so neither can keep the other waiting however many there
+ * are. Within a kind, the pair that has waited longest goes first.
+ *
+ * <p>A cell is one pair for one tier. The cells of a pair lie next to each other.
  *
  * <p>A feed is known by its position in the subscriptions, so keep their order the same for a replay.
  */
@@ -26,6 +37,11 @@ public final class PricingAgent implements Agent {
      * Per feed and cycle. Larger folds more of a burst into one price; smaller gets to the next pair sooner.
      */
     static final int FRAGMENT_LIMIT = 32;
+    /**
+     * A price whose time has come should hold the newest quotes, so a backlog is read first, up to this many more times
+     * the limit above. With no bound, a feed faster than us would never let the price go.
+     */
+    static final int MAX_EXTRA_POLLS = 8;
 
     private final Subscription[] subscriptions;
     // One per subscription, so that a fragment knows which feed it came from.
@@ -33,41 +49,63 @@ public final class PricingAgent implements Agent {
     private final int maxLpId;
     private final ShardConfig shard;
     private final LatestQuotes quotes;
-    private final PricingSteps steps;
+    private final Aggregator aggregator;
+    private final ProductConfigs configs;
+    private final ProductConfigs.ChangeListener onConfigChanged = this::onConfigChanged;
+    /** By tier id. */
+    private final QuotePublisher[] publishers;
+    /** By slot. */
+    private final long[] tickUnits;
     private final NanoClock clock;
+    /** For times that only the observer wants. */
+    private final NanoClock stageClock;
     private final EngineObserver observer;
     private final PricingCounters counters;
 
     private final DirtyPairs dirty;
+    private final ReleaseTimes releases;
+    private final TierThrottle throttle;
     private final UnpricedTimes unpriced;
     private final VendorQuoteCodec codec = new VendorQuoteCodec();
     private final LadderQuote quote = new LadderQuote();
     private final CompositeBook book;
     private final ClientQuote clientQuote = new ClientQuote();
 
-    /**
-     * @param bands the sizes we price, ascending
-     * @param clock only read for the observer
-     */
-    public PricingAgent(ShardConfig shard, int maxLpId, long[] bands, PricingSteps steps, NanoClock clock,
-                        EngineObserver observer, PricingCounters counters, Subscription... subscriptions) {
-        if (bands.length > ClientQuote.MAX_BANDS) {
-            throw new IllegalArgumentException("more bands than a client quote can hold: " + bands.length);
+    /** A feed's last poll stopped at the limit, not because there was nothing left. */
+    private boolean moreIsWaiting;
+    private boolean releasesGoFirst;
+
+    // How the tiers of the pair being priced have fared so far.
+    private int sentCount;
+    private int refusedCount;
+    /** Attempts, sent or refused, that a quote was the reason for. */
+    private int causedByQuoteCount;
+
+    /** @param bands the sizes we price, ascending. A tier's configuration has a markup for each */
+    public PricingAgent(ShardConfig shard, PairRegistry pairs, int maxLpId, long[] bands, PricingSteps steps,
+                        NanoClock clock, EngineObserver observer, PricingCounters counters,
+                        Subscription... subscriptions) {
+        if (bands.length > StandardBands.COUNT) {
+            throw new IllegalArgumentException("more bands than a tier has markups for: " + bands.length);
         }
         this.shard = shard;
         this.maxLpId = maxLpId;
-        this.steps = steps;
+        this.aggregator = steps.aggregator();
+        this.configs = steps.configs();
+        this.publishers = steps.publishers().toArray(new QuotePublisher[0]);
+        this.tickUnits = tickUnits(shard, pairs);
+        this.clock = clock;
         // With nobody to tell, do not pay for reading the time.
-        this.clock = observer == EngineObserver.NONE ? () -> 0 : clock;
+        this.stageClock = observer == EngineObserver.NONE ? () -> 0 : clock;
         this.observer = observer;
         this.counters = counters;
         this.quotes = new LatestQuotes(shard.slotCount(), subscriptions.length, maxLpId, bands);
         this.book = new CompositeBook(bands);
         this.dirty = new DirtyPairs(shard.slotCount());
-        // One price for everyone, until there are tiers.
-        this.clientQuote.tierId = ClientTier.PLATINUM.id;
-        this.clientQuote.sendReason = SendReason.INTERVAL.id;
-        this.unpriced = new UnpricedTimes(shard.slotCount());
+        int cellCount = shard.slotCount() * ClientTier.COUNT;
+        this.releases = new ReleaseTimes(shard.slotCount());
+        this.throttle = new TierThrottle(cellCount);
+        this.unpriced = new UnpricedTimes(shard.slotCount(), cellCount);
         this.subscriptions = subscriptions.clone();
         this.handlers = new FragmentHandler[subscriptions.length];
         for (int i = 0; i < handlers.length; i++) {
@@ -76,19 +114,49 @@ public final class PricingAgent implements Agent {
         }
     }
 
+    private static long[] tickUnits(ShardConfig shard, PairRegistry pairs) {
+        long[] units = new long[shard.slotCount()];
+        for (int slot = 0; slot < units.length; slot++) {
+            int pairId = shard.pairIdOf(slot);
+            if (pairId > pairs.maxPairId()) {
+                throw new IllegalArgumentException("unknown pair id: " + pairId);
+            }
+            units[slot] = pairs.tickUnits(pairId);
+        }
+        return units;
+    }
+
     @Override
     public int doWork() {
-        int work = 0;
-        for (int feed = 0; feed < subscriptions.length; feed++) {
-            work += subscriptions[feed].poll(handlers[feed], FRAGMENT_LIMIT);
-        }
-        // One pair, then back to the feeds: pricing every dirty pair first could leave them unread long enough to fill
-        // the receive window, and the later pairs would be priced from older quotes.
+        int read = pollFeeds();
+        int work = read + configs.applyChanges(onConfigChanged);
+        // One pair, then back to the feeds: pricing every waiting pair first could leave them unread long enough to
+        // fill the receive window, and the later pairs would be priced from older quotes.
         return work + priceNext();
     }
 
+    /** @return how many quotes were read */
+    private int pollFeeds() {
+        int read = 0;
+        moreIsWaiting = false;
+        for (int feed = 0; feed < subscriptions.length; feed++) {
+            int fragments = subscriptions[feed].poll(handlers[feed], FRAGMENT_LIMIT);
+            moreIsWaiting |= fragments >= FRAGMENT_LIMIT;
+            read += fragments;
+        }
+        return read;
+    }
+
+    private void onConfigChanged(TierConfig config) {
+        int slot = shard.slotOf(config.pairId);
+        if (slot != ShardConfig.NOT_OWNED) {
+            throttle.onConfigChanged(cell(slot, config.tierId));
+            releases.scheduleBy(slot, clock.nanoTime());
+        }
+    }
+
     private void onQuote(int feed, DirectBuffer buffer, int offset, int length) {
-        long read = clock.nanoTime();
+        long read = stageClock.nanoTime();
         counters.received.incrementOrdered();
         if (codec.decode(buffer, offset, length, quote) != DecodeResult.OK) {
             counters.malformed.incrementOrdered();
@@ -144,46 +212,169 @@ public final class PricingAgent implements Agent {
      * @return false if the pair was already waiting to be priced
      */
     private boolean markChanged(int slot, long read) {
-        long stored = clock.nanoTime();
-        unpriced.add(slot, quote.receiveTimeNanos, stored);
+        long stored = stageClock.nanoTime();
+        unpriced.onBookDue(slot, stored);
+        for (int cell = cell(slot, 0); cell < cell(slot + 1, 0); cell++) {
+            throttle.onQuoteChanged(cell);
+            unpriced.onQuote(cell, quote.receiveTimeNanos);
+        }
         observer.onQuoteStored(quote.sendTimeNanos, read, stored);
         return dirty.mark(slot);
     }
 
     private int priceNext() {
-        int slot = dirty.take();
-        if (slot == DirtyPairs.NONE) {
-            return 0;
+        long now = clock.nanoTime();
+        int slot = releases.mostOverdue(now);
+        boolean hasNewQuotes = false;
+        if (slot != ReleaseTimes.NONE && (releasesGoFirst || dirty.isEmpty())) {
+            releasesGoFirst = false;
+        } else {
+            releasesGoFirst = true;
+            slot = dirty.take();
+            if (slot == DirtyPairs.NONE) {
+                return 0;
+            }
+            hasNewQuotes = true;
         }
-        // If a step throws, the pair has already been taken, so a pricing bug in one pair cannot hold up the others.
-        long taken = clock.nanoTime();
-        book.pairId = shard.pairIdOf(slot);
-        steps.aggregator().aggregate(quotes, slot, book);
-        long aggregated = clock.nanoTime();
-        clientQuote.pairId = book.pairId;
-        clientQuote.newestReceiveTimeNanos = unpriced.newestReceived(slot);
-        steps.pricer().price(book, clientQuote);
-        long priced = clock.nanoTime();
-        if (!steps.publisher().publish(clientQuote)) {
-            // It goes to the back of the queue, and is rebuilt when its turn comes, so what is sent is never out of date.
-            counters.booksRefused.incrementOrdered();
-            dirty.mark(slot);
-            return 0;
+        if (releases.isDue(slot, now)) {
+            for (int polls = 0; moreIsWaiting && polls < MAX_EXTRA_POLLS; polls++) {
+                pollFeeds();
+            }
+            hasNewQuotes |= dirty.clear(slot);
         }
-        long sent = clock.nanoTime();
-        observer.onBookBuilt(unpriced.dirtySince(slot), taken, aggregated);
-        observer.onPriceSent(unpriced.newestReceived(slot), unpriced.oldestReceived(slot), EngineObserver.NOT_HELD,
-                aggregated, priced, sent);
-        unpriced.onPriceSent(slot);
-        countSent();
-        return 1;
+        price(slot, hasNewQuotes);
+        // A refusal is no progress, so the thread may rest before it tries again.
+        return sentCount == 0 && refusedCount > 0 ? 0 : 1;
     }
 
-    private void countSent() {
+    private void price(int slot, boolean hasNewQuotes) {
+        long taken = clock.nanoTime();
+        boolean released = releases.isDue(slot, taken);
+        long releaseTime = releases.time(slot);
+        // If a step throws, this pair has already given up its turn, so a bug in one cannot hold up the others.
+        releases.schedule(slot, taken + TierThrottle.REFRESH_NANOS);
+
+        book.pairId = shard.pairIdOf(slot);
+        aggregator.aggregate(quotes, slot, book);
+        // One time for every tier, so what is sent depends on the book and the time, and not on how fast we are.
+        long now = clock.nanoTime();
+        priceTiers(slot, now, hasNewQuotes);
+
+        if (sentCount > 0) {
+            countBands();
+        }
+        if (released && causedByQuoteCount > 0) {
+            unpriced.onBookDue(slot, releaseTime);
+        }
+        boolean allRefused = sentCount == 0 && refusedCount > 0;
+        if (unpriced.isBookDue(slot) && !allRefused) {
+            observer.onBookBuilt(unpriced.bookDueSince(slot), taken, now);
+            unpriced.onBookReported(slot);
+        }
+    }
+
+    private void priceTiers(int slot, long now, boolean hasNewQuotes) {
+        sentCount = 0;
+        refusedCount = 0;
+        causedByQuoteCount = 0;
+        long doubleMid = doubleMid();
+        long started = now;
+        boolean isConfigured = false;
+        long nextVisit = 0;
+        // From the fastest tier to the slowest, and then House, with id 0: nobody trades on that one.
+        for (int i = 1; i <= ClientTier.COUNT; i++) {
+            int tierId = i % ClientTier.COUNT;
+            TierConfig config = configs.get(book.pairId, tierId);
+            if (config != null) {
+                int cell = cell(slot, tierId);
+                started = priceTier(cell, config, tickUnits[slot], doubleMid, now, started, hasNewQuotes);
+                long next = throttle.nextVisit(cell);
+                nextVisit = isConfigured && nextVisit - next < 0 ? nextVisit : next;
+                isConfigured = true;
+            }
+        }
+        if (isConfigured) {
+            releases.schedule(slot, nextVisit);
+        } else {
+            releases.cancel(slot);
+        }
+    }
+
+    /**
+     * @param started when work on this tier began, for the observer
+     * @return when work on it ended. The time is read only if it was sent a price: for one that is held, the work is
+     *         shorter than the clock can tell
+     */
+    private long priceTier(int cell, TierConfig config, long tick, long doubleMid, long now, long started,
+                           boolean hasNewQuotes) {
+        // Priced first, because whether a band would disappear is part of the decision.
+        int bands = TierPricer.price(book, config, tick, clientQuote);
+        SendReason reason = throttle.decide(cell, config, doubleMid, bands, now);
+        if (reason == null) {
+            if (throttle.isHolding(cell)) {
+                unpriced.onHeld(cell, now);
+                // The turn may have been another tier's. Then this one was counted when the quote came.
+                if (hasNewQuotes) {
+                    counters.held[config.tierId].incrementOrdered();
+                }
+            }
+            return started;
+        }
+
+        boolean causedByQuote = reason != SendReason.CONFIG && reason != SendReason.REFRESH;
+        if (causedByQuote) {
+            causedByQuoteCount++;
+        }
+        clientQuote.pairId = config.pairId;
+        clientQuote.tierId = config.tierId;
+        clientQuote.configRevision = config.revision;
+        clientQuote.sendReason = reason.id;
+        clientQuote.newestReceiveTimeNanos = unpriced.newestReceived(cell);
+        long priced = stageClock.nanoTime();
+        if (!publishers[config.tierId].publish(clientQuote)) {
+            refusedCount++;
+            counters.booksRefused.incrementOrdered();
+            throttle.onRefused(cell, now);
+            return priced;
+        }
+        long sent = stageClock.nanoTime();
+        if (causedByQuote) {
+            observer.onPriceSent(unpriced.newestReceived(cell), unpriced.oldestReceived(cell), unpriced.heldSince(cell),
+                    started, priced, sent);
+        }
+        throttle.onSent(cell, config, reason, doubleMid, bands, now);
+        unpriced.onPriceSent(cell);
+        sentCount++;
+        countSent(config.tierId, reason);
+        return sent;
+    }
+
+    /** Twice the mid of the smallest band with a price, so that it is whole, or {@link TierThrottle#NO_MID}. */
+    private long doubleMid() {
+        for (int band = 0; band < book.bandCount; band++) {
+            if (book.hasPrice(band)) {
+                return book.bids[band] + book.asks[band];
+            }
+        }
+        return TierThrottle.NO_MID;
+    }
+
+    private static int cell(int slot, int tierId) {
+        return slot * ClientTier.COUNT + tierId;
+    }
+
+    private void countSent(int tierId, SendReason reason) {
         counters.booksTaken.incrementOrdered();
+        counters.sent[tierId].incrementOrdered();
+        if (reason == SendReason.BREAKOUT) {
+            counters.breakouts[tierId].incrementOrdered();
+        }
         if (clientQuote.bandCount == 0) {
             counters.emptyQuotes.incrementOrdered();
         }
+    }
+
+    private void countBands() {
         for (int band = 0; band < book.bandCount; band++) {
             if (!book.hasPrice(band)) {
                 counters.bandsMissing.incrementOrdered();
