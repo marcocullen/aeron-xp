@@ -51,8 +51,8 @@ public final class QuoteMatcher implements PriceBoard {
     @Override
     public void answer(RfqRequest request, ClientRecord client, long now, RfqAnswer into) {
         into.matchCount = 0;
-        // How far the candidate that came furthest got: the filter that stopped it. All that were left at that point were
-        // stopped by it, so it is the first filter that left nothing. NONE: there was no candidate.
+        // How far the candidate that came furthest got: the filter that stopped it. All that were left at that point
+        // were stopped by it, so it is the first filter that left nothing. NONE: there was no candidate.
         int furthest = RfqReason.NONE.id;
         if (LastQuotes.isClientTier(client.tierId)) {
             boolean anyPair = request.pairId == RfqRequest.ANY_PAIR;
