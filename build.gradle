@@ -90,11 +90,12 @@ tasks.register('observation', JavaExec) {
 
 tasks.register('pricingEngine', JavaExec) {
     group = 'application'
-    description = 'Runs a pricing instance. Default is instance 1 on every simulated pair. Optional: --args="<instanceId> <clientChannel> <pairId,pairId,...> <internalChannel>"'
+    description = 'Runs a pricing instance. Default is instance 1 on every simulated pair. Optional: --args="<instanceId> <clientChannel> <pairId,pairId,...> <internalChannel> <observationChannel>"'
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'org.starquake.engine.PricingMain'
     args '1', 'aeron:udp?control=localhost:40004|control-mode=dynamic', '1,2,3,4',
-            'aeron:udp?endpoint=localhost:0|control=localhost:40002|control-mode=dynamic'
+            'aeron:udp?endpoint=localhost:0|control=localhost:40002|control-mode=dynamic',
+            'aeron:udp?endpoint=localhost:40010'
     jvmArgs '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED'
 }
 
