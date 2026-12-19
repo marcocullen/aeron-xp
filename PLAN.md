@@ -3,9 +3,9 @@
 Features of the FX pricing engine, one branch and PR each (`feature/NN-name`, titled "Feature N: ..."). **"Feature N" is always our own number.** GitHub numbers its PRs separately, so those are written "GitHub #N". Features 0 to 6 were built on `slice/NN-name` branches, with PRs titled "PRn". Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/TOPOLOGY.md](docs/TOPOLOGY.md).
 
 ## Order
-Feature numbers are names, not an order. Done: 0 to 6. Then:
+Feature numbers are names, not an order. Done: 0 to 6, 8, 17. Then:
 
-**8 → 17 → 13 → 9 → 14 → 15 → 16 → 7 → 10 → 11 → 12**
+**13 → 9 → 14 → 15 → 16 → 7 → 10 → 11 → 12**
 
 | Epic | Features |
 |---|---|
@@ -68,7 +68,7 @@ Status: pending, after Feature 16
 - Simulator: options to inject spikes, gaps and silence. Only the feed handler's reaction can be watched running until Feature 9.
 
 ## Feature 8: Identity and time on the wire
-Status: in review
+Status: done (GitHub #10)
 - `VendorQuote` (schema version 1) gains: feed id, vendor session, our own stream sequence (quote ids are no longer in order after a resend), and the feed handler's receive and send times.
 - `FeedHandlerMain` stops importing `VendorSimMain`.
 
@@ -104,6 +104,8 @@ A live histogram per stage for the feed handler and the engine, without slowing 
 - The ring is Agrona's `OneToOneRingBuffer`, not the Disruptor: one writer, one reader, a message type on each record, and already a dependency. The Disruptor earns its place if several consumers must read the same records.
 - Every tick is timed at first. Sample 1 in N if Feature 16 shows that it costs too much.
 
+The contracts between the pieces are in [docs/OBSERVATION.md](docs/OBSERVATION.md).
+
 ## Feature 13: Observation core, on the feed handler
 Status: pending, after Feature 17
 - `observation-schema.xml`, the ring, the observer thread, the histograms. The feed handler prints live percentiles.
@@ -129,7 +131,7 @@ Status: pending
 - Two instances sharing a driver and an endpoint: a stalled one must not silence the other.
 
 ## Feature 17: Topology in Docker
-Status: in review
+Status: done (GitHub #11)
 - The vendor simulator and the feed handler in a container each: own IP address, Media Driver and shared memory. A vendor network and an internal network, with only the feed handler on both. Later processes join as they are built.
 - Every channel comes from arguments, our internal one included, so one machine can run several feed handlers.
 - For the shape of the topology, not for latency: on a Mac, containers run in a virtual machine, and the tail percentiles would measure its scheduling.
