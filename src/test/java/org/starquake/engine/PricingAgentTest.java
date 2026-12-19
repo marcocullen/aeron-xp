@@ -15,7 +15,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.starquake.codec.LadderQuote;
 import org.starquake.codec.VendorQuoteCodec;
-import org.starquake.feed.CleanseRules;
 import org.starquake.feed.FeedCounters;
 import org.starquake.feed.FeedHandlerAgent;
 import org.starquake.feed.Ticks;
@@ -261,7 +260,7 @@ class PricingAgentTest {
         try (Subscription vendorIn = aeron.addSubscription("aeron:ipc", 3);
              Publication vendor = aeron.addPublication("aeron:ipc", 3)) {
             FeedHandlerAgent feedHandler = new FeedHandlerAgent(vendorIn, feedA, PairRegistry.DEFAULT,
-                    LpRegistry.DEFAULT, CleanseRules.DEFAULT, new FeedCounters(countersManager()));
+                    LpRegistry.DEFAULT, new FeedCounters(countersManager()));
             awaitConnected(vendor);
             while (!vendorIn.isConnected()) {
                 Thread.onSpinWait();

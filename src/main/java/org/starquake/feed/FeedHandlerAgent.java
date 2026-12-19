@@ -32,7 +32,6 @@ public final class FeedHandlerAgent implements Agent, FragmentHandler {
     private final Subscription subscription;
     private final Publication publication;
     private final VendorMapper mapper;
-    private final QuoteCleanser cleanser;
     private final UnsentQuotes unsent;
     private final int idsPerPair;
     private final FeedCounters counters;
@@ -47,13 +46,12 @@ public final class FeedHandlerAgent implements Agent, FragmentHandler {
     private long expectedSequence = NO_SEQUENCE_YET;
 
     public FeedHandlerAgent(Subscription subscription, Publication publication, PairRegistry pairs, LpRegistry lps,
-                            CleanseRules rules, FeedCounters counters) {
+                            FeedCounters counters) {
         this.subscription = subscription;
         this.publication = publication;
         this.mapper = new VendorMapper(pairs, lps);
         this.idsPerPair = lps.maxLpId() + 1;
         int sourceCount = (pairs.maxPairId() + 1) * idsPerPair;
-        this.cleanser = new QuoteCleanser(sourceCount, rules);
         this.unsent = new UnsentQuotes(sourceCount);
         this.counters = counters;
     }
@@ -85,7 +83,7 @@ public final class FeedHandlerAgent implements Agent, FragmentHandler {
             }
             return;
         }
-        CleanseResult cleansed = cleanser.check(source(quote), quote);
+        CleanseResult cleansed = QuoteCleanser.check(quote);
         if (cleansed != CleanseResult.OK) {
             count(cleansed);
             quote.levelCount = 0;
@@ -109,7 +107,6 @@ public final class FeedHandlerAgent implements Agent, FragmentHandler {
             case BAD_SIZE -> counters.badSize.incrementOrdered();
             case BAD_PRICE -> counters.badPrice.incrementOrdered();
             case CROSSED -> counters.crossed.incrementOrdered();
-            case SPIKE -> counters.spike.incrementOrdered();
         }
     }
 

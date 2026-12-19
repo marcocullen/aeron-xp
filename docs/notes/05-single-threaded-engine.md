@@ -47,7 +47,7 @@ flowchart TB
         subgraph FT["Thread: feed-handler"]
             FH["FeedHandlerAgent<br/>checks length, tracks sequence"]
             VM["VendorMapper<br/>codes to ids, prices to 1e-8 units"]
-            QC["QuoteCleanser<br/>is this source believable?"]
+            QC["QuoteCleanser<br/>can this be a price?"]
             UQ["UnsentQuotes<br/>latest per source, sent later"]
             FH --> VM
             FH --> QC
@@ -233,8 +233,8 @@ forward adds to `ticksMissed`. The tick itself still goes on.
 **3. It is translated and checked.** `VendorMapper.map` packs the six letters of `EURUSD` into a `long` and looks up pair
 id 1. `LPBB` becomes LP id 2. The price scale is `10^(8 - 5) = 1000`, so **108498 becomes 108498000**, in units of 1e-8.
 From here on every price is a whole number in that unit. The levels go into a reused `LadderQuote`. The vendor's
-sequence number becomes the quote id, 13. Then `QuoteCleanser.check` asks whether the quote is believable: positive, not
-crossed, and not far from what LPBB said last.
+sequence number becomes the quote id, 13. Then `QuoteCleanser.check` asks whether the quote can be a price at all: positive,
+and not crossed.
 
 An unknown symbol or LP is counted and dropped. Any other reject is counted and goes on as a withdrawal.
 

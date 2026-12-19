@@ -49,8 +49,7 @@ class FeedHandlerAgentTest {
         in = aeron.addSubscription("aeron:ipc", 1);
         vendor = aeron.addPublication("aeron:ipc", 1);
         internal = aeron.addPublication("aeron:ipc", 2);
-        agent = new FeedHandlerAgent(in, internal, PairRegistry.DEFAULT, LpRegistry.DEFAULT,
-                new CleanseRules(50, 3), counters);
+        agent = new FeedHandlerAgent(in, internal, PairRegistry.DEFAULT, LpRegistry.DEFAULT, counters);
         while (!vendor.isConnected() || !in.isConnected()) {
             Thread.onSpinWait();
         }
@@ -106,20 +105,17 @@ class FeedHandlerAgentTest {
         price.bid = 0;
         Ticks crossed = new Ticks();
         crossed.bid = crossed.ask + 1;
-        Ticks spike = new Ticks();
-        spike.bid *= 2;
-        spike.ask *= 2;
 
         try (Subscription out = aeron.addSubscription("aeron:ipc", 2)) {
             awaitConnected(out);
-            List<Ticks> bad = List.of(range, bands, size, price, crossed, spike);
+            List<Ticks> bad = List.of(range, bands, size, price, crossed);
             send(new Ticks());
             for (int i = 0; i < bad.size(); i++) {
                 bad.get(i).sequence = 6 + i;
                 send(bad.get(i));
             }
 
-            List<LadderQuote> received = receive(out, 7);
+            List<LadderQuote> received = receive(out, 6);
             assertEquals(2, received.getFirst().levelCount);
             for (int i = 1; i < received.size(); i++) {
                 assertEquals(0, received.get(i).levelCount);
@@ -133,10 +129,26 @@ class FeedHandlerAgentTest {
         assertEquals(1, counters.badSize.get());
         assertEquals(1, counters.badPrice.get());
         assertEquals(1, counters.crossed.get());
-        assertEquals(1, counters.spike.get());
         assertEquals(1, counters.published.get());
-        assertEquals(6, counters.withdrawalsPublished.get());
+        assertEquals(5, counters.withdrawalsPublished.get());
         assertEquals(0, counters.ticksMissed.get());
+    }
+
+    @Test
+    void letsAJumpThrough() {
+        Ticks jumped = new Ticks();
+        jumped.sequence = 6;
+        jumped.bid *= 2;
+        jumped.ask *= 2;
+
+        try (Subscription out = aeron.addSubscription("aeron:ipc", 2)) {
+            awaitConnected(out);
+            send(new Ticks());
+            send(jumped);
+
+            assertEquals(216_996_000, receive(out, 2).getLast().bids[0]);
+        }
+        assertEquals(2, counters.published.get());
     }
 
     @Test
@@ -204,8 +216,7 @@ class FeedHandlerAgentTest {
     void recoversFromBackPressureWithTheLatestPrice() {
         try (Subscription out = aeron.addSubscription("aeron:ipc?term-length=64k", 3);
              Publication small = aeron.addPublication("aeron:ipc?term-length=64k", 3)) {
-            agent = new FeedHandlerAgent(in, small, PairRegistry.DEFAULT, LpRegistry.DEFAULT,
-                    new CleanseRules(50, 3), counters);
+            agent = new FeedHandlerAgent(in, small, PairRegistry.DEFAULT, LpRegistry.DEFAULT, counters);
             while (!out.isConnected() || !small.isConnected()) {
                 Thread.onSpinWait();
             }

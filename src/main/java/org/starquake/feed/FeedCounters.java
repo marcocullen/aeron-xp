@@ -23,7 +23,6 @@ public final class FeedCounters {
     public final AtomicCounter badSize;
     public final AtomicCounter badPrice;
     public final AtomicCounter crossed;
-    public final AtomicCounter spike;
 
     public final AtomicCounter ticksMissed;
     public final AtomicCounter sequenceResets;
@@ -44,7 +43,6 @@ public final class FeedCounters {
         badSize = counters.newCounter("badSize");
         badPrice = counters.newCounter("badPrice");
         crossed = counters.newCounter("crossed");
-        spike = counters.newCounter("spike");
         ticksMissed = counters.newCounter("ticksMissed");
         sequenceResets = counters.newCounter("sequenceResets");
         notConnected = counters.newCounter("notConnected");
@@ -58,7 +56,7 @@ public final class FeedCounters {
                 + " malformed=" + malformed.get() + " unknownSymbol=" + unknownSymbol.get()
                 + " unknownLp=" + unknownLp.get() + " priceOutOfRange=" + priceOutOfRange.get()
                 + " tooManyBands=" + tooManyBands.get() + " badSize=" + badSize.get()
-                + " badPrice=" + badPrice.get() + " crossed=" + crossed.get() + " spike=" + spike.get()
+                + " badPrice=" + badPrice.get() + " crossed=" + crossed.get()
                 + " ticksMissed=" + ticksMissed.get() + " sequenceResets=" + sequenceResets.get()
                 + " notConnected=" + notConnected.get() + " backPressured=" + backPressured.get();
     }

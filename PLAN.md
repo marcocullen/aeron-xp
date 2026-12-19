@@ -37,7 +37,7 @@ Status: done (#6)
 
 ## PR6: Cleanse phase (`org.starquake.feed`)
 Status: in review
-- `QuoteCleanser`: one source at a time, every tick, before publishing. Bad size or price, crossed ladder, spike against its own last good mid. A new price is believed once 3 quotes in a row agree (`CleanseRules`).
+- `QuoteCleanser`: every tick, before publishing. Rejects only what can never be a price: bad size or price, crossed ladder. It keeps no history, so a spike passes. PR7 judges it against the other sources.
 - `VendorMapper` only translates. A reject with a known pair and LP is published as a withdrawal (a quote with no levels).
 - `UnsentQuotes`: the latest quote or withdrawal of each source that could not be sent, retried every cycle.
 - The engine's `Cleanser` stub is gone. `CompositeBook.NO_SOURCE` marks a price that is missing or blended.
@@ -47,7 +47,7 @@ Status: pending
 - Engine: last-update time per source from an injected clock, read on arrival, so it needs nothing new on the wire. A quiet source expires, with a limit per pair.
 - Engine: a feed whose Aeron image goes away takes all its sources down.
 - Feed handler: a vendor disconnect, a new session or a sequence gap withdraws every source of that feed. We cannot tell which source a gap hit.
-- Sanity phase after aggregation: a source too far from the others, a crossed composite.
+- Sanity phase after aggregation: a source too far from the others (one limit per pair; this is the only spike check), a crossed composite. Decide what to do with two sources that disagree, and with a pair that has only one.
 - Simulator: switches to inject bad ticks, gaps and silence, so all of this can be watched running.
 
 ## PR8: Identity and time on the wire
@@ -64,7 +64,7 @@ Status: pending
 
 ## PR10: House configuration and real pricing
 Status: pending
-- `PairConfig` (bands, spike limit, expiry and throttle per pair), `PairConfigStore`.
+- `PairConfig` (bands, distance from the other sources, expiry and throttle per pair), `PairConfigStore`.
 - `Pricer`: mid → skew → per tier and band markup → round away from mid.
 - Per-pair throttle where the dirty pair is taken, so a suppressed price is never aggregated, with a timer so the last one is still sent.
 - Choose the aggregation: best price, weighted mid, median, LP pools per tier.
@@ -105,6 +105,7 @@ Keep spot and forward books apart, per-shard multicast groups, Linux pinning, Do
 - `LadderQuote` is mutable and pre-allocated, max 10 levels (`MAX_LEVELS`). `VendorQuoteCodec` is not thread safe; `decode` returns a `DecodeResult` and never throws on bad input.
 
 **Decisions**
+- No spike rule per source. One was built in PR6 (within 50 bps of the source's last good mid, or 3 quotes agreeing) and removed in review: one source cannot tell a bad tick from a real jump, and on a real jump every source went dark at once.
 - Phases: cleanse (per source) → conflate → aggregate → sanity (across sources) → price → publish. Aggregation is a phase on the pricing thread, not a process, until several consumers need the same aggregate.
 - Bad market data is counted (`AtomicCounter`) and, when its source is known, replaced by a withdrawal. It is never silently dropped. Exceptions are for our bugs (`CountedErrorHandler` + `DistinctErrorLog`).
 - Publishers never wait on a consumer, and never lose the newest price: the feed handler keeps the latest unsent quote per source, and the engine keeps the pair dirty.

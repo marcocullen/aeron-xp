@@ -5,6 +5,5 @@ public enum CleanseResult {
     OK,
     BAD_SIZE,
     BAD_PRICE,
-    CROSSED,
-    SPIKE
+    CROSSED
 }

@@ -88,7 +88,7 @@ public final class PricingAgent implements Agent {
             return;
         }
 
-        // The feed handler has judged whether the quote is believable. This only protects LatestQuotes, where zero means no
+        // The feed handler has turned away what cannot be a price. This only protects LatestQuotes, where zero means no
         // price. We know whose price this replaces, so if we cannot use the new one, the old one is dead too.
         if (!hasValidLevels(quote)) {
             counters.badLevel.incrementOrdered();

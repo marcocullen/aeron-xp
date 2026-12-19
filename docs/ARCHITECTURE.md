@@ -23,7 +23,7 @@ Phases in `[brackets]` are planned. A phase is a boundary in the code, not a thr
 
 | Phase | Question it answers | Sees |
 |---|---|---|
-| Cleanse | Is this source's quote believable? | One source, every tick |
+| Cleanse | Can this be a price at all? | One quote, every tick |
 | Conflate | What is the latest from each source? | One source, every tick |
 | Aggregate | What do the sources say together? | All sources of one pair, only when priced |
 | Sanity | Does that make sense? | All sources of one pair, only when priced |
@@ -73,12 +73,12 @@ That is fine for full amount prices; sweepable liquidity would need them.
 
 ## Where bad ticks are stopped
 
-Cleansing comes before conflation. Conflation keeps only the newest quote, so a bad one would overwrite a good one, and a
-rule that looks for spikes has to see every tick. A rule belongs where the data it needs is:
+A rule belongs where the data it needs is:
 
-- **One source is enough** (bad price or size, crossed within one LP, a spike against its own last price): the feed
-  handler. Each tick is checked once however many instances there are, off the pricing thread, and it scales by vendor.
-- **All sources are needed** (too far from the others, a crossed composite): after aggregation. Planned for PR7.
+- **One quote is enough** (bad price or size, crossed within one LP): the feed handler. Each tick is checked once
+  however many instances there are, off the pricing thread, and it scales by vendor.
+- **All sources are needed** (too far from the others, a crossed composite): after aggregation. Planned for PR7. A spike
+  belongs here: on its own, a source's bad tick looks the same as a real jump. Until then a spike reaches the book.
 
 The first kind is `QuoteCleanser`, explained in [notes/06](notes/06-cleanse-phase.md). The engine keeps only the checks
 that protect itself: the bounds of an LP id, and positive prices, because zero means "no price" to it.
