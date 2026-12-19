@@ -42,9 +42,9 @@ public final class LowLatency {
         return context.sharedIdleStrategy(BusySpinIdleStrategy.INSTANCE)
                 // If the system allows less, the driver prints a warning and goes on. A burst may then overflow the
                 // buffer, and Aeron has to send the lost part again.
+                // Aeron's window stays at its default: a larger one lets a long queue of old prices build up.
                 .socketSndbufLength(SOCKET_BUFFER_LENGTH)
                 .socketRcvbufLength(SOCKET_BUFFER_LENGTH)
-                .initialWindowLength(SOCKET_BUFFER_LENGTH)
                 .termBufferSparseFile(false);
     }
 
