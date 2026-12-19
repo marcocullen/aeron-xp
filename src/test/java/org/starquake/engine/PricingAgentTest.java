@@ -259,8 +259,8 @@ class PricingAgentTest {
     void aBadTickFromTheVendorRemovesThePriceAllTheWayThrough() {
         try (Subscription vendorIn = aeron.addSubscription("aeron:ipc", 3);
              Publication vendor = aeron.addPublication("aeron:ipc", 3)) {
-            FeedHandlerAgent feedHandler = new FeedHandlerAgent(vendorIn, feedA, PairRegistry.DEFAULT,
-                    LpRegistry.DEFAULT, new FeedCounters(countersManager()));
+            FeedHandlerAgent feedHandler = new FeedHandlerAgent(1, vendorIn, feedA, PairRegistry.DEFAULT,
+                    LpRegistry.DEFAULT, () -> 0, new FeedCounters(countersManager()));
             awaitConnected(vendor);
             while (!vendorIn.isConnected()) {
                 Thread.onSpinWait();

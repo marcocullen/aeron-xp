@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @Timeout(10)
 class FeedHandlerAgentTest {
@@ -31,6 +32,11 @@ class FeedHandlerAgentTest {
     private final FeedCounters counters = new FeedCounters(new CountersManager(
             new UnsafeBuffer(ByteBuffer.allocateDirect(16 * 1024)),
             new UnsafeBuffer(ByteBuffer.allocateDirect(4 * 1024))));
+
+    private static final int FEED_ID = 7;
+
+    /** Moves on by one each time it is read. */
+    private long now = 100;
 
     private MediaDriver driver;
     private Aeron aeron;
@@ -49,7 +55,7 @@ class FeedHandlerAgentTest {
         in = aeron.addSubscription("aeron:ipc", 1);
         vendor = aeron.addPublication("aeron:ipc", 1);
         internal = aeron.addPublication("aeron:ipc", 2);
-        agent = new FeedHandlerAgent(in, internal, PairRegistry.DEFAULT, LpRegistry.DEFAULT, counters);
+        agent = newAgent(FEED_ID, internal);
         while (!vendor.isConnected() || !in.isConnected()) {
             Thread.onSpinWait();
         }
@@ -74,6 +80,56 @@ class FeedHandlerAgentTest {
             assertEquals(1, counters.published.get());
             assertEquals(1, counters.received.get());
         }
+    }
+
+    @Test
+    void saysWhereAndWhenAQuoteCameFrom() {
+        try (Subscription out = aeron.addSubscription("aeron:ipc", 2)) {
+            awaitConnected(out);
+            send(new Ticks());
+
+            LadderQuote quote = receive(out, 1).getFirst();
+
+            assertEquals(FEED_ID, quote.feedId);
+            assertEquals(vendor.sessionId(), quote.vendorSession);
+            assertEquals(5, quote.quoteId);
+            assertEquals(1, quote.streamSequence);
+            assertEquals(123_456, quote.sourceTimeNanos);
+            assertEquals(100, quote.receiveTimeNanos);
+            assertEquals(101, quote.sendTimeNanos);
+        }
+    }
+
+    @Test
+    void aQuoteThatHadToWaitKeepsItsReceiveTimeAndIsNumberedWhenSent() {
+        Ticks waiting = new Ticks();
+        Ticks other = new Ticks();
+        other.sequence = 6;
+        other.lp = "LPAA";
+        Ticks newer = new Ticks();
+        newer.sequence = 7;
+        send(waiting);
+        send(other);
+        send(newer);
+        now = 5_000;
+
+        try (Subscription out = aeron.addSubscription("aeron:ipc", 2)) {
+            awaitConnected(out);
+            agent.doWork();
+            List<LadderQuote> received = receive(out, 2);
+
+            // The newer quote took the place of the first one, at the front: the quote ids are out of order.
+            assertEquals(List.of(7L, 6L), received.stream().map(quote -> quote.quoteId).toList());
+            assertEquals(List.of(1L, 2L), received.stream().map(quote -> quote.streamSequence).toList());
+            assertEquals(List.of(102L, 101L), received.stream().map(quote -> quote.receiveTimeNanos).toList());
+            assertEquals(List.of(5_000L, 5_001L), received.stream().map(quote -> quote.sendTimeNanos).toList());
+        }
+    }
+
+    @Test
+    void rejectsAFeedIdThatDoesNotFitOnTheWire() {
+        assertThrows(IllegalArgumentException.class, () -> newAgent(0, internal));
+        assertThrows(IllegalArgumentException.class, () -> newAgent(FeedHandlerAgent.MAX_FEED_ID + 1, internal));
     }
 
     @Test
@@ -216,7 +272,7 @@ class FeedHandlerAgentTest {
     void recoversFromBackPressureWithTheLatestPrice() {
         try (Subscription out = aeron.addSubscription("aeron:ipc?term-length=64k", 3);
              Publication small = aeron.addPublication("aeron:ipc?term-length=64k", 3)) {
-            agent = new FeedHandlerAgent(in, small, PairRegistry.DEFAULT, LpRegistry.DEFAULT, counters);
+            agent = newAgent(FEED_ID, small);
             while (!out.isConnected() || !small.isConnected()) {
                 Thread.onSpinWait();
             }
@@ -235,6 +291,10 @@ class FeedHandlerAgentTest {
             // The last five could not be sent. Only the newest of them was kept.
             assertEquals(ticks.sequence - 5, ids.get(ids.size() - 2));
         }
+    }
+
+    private FeedHandlerAgent newAgent(int feedId, Publication out) {
+        return new FeedHandlerAgent(feedId, in, out, PairRegistry.DEFAULT, LpRegistry.DEFAULT, () -> now++, counters);
     }
 
     private List<LadderQuote> receive(Subscription out, int count) {

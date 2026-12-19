@@ -7,6 +7,7 @@ import io.aeron.logbuffer.FragmentHandler;
 import io.aeron.logbuffer.Header;
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.Agent;
+import org.agrona.concurrent.NanoClock;
 import org.starquake.codec.LadderQuote;
 import org.starquake.codec.VendorQuoteCodec;
 import org.starquake.refdata.LpRegistry;
@@ -23,8 +24,14 @@ import org.starquake.vendor.sbe.VendorTickDecoder;
  *
  * <p>It never waits for a consumer. A quote the publication will not take is kept until it can be sent or a newer one
  * from the same source replaces it. It cannot just be dropped: for a quiet pair there may be no newer one for a long time.
+ *
+ * <p>Every message says which feed and vendor session it came from, when its tick was read and when it was sent. The send
+ * time less the receive time is all the time the quote spent here, including any wait to be sent.
  */
 public final class FeedHandlerAgent implements Agent, FragmentHandler {
+    /** The wire field is a uint16, and SBE keeps its highest value for "no value". */
+    public static final int MAX_FEED_ID = 65_534;
+
     private static final int FRAGMENT_LIMIT = 10;
     private static final int RESEND_LIMIT = 10;
     private static final long NO_SEQUENCE_YET = -1;
@@ -34,6 +41,7 @@ public final class FeedHandlerAgent implements Agent, FragmentHandler {
     private final VendorMapper mapper;
     private final UnsentQuotes unsent;
     private final int idsPerPair;
+    private final NanoClock clock;
     private final FeedCounters counters;
 
     private final MessageHeaderDecoder header = new MessageHeaderDecoder();
@@ -44,15 +52,22 @@ public final class FeedHandlerAgent implements Agent, FragmentHandler {
     private final BufferClaim claim = new BufferClaim();
 
     private long expectedSequence = NO_SEQUENCE_YET;
+    private long sentCount;
 
-    public FeedHandlerAgent(Subscription subscription, Publication publication, PairRegistry pairs, LpRegistry lps,
-                            FeedCounters counters) {
+    /** @param feedId from 1 to {@link #MAX_FEED_ID}, and different for every feed handler */
+    public FeedHandlerAgent(int feedId, Subscription subscription, Publication publication, PairRegistry pairs,
+                            LpRegistry lps, NanoClock clock, FeedCounters counters) {
+        if (feedId < 1 || feedId > MAX_FEED_ID) {
+            throw new IllegalArgumentException("feed id out of range: " + feedId);
+        }
+        quote.feedId = feedId;
         this.subscription = subscription;
         this.publication = publication;
         this.mapper = new VendorMapper(pairs, lps);
         this.idsPerPair = lps.maxLpId() + 1;
         int sourceCount = (pairs.maxPairId() + 1) * idsPerPair;
         this.unsent = new UnsentQuotes(sourceCount);
+        this.clock = clock;
         this.counters = counters;
     }
 
@@ -64,6 +79,7 @@ public final class FeedHandlerAgent implements Agent, FragmentHandler {
 
     @Override
     public void onFragment(DirectBuffer buffer, int offset, int length, Header aeronHeader) {
+        long receiveTimeNanos = clock.nanoTime();
         counters.received.incrementOrdered();
         if (!isCompleteTick(buffer, offset, length)) {
             counters.malformed.incrementOrdered();
@@ -74,6 +90,9 @@ public final class FeedHandlerAgent implements Agent, FragmentHandler {
         // Before mapping: a tick we reject still arrived, so it is not a gap.
         trackSequence(tick.sequence());
 
+        quote.receiveTimeNanos = receiveTimeNanos;
+        // Our vendor's messages carry no session of their own. Aeron gives each connection of the vendor a new one.
+        quote.vendorSession = aeronHeader.sessionId();
         MapResult mapped = mapper.map(tick, quote);
         if (mapped != MapResult.OK) {
             count(mapped);
@@ -181,6 +200,9 @@ public final class FeedHandlerAgent implements Agent, FragmentHandler {
             result = publication.tryClaim(length, claim);
         }
         if (result > 0) {
+            // Only now is it certain to go out, so a refused send leaves no hole in the sequence.
+            toSend.streamSequence = ++sentCount;
+            toSend.sendTimeNanos = clock.nanoTime();
             // Encode straight into the log: no intermediate buffer and no copy.
             codec.encode(toSend, claim.buffer(), claim.offset());
             claim.commit();

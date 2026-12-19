@@ -46,7 +46,12 @@ public final class VendorQuoteCodec {
                 .sourceTimeNanos(quote.sourceTimeNanos)
                 .pairId(quote.pairId)
                 .lpId(quote.lpId)
-                .instrumentType(quote.instrumentType);
+                .instrumentType(quote.instrumentType)
+                .feedId(quote.feedId)
+                .vendorSession(quote.vendorSession)
+                .streamSequence(quote.streamSequence)
+                .receiveTimeNanos(quote.receiveTimeNanos)
+                .sendTimeNanos(quote.sendTimeNanos);
 
         // The count goes on the wire ahead of the entries, so it has to be known up front.
         VendorQuoteEncoder.LevelsEncoder levels = encoder.levelsCount(quote.levelCount);
@@ -78,6 +83,11 @@ public final class VendorQuoteCodec {
         int pairId = decoder.pairId();
         int lpId = decoder.lpId();
         InstrumentType instrumentType = decoder.instrumentType();
+        int feedId = decoder.feedId();
+        int vendorSession = decoder.vendorSession();
+        long streamSequence = decoder.streamSequence();
+        long receiveTimeNanos = decoder.receiveTimeNanos();
+        long sendTimeNanos = decoder.sendTimeNanos();
 
         // The group follows the fixed fields, and each next() advances the decoder's position through the message.
         VendorQuoteDecoder.LevelsDecoder levels = decoder.levels();
@@ -89,6 +99,11 @@ public final class VendorQuoteCodec {
         into.pairId = pairId;
         into.lpId = lpId;
         into.instrumentType = instrumentType;
+        into.feedId = feedId;
+        into.vendorSession = vendorSession;
+        into.streamSequence = streamSequence;
+        into.receiveTimeNanos = receiveTimeNanos;
+        into.sendTimeNanos = sendTimeNanos;
         into.levelCount = levelCount;
         for (int i = 0; i < levelCount; i++) {
             levels.next();
@@ -112,7 +127,8 @@ public final class VendorQuoteCodec {
             return DecodeResult.WRONG_TEMPLATE;
         }
 
-        // A newer schema version may have a longer block, never a shorter one.
+        // A newer schema version may have a longer block, never a shorter one. This also turns away version 0, which did
+        // not say where or when a quote came from.
         int blockLength = headerDecoder.blockLength();
         int groupStart = MessageHeaderDecoder.ENCODED_LENGTH + blockLength;
         int entriesStart = groupStart + GroupSizeEncodingDecoder.ENCODED_LENGTH;

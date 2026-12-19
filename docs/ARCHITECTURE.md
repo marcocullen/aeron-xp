@@ -101,6 +101,19 @@ One thread does not make a replay exact by itself. How many quotes are read per 
 depend on timing. Replaying exactly needs the order in which the thread consumed its inputs, including configuration
 changes and time.
 
+## Observation
+
+Planned, Features 13 to 16. The critical thread only notes the time at each stage boundary and writes a record to a ring.
+An observer thread turns the records into histograms, and a separate service merges those of every process.
+
+```
+ critical thread ──ring──▶ observer thread ──once a second, Aeron──▶ observation service
+   one record per tick       one histogram per stage                   merges and shows
+   full? drop and count
+```
+
+A full ring must never slow a price down, so records can be lost, and the count of lost ones is part of the result.
+
 ## Bad input on the hot path
 
 A malformed vendor message is expected data, not an exceptional event. Building an exception captures a stack trace and
@@ -111,6 +124,8 @@ Agrona `AtomicCounter`, and drop. Exceptions stay for programming errors, with a
 
 ## Roadmap
 
+In build order. Feature numbers are names, so they do not change when the order does.
+
 | Feature | What | State |
 |----|-------|-------|
 | 0 | Build groundwork | merged |
@@ -120,9 +135,14 @@ Agrona `AtomicCounter`, and drop. Exceptions stay for programming errors, with a
 | 4 | Ingress thread and conflating ring | merged, replaced by 5 |
 | 5 | Single-threaded engine, conflation before combining | merged |
 | 6 | Cleanse phase in the feed handler, withdrawals | merged |
-| 7 | Source health and cross-source sanity | next |
-| 8 | Identity and time on the wire | |
-| 9 | Runnable engine, client quotes, latency benchmark | |
+| 8 | Identity and time on the wire | in review |
+| 17 | Topology in Docker | in review |
+| 13 | Observation core, on the feed handler | |
+| 9 | Runnable engine, client quotes | |
+| 14 | Observe the engine | |
+| 15 | Observation service | |
+| 16 | Benchmark and decisions | |
+| 7 | Source health and cross-source sanity | |
 | 10 | House configuration and real pricing | |
 | 11 | Snapshots, failover, kill switch | |
 | 12 | Replay | |

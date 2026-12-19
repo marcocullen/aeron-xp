@@ -2,6 +2,20 @@
 
 Features of the FX pricing engine, one branch and PR each (`feature/NN-name`, titled "Feature N: ..."). **"Feature N" is always our own number.** GitHub numbers its PRs separately, so those are written "GitHub #N". Features 0 to 6 were built on `slice/NN-name` branches, with PRs titled "PRn". Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/TOPOLOGY.md](docs/TOPOLOGY.md).
 
+## Order
+Feature numbers are names, not an order. Done: 0 to 6. Then:
+
+**8 → 17 → 13 → 9 → 14 → 15 → 16 → 7 → 10 → 11 → 12**
+
+| Epic | Features |
+|---|---|
+| Pipeline: a tick becomes a client quote | 0 to 6, 8, 17, 9 |
+| Observation: how long each stage takes, live | 13 to 16 |
+| Trust: never price from a bad source | 7 |
+| House pricing and operations | 10, 11, 12 |
+
+Until Feature 7, a silent source stays live and a spike reaches the price. That is fine against a simulator, not for real use.
+
 ## Feature 0: Build groundwork
 Status: done (GitHub #1)
 
@@ -43,30 +57,30 @@ Status: done (GitHub #7)
 - The engine's `Cleanser` stub is gone. `CompositeBook.NO_SOURCE` marks a price that is missing or blended.
 
 ## Feature 7: Source health and cross-source sanity
-Status: next
+Status: pending, after Feature 16
 - Feed handler: a sequence gap or reset, a new Aeron session or a lost vendor image withdraws every live source of that feed. We cannot tell which source a gap hit. The withdrawals go through `UnsentQuotes`, so the resend limit paces them and a newer quote replaces its own.
 - Engine, expiry: arrival time per source in `LatestQuotes`, from an injected `NanoClock` read once per cycle. After polling, each cycle checks one pair for expired sources. The limit is per pair, in `SourceLimits`.
 - Engine, dead feed: a lost image or a new session takes down all the feed's sources. Checked on the pricing thread, not in Aeron's callback.
 - Engine, sanity: just before aggregation, `SourceSanity` leaves out a source whose mid is too far from the median of all sources, per band. Left out, not withdrawn, so it counts again once the others catch up. Before, not after, because best price would already have picked the outlier. This is the only spike check.
 - Two sources that disagree: no price. A single source: priced and counted. A crossed composite: kept, flagged and counted, so Feature 9 must never publish one.
 - Starting limits, to tune: 5 s expiry and 20 bps for every pair.
+- Network delay and loss between the containers of Feature 17.
 - Simulator: options to inject spikes, gaps and silence. Only the feed handler's reaction can be watched running until Feature 9.
 
 ## Feature 8: Identity and time on the wire
-Status: pending
-- Feed id, vendor session, our own stream sequence (quote ids are no longer in order after a resend), feed handler receive timestamp and registry version in `pricing-schema.xml`. Registries loaded, not compiled in.
+Status: in review
+- `VendorQuote` (schema version 1) gains: feed id, vendor session, our own stream sequence (quote ids are no longer in order after a resend), and the feed handler's receive and send times.
 - `FeedHandlerMain` stops importing `VendorSimMain`.
 
-## Feature 9: Runnable engine and latency benchmark
-Status: pending
-- `ClientQuote` message, `ClientTier` enum, pass-through `Pricer`, `PricingMain`, `CountersReporter`.
-- HdrHistogram tick-to-quote latency and staleness, steady and under burst, with busy-spin dedicated threads. macOS numbers indicative only.
-- Use it to decide: one thread or two, the fragment limit of 32, and whether the feed handler should sit on the pricing box.
-- Two instances sharing a driver and an endpoint: a stalled one must not silence the other.
+## Feature 9: Runnable engine
+Status: pending, after Feature 13
+- `ClientQuote` message, `ClientTier` enum, pass-through `Pricer`, `PricingMain`.
+- A crossed price is never sent to a client.
 
 ## Feature 10: House configuration and real pricing
 Status: pending
 - `PairConfig` (bands, distance from the other sources, expiry and throttle per pair), `PairConfigStore`.
+- Registries loaded, not compiled in, with their version on the wire.
 - `Pricer`: mid → skew → per tier and band markup → round away from mid.
 - Per-pair throttle where the dirty pair is taken, so a suppressed price is never aggregated, with a timer so the last one is still sent.
 - Choose the aggregation: best price, weighted mid, median, LP pools per tier.
@@ -83,15 +97,53 @@ Status: pending
 - Record raw vendor ticks at the feed handler, before cleansing, for audit.
 - Record inputs in the order the pricing thread consumed them, with configuration and time; replay gives identical quotes.
 
+## Epic: Observation
+A live histogram per stage for the feed handler and the engine, without slowing either down.
+- The critical thread notes the time at each stage boundary and writes one small record per tick or price to a ring. It never waits: if the ring is full the record is dropped and counted. The drop count is always shown, because drops happen at the busiest moments and flatter the numbers.
+- An observer thread in the same process drains the ring into one HdrHistogram per stage. Once a second it publishes them on an Aeron stream, and a separate service merges and shows them. Histograms can be merged; percentiles cannot be averaged.
+- The ring is Agrona's `OneToOneRingBuffer`, not the Disruptor: one writer, one reader, a message type on each record, and already a dependency. The Disruptor earns its place if several consumers must read the same records.
+- Every tick is timed at first. Sample 1 in N if Feature 16 shows that it costs too much.
+
+## Feature 13: Observation core, on the feed handler
+Status: pending, after Feature 17
+- `observation-schema.xml`, the ring, the observer thread, the histograms. The feed handler prints live percentiles.
+- Stages: vendor send → receive, decode and map, cleanse, publish.
+- Shows p50, p99, p99.9, p99.99, p99.999 and max, with the sample count. At 20,000 ticks a second, about 100 samples lie beyond p99.99 after 50 seconds, and beyond p99.999 after 8 minutes. So the last two are shown since start only, not per second.
+- Tests: exact timings with a fake clock, a full ring never blocks, no allocation.
+
+## Feature 14: Observe the engine
+Status: pending, after Feature 9
+- Per quote: feed handler send → engine read, decode and store.
+- Per price: wait in `DirtyPairs`, aggregate, price, publish.
+- End to end: feed handler receive → client quote sent, and the age of the oldest quote folded into that price.
+
+## Feature 15: Observation service
+Status: pending
+- Its own process. Shows a live histogram per stage for the last second, the last 10 seconds and since start. Terminal first; a web page later if wanted.
+
+## Feature 16: Benchmark and decisions
+Status: pending
+- Steady and burst load, with busy-spin dedicated threads. Timed from when a tick should have been sent, so that a stall is not hidden. macOS numbers indicative only.
+- The cost of observing: on against off.
+- Use it to decide: one thread or two, the fragment limit of 32, and whether the feed handler should sit on the pricing box.
+- Two instances sharing a driver and an endpoint: a stalled one must not silence the other.
+
+## Feature 17: Topology in Docker
+Status: in review
+- The vendor simulator and the feed handler in a container each: own IP address, Media Driver and shared memory. A vendor network and an internal network, with only the feed handler on both. Later processes join as they are built.
+- Every channel comes from arguments, our internal one included, so one machine can run several feed handlers.
+- For the shape of the topology, not for latency: on a Mac, containers run in a virtual machine, and the tail percentiles would measure its scheduling.
+
 ## Backlog
-Keep spot and forward books apart, per-shard multicast groups, Linux pinning, Docker multi-host, RFQ service, remove the old archive demos from the jar and rewrite the README.
+Keep spot and forward books apart, per-shard multicast groups, Linux pinning, RFQ service, remove the old archive demos from the jar and rewrite the README.
 
 ## Notes
 
 **Changed from the original plan**
-- Numbering shifted: topology doc joined Feature 2, the feed handler became Feature 3, and run/replay and the benchmark moved later, now Feature 12 and Feature 9.
+- Numbering shifted: topology doc joined Feature 2, the feed handler became Feature 3, and run/replay and the benchmark moved later, now Feature 12 and Feature 16.
 - One thread per shard, not two. The two-thread design with a seqlock and a conflating ring was built in Feature 4 and replaced in Feature 5: it rebuilt the composite on every tick, before conflating, and added a handoff to every price. `Topology` `SINGLE` / `SPLIT` is gone.
-- The roadmap after Feature 5 was reordered: source health, identity and a benchmark come before real pricing. `InMemoryQuoteStore` was dropped because nothing would read it.
+- Observation became its own epic (Features 13 to 16), built around Features 8 and 9. Feature 7 waits until after it: measuring the pipeline comes first. The benchmark moved from Feature 9 to 16, and loading registries from 8 to 10.
+- `InMemoryQuoteStore` was dropped because nothing would read it.
 - Vendor → internal mapping happens once, in the feed handler, not in each pricing instance.
 - The multi-LP composite book moved from the backlog into Feature 4.
 - Shards are by pair, never by vendor.
@@ -101,7 +153,7 @@ Keep spot and forward books apart, per-shard multicast groups, Linux pinning, Do
 - Marco reads, reviews and is quizzed; Claude writes the code.
 
 **Schemas and types**
-- Internal: `pricing-schema.xml`, package `org.starquake.sbe`, schema id 1. `VendorQuote` (template 1) is our normalised LP quote: prices `int64` in 1e-8 units, `pairId` int32, `lpId` uint16, levels group count uint8.
+- Internal: `pricing-schema.xml`, package `org.starquake.sbe`, schema id 1. `VendorQuote` (template 1) is our normalised LP quote: prices `int64` in 1e-8 units, `pairId` int32, `lpId` uint16, levels group count uint8. Version 1 added identity and times; version 0 is rejected. Add fields at the end of the block with `sinceVersion`.
 - Vendor: `vendor-schema.xml`, package `org.starquake.vendor.sbe`, schema id 100. `VendorTick`: 6-char symbol, 4-char LP code, price = mantissa × 10^exponent (int8), per-session `sequence` that advances even on a drop, so gaps mean loss.
 - Both packages generate their own `MessageHeaderEncoder`/`Decoder`: import from the right one.
 - `LadderQuote` is mutable and pre-allocated, max 10 levels (`MAX_LEVELS`). `VendorQuoteCodec` is not thread safe; `decode` returns a `DecodeResult` and never throws on bad input.
@@ -116,14 +168,17 @@ Keep spot and forward books apart, per-shard multicast groups, Linux pinning, Do
 - Composite prices are kept for fixed standard bands, set by us, so an LP cannot change which sizes we price.
 
 **Gotchas**
+- On an M4 Max `System.nanoTime` costs about 8 ns to read but moves in steps of about 42 ns. Shorter stages show as 0 or 42: compare averages, or use a microbenchmark.
+- Times from two processes compare only on one machine. Across hosts they need synchronised clocks.
 - In tests, wait for `Subscription.isConnected()` as well as the publication's: the publication can connect before the subscription has its image.
 - `sbe-tool` is pinned to 1.33.2: Aeron 1.46.7 needs Agrona 1.x; newer sbe-tool needs 2.x.
 - Agrona 1.23.1: `ShutdownSignalBarrier` is not `AutoCloseable`; a `sun.misc.Unsafe` warning prints on JDK 25.
 - Tests and runs need `--add-opens java.base/sun.nio.ch=ALL-UNNAMED` (set in `build.gradle`).
 - Test pattern: embedded `MediaDriver` with `CommonContext.generateRandomDirName()`, `dirDeleteOnShutdown(true)`, `aeron:ipc`.
-- `FeedHandlerMain` publishes on `aeron:udp?control=localhost:40002|control-mode=dynamic`, stream 2001.
+- `FeedHandlerMain` needs `<feedId> <vendorChannel> <vendorStreamId> <internalChannel>`; `./gradlew feedHandler` defaults to the simulator. It publishes on `aeron:udp?control=localhost:40002|control-mode=dynamic`, stream 2001.
 - Background jobs in a script ignore SIGINT: stop the processes with SIGTERM.
 - `VendorSimMain` publishes on `aeron:udp?endpoint=localhost:40001`, stream 1001, and counts drops until something subscribes.
-- Docker images were not rebuilt after the Java 25 bump: untested.
+- The Docker image works on Java 25 with `docker-compose-topology.yml`. The two older compose files, for the archive demos, are untested since the bump.
+- A container needs more than Docker's default 64 MB of `/dev/shm` for a Media Driver.
 - `git push` over HTTPS has no stored credential here; push with the `gh` credential helper or run `gh auth setup-git`.
 - The repo is public: no employer names in code, docs, commits or PRs.

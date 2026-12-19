@@ -61,7 +61,7 @@ shadowJar {
 
 tasks.register('vendorSim', JavaExec) {
     group = 'application'
-    description = 'Runs the simulated vendor feed. Optional: --args="<messagesPerSecond>"'
+    description = 'Runs the simulated vendor feed. Optional: --args="<messagesPerSecond> <channel>"'
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'org.starquake.vendor.VendorSimMain'
     jvmArgs '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED'
@@ -69,9 +69,10 @@ tasks.register('vendorSim', JavaExec) {
 
 tasks.register('feedHandler', JavaExec) {
     group = 'application'
-    description = 'Runs the feed handler: vendor ticks in, internal quotes out.'
+    description = 'Runs the feed handler. Default is feed 1 on the simulated vendor. Optional: --args="<feedId> <vendorChannel> <vendorStreamId> <internalChannel>"'
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'org.starquake.feed.FeedHandlerMain'
+    args '1', 'aeron:udp?endpoint=localhost:40001', '1001', 'aeron:udp?control=localhost:40002|control-mode=dynamic'
     jvmArgs '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED'
 }
 

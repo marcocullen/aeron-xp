@@ -1,0 +1,3 @@
+# The image needs nothing but the jar.
+*
+!build/libs/aeron-app-*-all.jar
