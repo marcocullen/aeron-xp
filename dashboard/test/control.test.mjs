@@ -514,6 +514,68 @@ test('a pull found in place is live when each cell is, at a revision of its own'
     assert.equal(desk.log[0].state, 'live');
 });
 
+/** Every way in which so many requests can begin, in order, and end, in any order: [[0, 'begin'], [1, 'begin'], [0, 'end'], ...]. */
+function interleavings(count, begun = 0, open = [], soFar = []) {
+    if (begun === count && open.length === 0) {
+        return [soFar];
+    }
+    const next = begun < count ? interleavings(count, begun + 1, [...open, begun], [...soFar, [begun, 'begin']]) : [];
+    return next.concat(...open.map((each) =>
+        interleavings(count, begun, open.filter((other) => other !== each), [...soFar, [each, 'end']])));
+}
+
+const product = (choices, count) => (count === 0 ? [[]]
+    : product(choices, count - 1).flatMap((some) => choices.map((choice) => [...some, choice])));
+
+test('the alarm of a pull ends when it is confirmed, or by a resume that began after it and was taken, in every order', () => {
+    // Lost: the service took it, and we never heard.
+    const requests = ['pull', 'resume'].flatMap((kind) => ['taken', 'refused', 'lost'].map((outcome) => ({ kind, outcome })));
+    let tried = 0;
+    for (const actions of [...product(requests, 2), ...product(requests, 3)]) {
+        for (const events of interleavings(actions.length)) {
+            const { desk, clock, next } = start(change('EURUSD', 1, REVISION, { enabled: actions[0].kind === 'pull' }));
+            const cell = desk.cell('EURUSD', 1);
+            const name = events.map(([i, what]) => `${what} ${i} ${actions[i].kind} ${actions[i].outcome}`).join(', ');
+            const when = (i, what) => events.findIndex(([j, each]) => j === i && each === what);
+            // A pull tries again until it is last. A resume is only taken if nothing came before it.
+            const atService = actions.map((action, i) => ({ ...action, i, at: when(i, action.kind === 'pull' ? 'end' : 'begin') }))
+                .filter(({ outcome }) => outcome !== 'refused').sort((one, other) => one.at - other.at);
+            const revisionOf = (i) => REVISION + 10 * (1 + atService.findIndex((action) => action.i === i));
+            const lastPull = actions.findLastIndex(({ kind }) => kind === 'pull');
+
+            const entries = [];
+            let ended = lastPull < 0;
+            events.forEach(([i, what], step) => {
+                const { kind, outcome } = actions[i];
+                if (what === 'begin') {
+                    entries[i] = desk.begin(kind, [cell]);
+                } else if (outcome === 'taken') {
+                    desk.accepted(entries[i], [{ cell, config: { ...cell.config, enabled: kind === 'resume' } }], revisionOf(i));
+                    ended ||= kind === 'resume' && i > lastPull;
+                } else {
+                    desk.failed(entries[i], 'No');
+                }
+                clock.millis += 2000;
+                const pulls = events.slice(0, step + 1).some(([j, each]) => each === 'begin' && j === lastPull);
+                if (pulls) {
+                    assert.equal(desk.latePulls().length, ended ? 0 : 1, `${name}: after step ${step}`);
+                }
+            });
+
+            const final = atService.at(-1);
+            const on = (final?.kind ?? (actions[0].kind === 'pull' ? 'resume' : 'pull')) === 'resume';
+            next(10_000, (message) => {
+                change('EURUSD', 1, REVISION + 10 * atService.length, { enabled: on })(message);
+                live(message);
+            });
+            const confirmed = !on || actions[lastPull]?.outcome === 'taken';
+            assert.equal(desk.latePulls().length, ended || confirmed ? 0 : 1, `${name}: after the engine`);
+            tried++;
+        }
+    }
+    assert.equal(tried, 36 * 3 + 216 * 15);
+});
+
 // --- Resuming
 
 const asSeen = (cells) => cells.map((cell) => ({ cell, config: cell.config }));

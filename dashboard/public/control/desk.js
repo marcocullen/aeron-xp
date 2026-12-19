@@ -45,7 +45,10 @@ class Cell {
     /** Requests on their way that change this cell. */
     inFlight = 0;
     believeUntil = 0;
-    /** A pull that no engine has confirmed: when it was first asked, and its revision once the service took it. Else null. */
+    /**
+     * A pull that no engine has confirmed, else null: its number, when the first of them was asked for, and its revision once the
+     * service took it.
+     */
     pulling = null;
 
     constructor(pair, tier) {
@@ -121,6 +124,8 @@ export class Desk {
     /** The staged edits are on their way, and cannot be changed until we know the answer. */
     sending = false;
     #bySymbol = new Map();
+    /** Numbers what is sent, in the order in which the trader asked for it. Answers come in any order. */
+    #asked = 0;
     /** What the last pull from this page switched off, and nobody has switched on since. */
     #lastPulled = new Set();
 
@@ -392,12 +397,14 @@ export class Desk {
 
     /** A line in the log, and the cells marked as on their way. */
     begin(kind, cells) {
-        const entry = { kind, cells, at: this.now(), state: 'sending', text: '', waiting: new Map() };
+        const entry = { number: ++this.#asked, kind, cells, at: this.now(), state: 'sending', text: '', waiting: new Map() };
         this.log = [entry, ...this.log].slice(0, MAX_LOG);
         cells.forEach((cell) => { cell.inFlight++; });
         if (kind === 'pull') {
             this.#lastPulled = new Set(cells.filter((cell) => cell.config.enabled || this.#lastPulled.has(cell)));
-            cells.forEach((cell) => { cell.pulling = { since: cell.pulling?.since ?? this.now(), revision: null }; });
+            cells.forEach((cell) => {
+                cell.pulling = { number: entry.number, since: cell.pulling?.since ?? this.now(), revision: null };
+            });
         }
         return entry;
     }
@@ -410,7 +417,8 @@ export class Desk {
                 cell.believeUntil = this.now() + BELIEVE_MILLIS;
             }
             cell.refused = [];
-            if (entry.kind === 'resume') {
+            // Not a pull that was asked for after this resume.
+            if (entry.kind === 'resume' && cell.pulling?.number < entry.number) {
                 cell.pulling = null;
             }
             if (cell.staged) {
@@ -438,8 +446,8 @@ export class Desk {
         entry.state = 'pending';
         for (const cell of entry.cells) {
             entry.waiting.set(cell, revisionOf(cell));
-            if (entry.kind === 'pull') {
-                cell.pulling = { ...cell.pulling, revision: revisionOf(cell) };
+            if (cell.pulling?.number === entry.number) {
+                cell.pulling.revision = revisionOf(cell);
             }
         }
         this.#end(entry);
