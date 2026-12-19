@@ -227,7 +227,7 @@ public final class PricingAgent implements Agent {
         unpriced.onBookDue(slot, stored);
         for (int cell = cell(slot, 0); cell < cell(slot + 1, 0); cell++) {
             throttle.onQuoteChanged(cell);
-            unpriced.onQuote(cell, quote.receiveTimeNanos);
+            unpriced.onQuote(cell, quote.receiveTimeNanos, quote.sourceTimeNanos);
         }
         observer.onQuoteStored(quote.sendTimeNanos, read, stored);
         return dirty.mark(slot);
@@ -335,6 +335,8 @@ public final class PricingAgent implements Agent {
         clientQuote.configRevision = config.revision;
         clientQuote.sendReason = reason.id;
         clientQuote.newestReceiveTimeNanos = unpriced.newestReceived(cell);
+        clientQuote.newestSourceTimeNanos = unpriced.newestSource(cell);
+        clientQuote.heldNanos = unpriced.onReleased(cell, throttle.freeSince(cell, reason, now), now);
         // Earlier, smaller changes may have been held, but a move that breaks out the first time we see it was not. How
         // fast it goes is what matters most about a breakout.
         boolean atOnce = reason == SendReason.BREAKOUT && hasNewQuotes && !throttle.hadSeenMove(cell);
@@ -343,6 +345,7 @@ public final class PricingAgent implements Agent {
             refusedCount++;
             counters.booksRefused.incrementOrdered();
             throttle.onRefused(cell, now);
+            unpriced.onRefused(cell);
             if (atOnce) {
                 // It should have gone now. Whenever it does, and with whatever newer quotes, it has waited since.
                 unpriced.holdFrom(cell, now);

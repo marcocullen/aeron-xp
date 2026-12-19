@@ -110,7 +110,7 @@ Only to a cell that has been configured. The first rule that applies wins.
 
 ## 6. Pricing instance → clients and desk
 
-`ClientQuote`, schema version 3: adds `tierId`, `configRevision` and `sendReason`. A stream per tier, `ClientTier.streamId`. Its
+`ClientQuote`. Schema version 3 added `tierId`, `configRevision` and `sendReason`, and version 4 the vendor's time of the newest tick and how long the throttle kept it back, see [RFQ.md](RFQ.md). A stream per tier, `ClientTier.streamId`. Its
 `sequence` counts per stream. Tier streams go out on the client channel. House goes only to the control service, on a channel of
 its own, so that no client can see our mid.
 

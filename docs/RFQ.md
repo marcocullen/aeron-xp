@@ -21,9 +21,9 @@ plain arrays, and answers from memory. Any instance can answer any request.
 | Shard by pair? | No | What grows is the number of requests, not of prices. A busy pair is read more often, but it is the same few cache lines. Splitting would also stop one instance from comparing pairs. Cost: every instance receives every quote, 10,000 to 100,000 small messages a second |
 | How do prices reach the instances? | Each subscribes to the engine's client channel | Today that is Aeron's multi-destination cast, where the engine's driver sends once for each subscriber. Fine for a few. With many, use real multicast: one send, and only the channel in the arguments changes |
 | A load balancer? | In the client library, not a box in the middle | Aeron keeps a session between two ends, which a UDP balancer would break, and it would add a hop. The client knows the instances, picks one and moves on if it fails. Cost: clients need the list |
-| Routing the answer | Aeron response channels | Each client gets a stream of its own back. No client address in a message, so nobody can direct our traffic at someone else |
+| Routing the answer | Aeron response channels | Each client gets a stream of its own back. No client address in a message, so nobody can direct our traffic at someone else. Cost: Aeron 1.46 calls them experimental, and its driver must be told to allow them. Only the processes that ask and answer do, see `RfqChannels` |
 | A fresh price, or the last one streamed? | The last one streamed | Stream and answer agree, apart from the client's own overlay. Cost: up to one interval old by design, 100 ms for Bronze. The answer says how old. Pricing each request from the book with `TierPricer` is possible later |
-| Where are clients kept? | In every instance, all of them | 5,000 clients, each with a setting of its own for all 28 pairs, would be under 5 MB. Any instance can then serve any client |
+| Where are clients kept? | In every instance, all of them | 5,000 clients, each with a setting of its own for all 28 pairs, are some 7 MB. Any instance can then serve any client |
 | State? | None in these features | An answer is indicative: it cannot be dealt on. See [Later](#later-quotes-a-client-can-deal-on) |
 
 ## Clients
@@ -63,9 +63,18 @@ The way there is that of the tier settings, see [CONTROL.md](CONTROL.md) section
 - In the service a thread of its own reads, checks and drops what is not new. The rest crosses a ring to the service thread, which alone owns the map. Nothing is
   allocated when a known client changes.
 - **No client record, no price.** A client not heard of yet gets no price, and never the plain tier price: its overlay might say otherwise. Until an
-  instance has heard a full round it answers `NOT_READY`, and the client library moves to the next one. So a restart costs that instance up to 5 seconds, while the other serves.
-- **Is it live?** Once a second each instance sends the number of clients it has, and a digest of all their ids and revisions, on stream 4003. If it equals the
+  instance has heard the whole list it answers `NOT_READY`, and the client library moves to the next one. So a restart costs that instance up to 5 seconds, while the other serves.
+- **When has it heard the whole list?** Once a second the control service says on stream 4002, behind everything it has sent so far, how many clients it has and the digest of them,
+  `ClientListState`. An instance whose own count and digest are the same at that point has all of it. From then on it is ready, and stays so: if the control service stops, it goes on with
+  what it has. Both messages go through the same ring, so their order holds.
+- A client is never removed, only switched off.
+- **Is it live?** Once a second each instance sends the number of clients it has, and a digest of all their ids and revisions, on stream 4003, as `ClientListState` too. If it equals the
   control service's own, everything set is live on that instance. The desk's page shows this for each instance.
+
+What a client starts with: on, no markup and no skew, a minimum spread of 1, at most 25 million, and 1,000, 500, 100 or 50 requests a second from Platinum to Bronze. Name and tier cannot be
+changed on the page.
+
+The rate is an allowance of that many requests, full at the start and refilled evenly over a second.
 
 The desk's page is `/control/clients/`: find a client by name or id, see its tier, change or pull it, for all pairs or one, and see whether each instance has it. Staging,
 conflicts, limits, the audit file and the warnings for unusual changes work as on the control panel.
@@ -90,8 +99,11 @@ A candidate is one size band of one pair, from the client's tier, **with the cli
 
 1. The pair or the base currency fits.
 2. The band is at least the amount. Prices are for the full amount, so sizes are never added up.
-3. The client may trade the pair, and the amount is within its limit.
+3. The amount is within the client's limit for the pair.
 4. The quote is not older than allowed, and the spread is not wider.
+
+A price that cannot be used is not a candidate at all: switched off for the client, either for all pairs or for this one, not positive after the overlay, withdrawn, or not heard for 2.5 s. If
+that leaves nothing for the pairs asked for, the answer is `NO_PRICE`. Only then do the filters count, so `NO_MATCH` means that there was a price.
 
 The rest are ranked. The first difference decides, so the same quotes and request always give the same answer:
 
@@ -110,14 +122,14 @@ when a request leaves the pair open, such as "sell 10 million euros against anyt
 
 ## What an answer says
 
-Every request gets exactly one answer, with its `requestId`, the instance, and one status:
+Every request that can be read gets exactly one answer. One that cannot be read has no id to answer to, and is counted. An answer comes with its `requestId`, the instance, and one status:
 
 | Status | When |
 |---|---|
 | `QUOTED` | At least one match, best first |
 | `NO_MATCH` | Prices exist, but none passes. With the first filter that left nothing: pair, amount, client, age or spread |
 | `NO_PRICE` | There is no usable price for what was asked: the tier or client is off, the price was withdrawn, or the engine is silent |
-| `BAD_REQUEST` | A field is unknown or out of range |
+| `BAD_REQUEST` | A field is unknown or out of range. With the field |
 | `UNKNOWN_CLIENT` | No record of this client, though the list is complete |
 | `NOT_READY` | The instance has not heard the whole list of clients yet |
 | `BUSY` | Over the client's rate, or the instance has too much waiting |
@@ -143,14 +155,19 @@ the times to take it apart, and the client adds the last one:
   report the whole with percentiles.
 - **Two figures, never mixed.** *Round trip*: request sent to answer received, which is how fast we answer. *Vendor to client*: how old the market in the answer is.
   Waiting for the throttle and on the shelf is chosen, not slow, so report vendor to client also **without those waits**: that is the flight time, what the system itself costs.
-  For that the engine says how long the throttle made **that newest tick** wait, `heldNanos`. Not how
+  For that the engine says how long the throttle made **that newest tick** wait, `heldNanos`: until it was free to go, so if we are late, that is our time.
+  A price repeated without a newer tick adds the time since it was last sent, because that is the throttle's choice as well. Not how
   long the oldest change in the price was held, which the dashboard shows as "Held by the throttle": with ticks arriving all the time, that one is much longer.
-- These are different processes' clocks. On one machine they are one clock. Across machines the parts are sent as unknown, until clocks are synchronised.
+- These are different processes' clocks. On one machine they are one clock. Across machines the parts are sent as unknown, until clocks are synchronised. An instance is told at its start
+  which of the two it is. What is measured within one process, such as the time on the shelf, is always sent.
+- `PriceJourney` takes one answer apart. Everything that shows or reports these times uses it.
 - It needs two new fields at the end of `ClientQuote`, version 4: `newestSourceTimeNanos`, of the same tick as `newestReceiveTimeNanos`, and `heldNanos`.
   The engine keeps them beside the receive time it already keeps. Measure the engine before and after: it must not get slower.
 
 ## Rules for the service
 
+- **A session's answer stream lives as long as the image of its requests.** `isConnected` does not tell: after a session has gone, its stream can report that it is connected again when another one
+  joins, though it takes nothing and nobody hears it (`ResponseChannelTest`). Opening one must not wait for the driver: ask, and look again next turn.
 - One thread for prices and answers. Each turn it first reads waiting quotes, bounded as in `PricingAgent`, then answers a bounded batch of requests. So an
   answer uses the newest quotes that have arrived, and a flood of requests cannot starve the quotes.
 - The engine's rules hold: nothing allocated per message, no locks, no waiting, no exceptions for bad input, clocks injected,
@@ -202,6 +219,24 @@ dashboard's stylesheet, themes and links.
 - "Keep asking" repeats the request a few times a second and draws the round trips.
 - `POST /quotes` takes and returns JSON. Jackson is allowed here, as in the control service, and nowhere near the service's thread.
 
+## HTTP
+
+Both services answer only their own pages, and report mistakes as the control panel's does: `{"problems": [{"field": ..., "text": ...}]}`, with 400, 403, 413 or 415.
+
+**The gateway, port 8083.** The messages are in [`dashboard/sample-rfq.json`](../dashboard/sample-rfq.json): `request`, then `answer`, and `clients`.
+
+- `GET /clients?find=text` finds clients whose name contains the text, or whose id it is. At most 50, lowest id first, and without `find` the first 50. They come from stream 4002.
+- `POST /quotes` answers 200 with the service's answer, whatever its status, and 504 with `{"status": "NO_ANSWER", "attempts": 2, ...}` if nobody answered.
+- Prices are in units of 1e-8, times in nanoseconds. `pair` and `baseCurrency` are symbols or `null`.
+- `gatewayNanos` is all the time in the gateway, `roundTripNanos` the part of it over Aeron, and `serviceNanos` the part of that inside the instance. The page measures the whole itself, so it can tell them apart.
+- `ageNanos` is how long ago the instance stored the quote when the gateway had the answer. The page counts on from there. `journey` is `null` if the clocks do not compare.
+
+**The control service, port 8081.** The messages are in [`dashboard/sample-clients.json`](../dashboard/sample-clients.json): `found`, `events` and `changes`.
+
+- `GET /clients?find=text` finds clients in the same way, with all that is set for them, and says how many there are in all.
+- `GET /clients/events`: server-sent events, once a second: what the control service has, and each instance it has heard, with whether everything set is live there.
+- `POST /clients/changes` changes all of these clients, or none. A client is complete: a pair that is left out has no setting of its own any more. 200, 400, 403, 409, 413, 415 and 500 as for `POST /changes`.
+
 ## Addresses
 
 | | Native | Docker |
@@ -209,7 +244,7 @@ dashboard's stylesheet, themes and links.
 | Requests to instance 1 and 2, stream 5001 | `localhost:40031`, `localhost:40032` | on the client network |
 | Answers from instance 1 and 2, stream 5002, `control-mode=response` | control `localhost:40041`, `localhost:40042` | the same |
 | Clients and overlays, stream 4002 | on the channel of the tier settings | the same |
-| What an instance has, stream 4003 | to `localhost:40023` | on the internal network |
+| What an instance has, stream 4003 | to `localhost:40023`, where the control service listens | on the internal network |
 | Page | `127.0.0.1:8083`, `RFQ_PORT` to change it | on the network that publishes ports, and published on `127.0.0.1` only |
 
 Requests and answers are in `rfq-schema.xml`, schema 400. Client records and what an instance has are in `config-schema.xml`. Port 8080 stays free: the owner uses it.
@@ -217,6 +252,11 @@ Requests and answers are in `rfq-schema.xml`, schema 400. Client records and wha
 ## Features
 
 Each is a branch `feature/NN-name`, a PR and a note in `docs/notes/`. 25 comes first, 26 to 30 can then go side by side, and 31 is last.
+
+What each builds against is in the code: `PriceBoard` (26 for 27), `RfqClient` (28 for 29), `RfqRequest`, `RfqAnswer`, `ClientRecord`, `ClientListState` and `ClientListDigest`, with their codecs.
+
+The service is observed like the engine, with a `ProcessKind` of its own. Feature 27 adds it and these stages to `org.starquake.observe`: `rfq.hop` from engine sent to stored, `rfq.shelf` on the shelf, for the
+best match of each answer, and `rfq.answer` from start to sent. Feature 31 puts them on the dashboard.
 
 | Feature | What | Done means |
 |---|---|---|

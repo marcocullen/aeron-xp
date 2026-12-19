@@ -26,14 +26,17 @@ public final class PairRegistry {
     private final Long2LongHashMap ids = new Long2LongHashMap(UNKNOWN);
     private final List<String> symbols;
     private final long[] tickUnits;
+    private final int[] baseCurrencies;
 
     public PairRegistry(List<String> symbols) {
         this.symbols = List.copyOf(symbols);
         tickUnits = new long[symbols.size() + 1];
+        baseCurrencies = new int[symbols.size() + 1];
         for (int i = 0; i < symbols.size(); i++) {
             String symbol = symbols.get(i);
             ids.put(key(symbol), i + 1);
             tickUnits[i + 1] = (symbol.endsWith("JPY") ? YEN_PIP_UNITS : PIP_UNITS) / TICKS_PER_PIP;
+            baseCurrencies[i + 1] = CurrencyCode.of(symbol.substring(0, CurrencyCode.LENGTH));
         }
     }
 
@@ -58,6 +61,25 @@ public final class PairRegistry {
      */
     public long tickUnits(int pairId) {
         return tickUnits[pairId];
+    }
+
+    /**
+     * The currency that amounts are in, as a {@link CurrencyCode}.
+     *
+     * @param pairId from 1 to {@link #maxPairId}
+     */
+    public int baseCurrency(int pairId) {
+        return baseCurrencies[pairId];
+    }
+
+    /** Whether any pair has this base currency. */
+    public boolean isBaseCurrency(int currency) {
+        for (int pairId = 1; pairId < baseCurrencies.length; pairId++) {
+            if (baseCurrencies[pairId] == currency) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Appends one byte to a key: start from 0 and add the symbol's bytes in order. */

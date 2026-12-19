@@ -14,6 +14,13 @@ public final class ClientQuote {
     public long sendTimeNanos;
     /** The feed handler's monotonic clock, when it read the newest tick we have for the pair. 0 if there has been none. */
     public long newestReceiveTimeNanos;
+    /** The vendor's clock, when it sent that same tick. */
+    public long newestSourceTimeNanos;
+    /**
+     * How long the throttle chose to keep that tick back, as opposed to time we needed. A price sent again without a newer
+     * tick was kept back since the last time too.
+     */
+    public long heldNanos;
     public int pairId;
     /** {@link org.starquake.refdata.ClientTier#id}. */
     public int tierId;

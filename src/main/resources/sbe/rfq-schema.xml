@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A client's question and our answer. Described in docs/RFQ.md. -->
+<sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
+                   package="org.starquake.rfq.sbe"
+                   id="400"
+                   version="0"
+                   byteOrder="littleEndian">
+    <types>
+        <composite name="messageHeader">
+            <type name="blockLength" primitiveType="uint16"/>
+            <type name="templateId" primitiveType="uint16"/>
+            <type name="schemaId" primitiveType="uint16"/>
+            <type name="version" primitiveType="uint16"/>
+        </composite>
+        <composite name="groupSizeEncoding">
+            <type name="blockLength" primitiveType="uint16"/>
+            <type name="numInGroup" primitiveType="uint8"/>
+        </composite>
+        <type name="Price" primitiveType="int64" description="units of 1e-8"/>
+        <type name="Amount" primitiveType="int64" description="units of base currency"/>
+        <type name="TimeNanos" primitiveType="int64" description="a monotonic clock. The lowest number means unknown"/>
+    </types>
+
+    <sbe:message name="QuoteRequest" id="1">
+        <field name="requestId" id="1" type="int64" description="the client's own, unique within its session"/>
+        <field name="amount" id="2" type="Amount"/>
+        <field name="clientId" id="3" type="int32"/>
+        <field name="pairId" id="4" type="int32" description="0 is any"/>
+        <field name="baseCurrency" id="5" type="int32" description="three letters, see CurrencyCode. 0 is any"/>
+        <field name="maxSpreadMilliBps" id="6" type="int32" description="0 is no limit"/>
+        <field name="maxQuoteAgeMillis" id="7" type="int32" description="0 is our own limit"/>
+        <field name="side" id="8" type="uint8" description="Side.id"/>
+        <field name="maxResults" id="9" type="uint8"/>
+    </sbe:message>
+
+    <sbe:message name="QuoteAnswer" id="2">
+        <field name="requestId" id="1" type="int64"/>
+        <field name="clientRevision" id="2" type="int64" description="of the client's record it was priced with. 0 is none"/>
+        <field name="startTimeNanos" id="3" type="TimeNanos" description="the instance began on the request"/>
+        <field name="sendTimeNanos" id="4" type="TimeNanos" description="the same clock when it sent this"/>
+        <field name="clientId" id="5" type="int32" description="echoed"/>
+        <field name="instanceId" id="6" type="int32"/>
+        <field name="status" id="7" type="uint8" description="RfqStatus.id"/>
+        <field name="reason" id="8" type="uint8" description="RfqReason.id"/>
+        <!-- Best first. -->
+        <group name="matches" id="9" dimensionType="groupSizeEncoding">
+            <field name="volume" id="10" type="Amount" description="the band. The price is for any amount up to this"/>
+            <field name="bid" id="11" type="Price"/>
+            <field name="ask" id="12" type="Price"/>
+            <field name="quoteSequence" id="13" type="int64" description="ClientQuote.sequence"/>
+            <field name="configRevision" id="14" type="int64" description="ClientQuote.configRevision"/>
+            <field name="newestSourceTimeNanos" id="15" type="TimeNanos" description="vendor sent the newest tick"/>
+            <field name="newestReceiveTimeNanos" id="16" type="TimeNanos" description="feed handler read it"/>
+            <field name="quoteSendTimeNanos" id="17" type="TimeNanos" description="engine sent the quote"/>
+            <field name="storeTimeNanos" id="18" type="TimeNanos" description="instance stored it, on its own clock"/>
+            <field name="heldNanos" id="19" type="int64" description="ClientQuote.heldNanos"/>
+            <field name="pairId" id="20" type="int32"/>
+        </group>
+    </sbe:message>
+</sbe:messageSchema>

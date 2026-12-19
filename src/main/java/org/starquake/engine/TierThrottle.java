@@ -120,6 +120,18 @@ final class TierThrottle {
         return moveSeen[cell];
     }
 
+    /**
+     * Since when the rules would have let a price go that {@link #decide} gave this reason for. Not after {@code now}: if it
+     * is earlier, we are late.
+     */
+    long freeSince(int cell, SendReason reason, long now) {
+        return switch (reason) {
+            case INTERVAL -> due[cell];
+            case REFRESH -> later(due[cell], sentAt[cell] + REFRESH_NANOS);
+            case BREAKOUT, CONFIG, WITHDRAWAL -> now;
+        };
+    }
+
     void onSent(int cell, TierConfig config, SendReason reason, long mid, int bands, long now) {
         configChanged[cell] = false;
         somethingChanged[cell] = false;

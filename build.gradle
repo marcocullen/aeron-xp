@@ -36,9 +36,10 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
-// Separate schemas on purpose: the vendor's wire format is external, pricing is ours, and observation and configuration are not on the price's path.
+// Separate schemas on purpose: the vendor's wire format is external, pricing is ours, and observation and configuration are not on the price's path, and a request for quote is a conversation with a client.
 def sbeSchemas = files('src/main/resources/sbe/pricing-schema.xml', 'src/main/resources/sbe/vendor-schema.xml',
-        'src/main/resources/sbe/observation-schema.xml', 'src/main/resources/sbe/config-schema.xml')
+        'src/main/resources/sbe/observation-schema.xml', 'src/main/resources/sbe/config-schema.xml',
+        'src/main/resources/sbe/rfq-schema.xml')
 def sbeOutput = layout.buildDirectory.dir('generated/sources/sbe')
 
 def generateSbe = tasks.register('generateSbe', JavaExec) {

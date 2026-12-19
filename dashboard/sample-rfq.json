@@ -1,0 +1,136 @@
+{
+ "request": {
+  "clientId": 2,
+  "pair": null,
+  "baseCurrency": "EUR",
+  "side": "SELL",
+  "amount": 10000000,
+  "maxSpreadMilliBps": 0,
+  "maxQuoteAgeMillis": 0,
+  "maxResults": 3
+ },
+ "answer": {
+  "status": "QUOTED",
+  "reason": null,
+  "instance": 1,
+  "clientId": 2,
+  "clientRevision": 1797678000005,
+  "attempts": 1,
+  "gatewayNanos": 410000,
+  "roundTripNanos": 151000,
+  "serviceNanos": 2100,
+  "matches": [
+   {
+    "pair": "EURUSD",
+    "tickUnits": 1000,
+    "amount": 10000000,
+    "bid": 108496000,
+    "ask": 108506000,
+    "costMilliBps": 461,
+    "sequence": 91234,
+    "configRevision": 1797678000000,
+    "ageNanos": 1316100,
+    "journey": {
+     "marketToEngineNanos": 62047,
+     "pricingNanos": 3500,
+     "throttleNanos": 2400000,
+     "toServiceNanos": 58000,
+     "shelfNanos": 1250000,
+     "answeringNanos": 2100,
+     "flightNanos": 64000
+    }
+   },
+   {
+    "pair": "EURGBP",
+    "tickUnits": 1000,
+    "amount": 10000000,
+    "bid": 85421000,
+    "ask": 85439000,
+    "costMilliBps": 1053,
+    "sequence": 91234,
+    "configRevision": 1797678000000,
+    "ageNanos": 1300000,
+    "journey": {
+     "marketToEngineNanos": 62047,
+     "pricingNanos": 3500,
+     "throttleNanos": 2400000,
+     "toServiceNanos": 58000,
+     "shelfNanos": 1233900,
+     "answeringNanos": 2100,
+     "flightNanos": 64000
+    }
+   }
+  ]
+ },
+ "noMatch": {
+  "status": "NO_MATCH",
+  "reason": "SPREAD",
+  "instance": 1,
+  "clientId": 2,
+  "clientRevision": 1797678000005,
+  "attempts": 1,
+  "gatewayNanos": 390000,
+  "roundTripNanos": 148000,
+  "serviceNanos": 1500,
+  "matches": []
+ },
+ "noAnswer": {
+  "status": "NO_ANSWER",
+  "attempts": 2,
+  "gatewayNanos": 501200000
+ },
+ "clients": {
+  "total": 5000,
+  "matched": 5000,
+  "tiers": [
+   {
+    "id": 1,
+    "label": "Platinum"
+   },
+   {
+    "id": 2,
+    "label": "Gold"
+   },
+   {
+    "id": 3,
+    "label": "Silver"
+   },
+   {
+    "id": 4,
+    "label": "Bronze"
+   }
+  ],
+  "pairs": [
+   {
+    "symbol": "EURUSD",
+    "tickUnits": 1000
+   },
+   {
+    "symbol": "USDJPY",
+    "tickUnits": 100000
+   }
+  ],
+  "clients": [
+   {
+    "id": 1,
+    "name": "Platinum client 1",
+    "tier": 1
+   },
+   {
+    "id": 2,
+    "name": "Gold client 2",
+    "tier": 2
+   },
+   {
+    "id": 3,
+    "name": "Silver client 3",
+    "tier": 3
+   },
+   {
+    "id": 4,
+    "name": "Bronze client 4",
+    "tier": 4
+   }
+  ]
+ }
+}
