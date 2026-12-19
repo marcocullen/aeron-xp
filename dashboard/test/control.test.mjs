@@ -513,6 +513,25 @@ test('what the last pull did not switch off is known', async () => {
     assert.deepEqual(desk.notFromLastPull(off), [cells[3]], 'it was off before, though pulled again');
 });
 
+for (const who of ['we', 'they']) {
+    test(`a cell that ${who} resumed after our pull, and someone else pulled, is not called ours`, async () => {
+        const { desk, clock, next } = start();
+        const { sender } = service(desk, clock, ok(REVISION + 50), ok(REVISION + 60));
+        const { cells } = desk.pair('EURUSD');
+        await sender.pull(cells);
+        next(250, (message) => [1, 2, 3, 4].forEach((tier) => change('EURUSD', tier, REVISION + 50, { enabled: false })(message)));
+        assert.deepEqual(desk.notFromLastPull(cells), []);
+        if (who === 'we') {
+            // Their pull comes before any message could show it on.
+            await sender.resume(asSeen([cells[0]]));
+        } else {
+            next(250, change('EURUSD', 1, REVISION + 60, { enabled: true }));
+        }
+        next(250, change('EURUSD', 1, REVISION + 70, { enabled: false }));
+        assert.deepEqual(desk.notFromLastPull(desk.toResume(cells)), [cells[0]]);
+    });
+}
+
 test('a staged edit never switches a cell on, whatever is copied', async () => {
     const { desk, clock } = start();
     const { sender, asked } = service(desk, clock, ok(REVISION + 50));

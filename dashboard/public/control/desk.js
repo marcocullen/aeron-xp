@@ -121,7 +121,7 @@ export class Desk {
     /** The staged edits are on their way, and cannot be changed until we know the answer. */
     sending = false;
     #bySymbol = new Map();
-    /** What the last pull from this page switched off. */
+    /** What the last pull from this page switched off, and nobody has switched on since. */
     #lastPulled = new Set();
 
     constructor(now = Date.now) {
@@ -167,6 +167,14 @@ export class Desk {
         cell.quotesPerSecond = next.quotesPerSecond;
         cell.breakoutsPerSecond = next.breakoutsPerSecond;
         cell.reconcile();
+        this.#forgetIfOn(cell);
+    }
+
+    /** The next pull of it may be someone else's. While a pull of ours is on its way, it is still on and still ours. */
+    #forgetIfOn(cell) {
+        if (cell.config.enabled && cell.inFlight === 0) {
+            this.#lastPulled.delete(cell);
+        }
     }
 
     pair(symbol) {
@@ -433,6 +441,7 @@ export class Desk {
         entry.cells.forEach((cell) => {
             cell.inFlight--;
             cell.reconcile();
+            this.#forgetIfOn(cell);
         });
     }
 
