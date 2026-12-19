@@ -20,7 +20,8 @@ LOW_LATENCY=1 ./run.sh
 
 A spinning thread helps only while it has a core to itself. With twelve on a machine that cannot spare twelve cores, the
 system takes turns between them, and a thread that has lost its core waits for milliseconds, far longer than waking up
-would have taken. The owner saw this on an 8 core machine: the old mode did worse than the default.
+would have taken. That is the likely reason why the old mode did worse than the default on an 8 core machine; the measurements
+still have to show it.
 
 Aeron's three driver threads pay off when one driver carries many streams at high rates. Each of ours carries only a few.
 
@@ -43,6 +44,8 @@ Aeron's three driver threads pay off when one driver carries many streams at hig
 ## Known gaps
 
 - **Not measured yet.** It will be, on Linux, against the default, at 20,000, 100,000 and 200,000 ticks a second.
+- On 8 cores, six spinning threads leave two for the system, the client, the observation service and the control service. That
+  may be too few. If so, let the vendor back off first: it is only the simulator.
 - No thread is pinned. With only two hot threads in each process, pinning becomes practical: one physical core for each, and
   never the two halves of one core.
 

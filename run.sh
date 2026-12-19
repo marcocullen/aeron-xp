@@ -18,9 +18,14 @@ fi
 jvm=(--add-opens java.base/sun.nio.ch=ALL-UNNAMED)
 if [[ ${LOW_LATENCY:-} == 1 ]]; then
     jvm+=(-Dagrona.disable.bounds.checks=true)
-    cores=$(getconf _NPROCESSORS_ONLN)
-    if ((cores <= 6)); then
-        echo "Warning: 6 threads will spin, and there are $cores cores. Expect a worse tail." >&2
+    # Whole cores: two spinning threads on the two halves of one core slow each other down.
+    if command -v lscpu >/dev/null; then
+        cores=$(lscpu -p=CORE,SOCKET | grep -v '^#' | sort -u | wc -l)
+    else
+        cores=$(sysctl -n hw.physicalcpu)
+    fi
+    if ((cores < 8)); then
+        echo "Warning: 6 threads will spin, and there are $cores physical cores. Expect a worse tail." >&2
     fi
 fi
 ./gradlew -q shadowJar
