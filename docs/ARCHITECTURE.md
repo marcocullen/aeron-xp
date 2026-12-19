@@ -13,8 +13,8 @@ The design we are building, not only what exists today (see the roadmap). Where 
    decode → shard filter → safety checks
      → conflate     LatestQuotes, DirtyPairs: every quote
      → take a pair  [throttle here]
+     → [sanity]     leave out sources far from the others
      → aggregate    Aggregator: only the pair being priced
-     → [sanity]     checks that compare sources
      → [price]      skew, markup per tier, rounding
      → [publish]    client quotes
 ```
@@ -25,8 +25,8 @@ Phases in `[brackets]` are planned. A phase is a boundary in the code, not a thr
 |---|---|---|
 | Cleanse | Can this be a price at all? | One quote, every tick |
 | Conflate | What is the latest from each source? | One source, every tick |
+| Sanity | Is a source far from the others? | All sources of one pair, only when priced |
 | Aggregate | What do the sources say together? | All sources of one pair, only when priced |
-| Sanity | Does that make sense? | All sources of one pair, only when priced |
 | Price | What do we show a client? | One book, our configuration |
 
 Everything on the latency path is a plain method call on one thread. A background thread reads counters and does
@@ -77,7 +77,8 @@ A rule belongs where the data it needs is:
 
 - **One quote is enough** (bad price or size, crossed within one LP): the feed handler. Each tick is checked once
   however many instances there are, off the pricing thread, and it scales by vendor.
-- **All sources are needed** (too far from the others, a crossed composite): after aggregation. Planned for PR7. A spike
+- **All sources are needed** (too far from the others): on the pricing thread, just before aggregation, or the best
+  price would already have picked the outlier. A crossed composite can only be seen after it. Planned for Feature 7. A spike
   belongs here: on its own, a source's bad tick looks the same as a real jump. Until then a spike reaches the book.
 
 The first kind is `QuoteCleanser`, explained in [notes/06](notes/06-cleanse-phase.md). The engine keeps only the checks
@@ -92,7 +93,7 @@ for the pair. When no source is left, the book is handed over empty, which tells
 Nothing the feed handler has to say is lost to back-pressure. It never waits, but keeps the latest unsent quote or
 withdrawal of each source and sends it when it can.
 
-An LP that goes silent and a feed that dies still leave their last prices live. That is PR7.
+An LP that goes silent and a feed that dies still leave their last prices live. That is Feature 7.
 
 ## Determinism
 
@@ -110,7 +111,7 @@ Agrona `AtomicCounter`, and drop. Exceptions stay for programming errors, with a
 
 ## Roadmap
 
-| PR | Slice | State |
+| Feature | What | State |
 |----|-------|-------|
 | 0 | Build groundwork | merged |
 | 1 | SBE schema and vendor quote codec | merged |
@@ -118,8 +119,8 @@ Agrona `AtomicCounter`, and drop. Exceptions stay for programming errors, with a
 | 3 | Feed handler: vendor format to internal | merged |
 | 4 | Ingress thread and conflating ring | merged, replaced by 5 |
 | 5 | Single-threaded engine, conflation before combining | merged |
-| 6 | Cleanse phase in the feed handler, withdrawals | in review |
-| 7 | Source health and cross-source sanity | |
+| 6 | Cleanse phase in the feed handler, withdrawals | merged |
+| 7 | Source health and cross-source sanity | next |
 | 8 | Identity and time on the wire | |
 | 9 | Runnable engine, client quotes, latency benchmark | |
 | 10 | House configuration and real pricing | |

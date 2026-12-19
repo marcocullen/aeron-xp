@@ -8,7 +8,7 @@
 
 `org.starquake.engine` is the first half of a pricing instance. `IngressAgent` reads every feed handler's stream, keeps
 the pairs in its `ShardConfig`, combines the ladders of every LP on every feed into one `CompositeBook` per pair, writes it to
-`LatestBookStore` and announces the pair on `ConflatingRing`. There is nothing to run yet: PR5 adds the pricing thread.
+`LatestBookStore` and announces the pair on `ConflatingRing`. There is nothing to run yet: Feature 5 adds the pricing thread.
 
 ```bash
 ./gradlew test --tests 'org.starquake.engine.*'

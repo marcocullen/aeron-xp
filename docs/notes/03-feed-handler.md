@@ -13,7 +13,7 @@ published on a dynamic multi-destination cast channel. `VendorQuoteCodec.decode`
 ./gradlew feedHandler              # another; prints its counters every second
 ```
 
-Until something subscribes to the output (PR4), every good quote is counted as `notConnected`.
+Until something subscribes to the output (Feature 4), every good quote is counted as `notConnected`.
 
 ## Worth understanding
 
