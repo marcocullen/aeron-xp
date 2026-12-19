@@ -3,8 +3,7 @@
 ## What changed
 
 `PricingAgent` notes the time at every stage and tells an `EngineObserver`. The contract is in
-[OBSERVATION.md](../OBSERVATION.md). `PricingMain` still passes `EngineObserver.NONE`: one line changes when the observation
-core is merged.
+[OBSERVATION.md](../OBSERVATION.md). `PricingMain` connects it to the observation core of [13](13-observation-core.md).
 
 ```mermaid
 flowchart LR
@@ -47,7 +46,6 @@ flowchart LR
 - With no client, pairs wait until one comes. The first price of each pair then reports that whole wait, in
   `DIRTY_WAIT` and `QUOTE_AGE`. That is what the contract asks for, but it sets the maximum since start. Start the client
   before the vendor when measuring.
-- Nothing has been measured with a real observer yet.
 
 ## Check your understanding
 

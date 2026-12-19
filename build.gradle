@@ -27,14 +27,16 @@ dependencies {
     implementation 'io.aeron:aeron-client:1.46.7'
     implementation 'io.aeron:aeron-archive:1.46.7'
     implementation 'io.aeron:aeron-driver:1.46.7'
+    implementation 'org.hdrhistogram:HdrHistogram:2.2.2'
 
     testImplementation platform('org.junit:junit-bom:5.14.5')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
-// Two schemas on purpose: the vendor's wire format is external, ours is internal.
-def sbeSchemas = files('src/main/resources/sbe/pricing-schema.xml', 'src/main/resources/sbe/vendor-schema.xml')
+// Separate schemas on purpose: the vendor's wire format is external, pricing is ours, and observation is not on the price's path.
+def sbeSchemas = files('src/main/resources/sbe/pricing-schema.xml', 'src/main/resources/sbe/vendor-schema.xml',
+        'src/main/resources/sbe/observation-schema.xml')
 def sbeOutput = layout.buildDirectory.dir('generated/sources/sbe')
 
 def generateSbe = tasks.register('generateSbe', JavaExec) {
@@ -69,20 +71,31 @@ tasks.register('vendorSim', JavaExec) {
 
 tasks.register('feedHandler', JavaExec) {
     group = 'application'
-    description = 'Runs the feed handler. Default is feed 1 on the simulated vendor. Optional: --args="<feedId> <vendorChannel> <vendorStreamId> <internalChannel>"'
+    description = 'Runs the feed handler. Default is feed 1 on the simulated vendor. Optional: --args="<feedId> <vendorChannel> <vendorStreamId> <internalChannel> <observationChannel>"'
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'org.starquake.feed.FeedHandlerMain'
-    args '1', 'aeron:udp?endpoint=localhost:40001', '1001', 'aeron:udp?control=localhost:40002|control-mode=dynamic'
+    args '1', 'aeron:udp?endpoint=localhost:40001', '1001', 'aeron:udp?control=localhost:40002|control-mode=dynamic',
+            'aeron:udp?endpoint=localhost:40010'
+    jvmArgs '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED'
+}
+
+tasks.register('observation', JavaExec) {
+    group = 'application'
+    description = 'Runs the observation service. Optional: --args="<observationChannel> <httpPort> <staticDir>"'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'org.starquake.observe.ObservationServiceMain'
+    args 'aeron:udp?endpoint=localhost:40010', '8080', 'dashboard/public'
     jvmArgs '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED'
 }
 
 tasks.register('pricingEngine', JavaExec) {
     group = 'application'
-    description = 'Runs a pricing instance. Default is instance 1 on every simulated pair. Optional: --args="<instanceId> <clientChannel> <pairId,pairId,...> <internalChannel>"'
+    description = 'Runs a pricing instance. Default is instance 1 on every simulated pair. Optional: --args="<instanceId> <clientChannel> <pairId,pairId,...> <internalChannel> <observationChannel>"'
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'org.starquake.engine.PricingMain'
     args '1', 'aeron:udp?control=localhost:40004|control-mode=dynamic', '1,2,3,4',
-            'aeron:udp?endpoint=localhost:0|control=localhost:40002|control-mode=dynamic'
+            'aeron:udp?endpoint=localhost:0|control=localhost:40002|control-mode=dynamic',
+            'aeron:udp?endpoint=localhost:40010'
     jvmArgs '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED'
 }
 

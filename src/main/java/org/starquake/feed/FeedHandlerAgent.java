@@ -10,6 +10,7 @@ import org.agrona.concurrent.Agent;
 import org.agrona.concurrent.NanoClock;
 import org.starquake.codec.LadderQuote;
 import org.starquake.codec.VendorQuoteCodec;
+import org.starquake.observe.FeedObserver;
 import org.starquake.refdata.LpRegistry;
 import org.starquake.refdata.PairRegistry;
 import org.starquake.vendor.sbe.GroupSizeEncodingDecoder;
@@ -43,6 +44,9 @@ public final class FeedHandlerAgent implements Agent, FragmentHandler {
     private final int idsPerPair;
     private final NanoClock clock;
     private final FeedCounters counters;
+    private final FeedObserver observer;
+    /** Without an observer, the clock is not read between the stages. */
+    private final boolean observed;
 
     private final MessageHeaderDecoder header = new MessageHeaderDecoder();
     private final VendorTickDecoder tick = new VendorTickDecoder();
@@ -54,9 +58,15 @@ public final class FeedHandlerAgent implements Agent, FragmentHandler {
     private long expectedSequence = NO_SEQUENCE_YET;
     private long sentCount;
 
-    /** @param feedId from 1 to {@link #MAX_FEED_ID}, and different for every feed handler */
+    /** Not observed. */
     public FeedHandlerAgent(int feedId, Subscription subscription, Publication publication, PairRegistry pairs,
                             LpRegistry lps, NanoClock clock, FeedCounters counters) {
+        this(feedId, subscription, publication, pairs, lps, clock, counters, FeedObserver.NONE);
+    }
+
+    /** @param feedId from 1 to {@link #MAX_FEED_ID}, and different for every feed handler */
+    public FeedHandlerAgent(int feedId, Subscription subscription, Publication publication, PairRegistry pairs,
+                            LpRegistry lps, NanoClock clock, FeedCounters counters, FeedObserver observer) {
         if (feedId < 1 || feedId > MAX_FEED_ID) {
             throw new IllegalArgumentException("feed id out of range: " + feedId);
         }
@@ -69,6 +79,8 @@ public final class FeedHandlerAgent implements Agent, FragmentHandler {
         this.unsent = new UnsentQuotes(sourceCount);
         this.clock = clock;
         this.counters = counters;
+        this.observer = observer;
+        this.observed = observer != FeedObserver.NONE;
     }
 
     @Override
@@ -102,12 +114,18 @@ public final class FeedHandlerAgent implements Agent, FragmentHandler {
             }
             return;
         }
+        long mappedNanos = observed ? clock.nanoTime() : 0;
         CleanseResult cleansed = QuoteCleanser.check(quote);
         if (cleansed != CleanseResult.OK) {
             count(cleansed);
             quote.levelCount = 0;
+            publish();
+            return;
         }
-        publish();
+        long cleansedNanos = observed ? clock.nanoTime() : 0;
+        if (publish() && observed) {
+            observer.onQuoteSent(quote.sourceTimeNanos, receiveTimeNanos, mappedNanos, cleansedNanos, clock.nanoTime());
+        }
     }
 
     private void count(MapResult reject) {
@@ -165,12 +183,13 @@ public final class FeedHandlerAgent implements Agent, FragmentHandler {
         expectedSequence = sequence + 1;
     }
 
-    private void publish() {
+    /** @return false if it could not be sent now and has to wait */
+    private boolean publish() {
         int source = source(quote);
         long result = trySend(quote);
         if (result > 0) {
             unsent.remove(source);
-            return;
+            return true;
         }
         unsent.put(source, quote);
         if (result == Publication.BACK_PRESSURED || result == Publication.ADMIN_ACTION) {
@@ -178,6 +197,7 @@ public final class FeedHandlerAgent implements Agent, FragmentHandler {
         } else {
             counters.notConnected.incrementOrdered();
         }
+        return false;
     }
 
     private int resend() {
