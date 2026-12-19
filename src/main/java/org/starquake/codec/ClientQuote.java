@@ -1,0 +1,23 @@
+package org.starquake.codec;
+
+/**
+ * What we show a client for one pair: a price per size, for the whole of that size. Mutable and pre-allocated. Only the
+ * first {@link #bandCount} entries of each array are meaningful, and with none the client must stop trading on our last
+ * quote.
+ */
+public final class ClientQuote {
+    public static final int MAX_BANDS = 10;
+
+    /** Counts the quotes this instance sent, so a jump means one was lost. Set when sent. */
+    public long sequence;
+    /** The instance's monotonic clock. Set when sent. */
+    public long sendTimeNanos;
+    /** The feed handler's monotonic clock, when it read the newest tick behind this quote. */
+    public long newestReceiveTimeNanos;
+    public int pairId;
+
+    public int bandCount;
+    public final long[] volumes = new long[MAX_BANDS];
+    public final long[] bids = new long[MAX_BANDS];
+    public final long[] asks = new long[MAX_BANDS];
+}

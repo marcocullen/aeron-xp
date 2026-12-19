@@ -25,8 +25,21 @@ public final class PricingCounters {
     /** Live prices removed, by a quote with no levels or by one we rejected. */
     public final AtomicCounter withdrawn;
 
+    /** Books whose client quote was sent. */
     public final AtomicCounter booksTaken;
+    /** Books whose client quote was not, so the pair was priced again later. Counts every attempt. */
     public final AtomicCounter booksRefused;
+
+    // Why a client quote was refused.
+    public final AtomicCounter clientNotConnected;
+    public final AtomicCounter clientBackPressured;
+
+    // Bands of the books taken that were no good to a client. Refused attempts are not counted: with no client there are
+    // thousands a second.
+    public final AtomicCounter bandsMissing;
+    public final AtomicCounter bandsCrossed;
+    /** Client quotes sent with no band at all, which tell the client to stop. */
+    public final AtomicCounter emptyQuotes;
 
     public PricingCounters(CountersManager counters) {
         received = counters.newCounter("received");
@@ -41,6 +54,11 @@ public final class PricingCounters {
         withdrawn = counters.newCounter("withdrawn");
         booksTaken = counters.newCounter("booksTaken");
         booksRefused = counters.newCounter("booksRefused");
+        clientNotConnected = counters.newCounter("clientNotConnected");
+        clientBackPressured = counters.newCounter("clientBackPressured");
+        bandsMissing = counters.newCounter("bandsMissing");
+        bandsCrossed = counters.newCounter("bandsCrossed");
+        emptyQuotes = counters.newCounter("emptyQuotes");
     }
 
     @Override
@@ -51,6 +69,10 @@ public final class PricingCounters {
                 + " accepted=" + accepted.get()
                 + " conflated=" + conflated.get() + " tooSmall=" + tooSmall.get()
                 + " withdrawn=" + withdrawn.get() + " booksTaken=" + booksTaken.get()
-                + " booksRefused=" + booksRefused.get();
+                + " booksRefused=" + booksRefused.get()
+                + " clientNotConnected=" + clientNotConnected.get()
+                + " clientBackPressured=" + clientBackPressured.get()
+                + " bandsMissing=" + bandsMissing.get() + " bandsCrossed=" + bandsCrossed.get()
+                + " emptyQuotes=" + emptyQuotes.get();
     }
 }

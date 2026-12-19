@@ -88,6 +88,25 @@ tasks.register('observation', JavaExec) {
     jvmArgs '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED'
 }
 
+tasks.register('pricingEngine', JavaExec) {
+    group = 'application'
+    description = 'Runs a pricing instance. Default is instance 1 on every simulated pair. Optional: --args="<instanceId> <clientChannel> <pairId,pairId,...> <internalChannel>"'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'org.starquake.engine.PricingMain'
+    args '1', 'aeron:udp?control=localhost:40004|control-mode=dynamic', '1,2,3,4',
+            'aeron:udp?endpoint=localhost:0|control=localhost:40002|control-mode=dynamic'
+    jvmArgs '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED'
+}
+
+tasks.register('clientSim', JavaExec) {
+    group = 'application'
+    description = 'Runs a stand-in client that prints our quotes. Optional: --args="<clientChannel>"'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'org.starquake.client.ClientSimMain'
+    args 'aeron:udp?endpoint=localhost:0|control=localhost:40004|control-mode=dynamic'
+    jvmArgs '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED'
+}
+
 test {
     useJUnitPlatform()
     // Aeron and Agrona reach into JDK internals for off-heap memory access.
