@@ -1,13 +1,10 @@
 package org.starquake.engine;
 
 import io.aeron.Aeron;
-import io.aeron.CommonContext;
 import io.aeron.Publication;
 import io.aeron.Subscription;
 import io.aeron.driver.MediaDriver;
-import io.aeron.driver.ThreadingMode;
 import org.agrona.concurrent.AgentRunner;
-import org.agrona.concurrent.BackoffIdleStrategy;
 import org.agrona.concurrent.ShutdownSignalBarrier;
 import org.agrona.concurrent.SystemNanoClock;
 import org.agrona.concurrent.UnsafeBuffer;
@@ -16,6 +13,7 @@ import org.starquake.feed.FeedHandlerMain;
 import org.starquake.observe.Observations;
 import org.starquake.observe.ProcessKind;
 import org.starquake.refdata.LpRegistry;
+import org.starquake.runtime.LowLatency;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
@@ -57,19 +55,14 @@ public final class PricingMain {
                 new UnsafeBuffer(ByteBuffer.allocateDirect(4 * 1024)));
         PricingCounters counters = new PricingCounters(countersManager);
 
-        MediaDriver.Context driverContext = new MediaDriver.Context()
-                .aeronDirectoryName(CommonContext.generateRandomDirName())
-                .threadingMode(ThreadingMode.SHARED)
-                .dirDeleteOnShutdown(true);
-
         ShutdownSignalBarrier barrier = new ShutdownSignalBarrier();
-        try (MediaDriver driver = MediaDriver.launch(driverContext);
-             Aeron aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(driver.aeronDirectoryName()));
+        try (MediaDriver driver = MediaDriver.launch(LowLatency.driverContext());
+             Aeron aeron = Aeron.connect(LowLatency.aeronContext(driver));
              Subscription subscription = aeron.addSubscription(internalChannel, FeedHandlerMain.INTERNAL_STREAM_ID);
              Publication publication = aeron.addPublication(clientChannel, CLIENT_STREAM_ID);
              Observations observations = Observations.launch(aeron, "engine-" + instanceId, ProcessKind.ENGINE,
                      observationChannel, countersManager);
-             AgentRunner runner = new AgentRunner(new BackoffIdleStrategy(), Throwable::printStackTrace, null,
+             AgentRunner runner = new AgentRunner(LowLatency.criticalThreadIdleStrategy(), Throwable::printStackTrace, null,
                      new PricingAgent(shard, LpRegistry.DEFAULT.maxLpId(), BANDS,
                              new PricingSteps(new BestPriceAggregator(BANDS.length), new PassThroughPricer(),
                                      new AeronQuotePublisher(publication, SystemNanoClock.INSTANCE, counters)),
@@ -78,6 +71,7 @@ public final class PricingMain {
              ScheduledExecutorService reporter = Executors.newSingleThreadScheduledExecutor()) {
 
             AgentRunner.startOnThread(runner);
+            System.out.println("Low latency: " + (LowLatency.ON ? "on" : "off"));
             reporter.scheduleAtFixedRate(() -> System.out.println(counters + "\n" + observations.summary()),
                     1, 1, TimeUnit.SECONDS);
             System.out.printf("Pricing instance %d, pairs %s: %s stream %d -> %s stream %d%n",

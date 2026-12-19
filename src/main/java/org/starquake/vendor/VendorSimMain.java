@@ -1,17 +1,15 @@
 package org.starquake.vendor;
 
 import io.aeron.Aeron;
-import io.aeron.CommonContext;
 import io.aeron.Publication;
 import io.aeron.driver.MediaDriver;
-import io.aeron.driver.ThreadingMode;
 import org.agrona.concurrent.AgentRunner;
-import org.agrona.concurrent.BackoffIdleStrategy;
 import org.agrona.concurrent.ShutdownSignalBarrier;
 import org.agrona.concurrent.SystemNanoClock;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.agrona.concurrent.status.AtomicCounter;
 import org.agrona.concurrent.status.CountersManager;
+import org.starquake.runtime.LowLatency;
 
 import java.nio.ByteBuffer;
 import java.util.List;
@@ -44,20 +42,16 @@ public final class VendorSimMain {
         AtomicCounter sent = counters.newCounter("ticks sent");
         AtomicCounter dropped = counters.newCounter("ticks dropped");
 
-        MediaDriver.Context driverContext = new MediaDriver.Context()
-                .aeronDirectoryName(CommonContext.generateRandomDirName())
-                .threadingMode(ThreadingMode.SHARED)
-                .dirDeleteOnShutdown(true);
-
         ShutdownSignalBarrier barrier = new ShutdownSignalBarrier();
-        try (MediaDriver driver = MediaDriver.launch(driverContext);
-             Aeron aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(driver.aeronDirectoryName()));
+        try (MediaDriver driver = MediaDriver.launch(LowLatency.driverContext());
+             Aeron aeron = Aeron.connect(LowLatency.aeronContext(driver));
              Publication publication = aeron.addPublication(channel, STREAM_ID);
-             AgentRunner runner = new AgentRunner(new BackoffIdleStrategy(), Throwable::printStackTrace, null,
+             AgentRunner runner = new AgentRunner(LowLatency.criticalThreadIdleStrategy(), Throwable::printStackTrace, null,
                      new VendorSimAgent(publication, PAIRS, LP_CODES, 1L, SystemNanoClock.INSTANCE,
                              messagesPerSecond, sent, dropped))) {
 
             AgentRunner.startOnThread(runner);
+            System.out.println("Low latency: " + (LowLatency.ON ? "on" : "off"));
             System.out.printf("Vendor sim: %d msg/s to %s stream %d (dropped until something subscribes)%n",
                     messagesPerSecond, channel, STREAM_ID);
             barrier.await();

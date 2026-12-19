@@ -1,13 +1,10 @@
 package org.starquake.feed;
 
 import io.aeron.Aeron;
-import io.aeron.CommonContext;
 import io.aeron.Publication;
 import io.aeron.Subscription;
 import io.aeron.driver.MediaDriver;
-import io.aeron.driver.ThreadingMode;
 import org.agrona.concurrent.AgentRunner;
-import org.agrona.concurrent.BackoffIdleStrategy;
 import org.agrona.concurrent.ShutdownSignalBarrier;
 import org.agrona.concurrent.SystemNanoClock;
 import org.agrona.concurrent.UnsafeBuffer;
@@ -16,6 +13,7 @@ import org.starquake.observe.Observations;
 import org.starquake.observe.ProcessKind;
 import org.starquake.refdata.LpRegistry;
 import org.starquake.refdata.PairRegistry;
+import org.starquake.runtime.LowLatency;
 
 import java.nio.ByteBuffer;
 import java.util.concurrent.Executors;
@@ -53,25 +51,21 @@ public final class FeedHandlerMain {
                 new UnsafeBuffer(ByteBuffer.allocateDirect(4 * 1024)));
         FeedCounters counters = new FeedCounters(countersManager);
 
-        MediaDriver.Context driverContext = new MediaDriver.Context()
-                .aeronDirectoryName(CommonContext.generateRandomDirName())
-                .threadingMode(ThreadingMode.SHARED)
-                .dirDeleteOnShutdown(true);
-
         ShutdownSignalBarrier barrier = new ShutdownSignalBarrier();
-        try (MediaDriver driver = MediaDriver.launch(driverContext);
-             Aeron aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(driver.aeronDirectoryName()));
+        try (MediaDriver driver = MediaDriver.launch(LowLatency.driverContext());
+             Aeron aeron = Aeron.connect(LowLatency.aeronContext(driver));
              Subscription subscription = aeron.addSubscription(vendorChannel, vendorStreamId);
              Publication publication = aeron.addPublication(internalChannel, INTERNAL_STREAM_ID);
              Observations observations = Observations.launch(aeron, "feed-handler-" + feedId, ProcessKind.FEED_HANDLER,
                      observationChannel, countersManager);
-             AgentRunner runner = new AgentRunner(new BackoffIdleStrategy(), Throwable::printStackTrace, null,
+             AgentRunner runner = new AgentRunner(LowLatency.criticalThreadIdleStrategy(), Throwable::printStackTrace, null,
                      new FeedHandlerAgent(feedId, subscription, publication, PairRegistry.DEFAULT,
                              LpRegistry.DEFAULT, SystemNanoClock.INSTANCE, counters, observations.feed()));
              // Counters can be read from any thread, so reporting stays off the hot one.
              ScheduledExecutorService reporter = Executors.newSingleThreadScheduledExecutor()) {
 
             AgentRunner.startOnThread(runner);
+            System.out.println("Low latency: " + (LowLatency.ON ? "on" : "off"));
             reporter.scheduleAtFixedRate(() -> System.out.println(counters + "\n" + observations.summary()),
                     1, 1, TimeUnit.SECONDS);
             System.out.printf("Feed handler %d: %s stream %d -> %s stream %d%n",

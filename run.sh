@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs the whole pipeline natively and opens the dashboard. Ctrl-C stops all of it.
 #   ./run.sh [ticksPerSecond]      logs are in build/run/
+#   LOW_LATENCY=1 ./run.sh         no thread on the price's path sleeps. Needs 12 free cores
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -14,6 +15,14 @@ if lsof -nP -iTCP:8080 -sTCP:LISTEN >/dev/null 2>&1; then
     echo "Port 8080 is in use. Is it already running?" >&2
     exit 1
 fi
+jvm=(--add-opens java.base/sun.nio.ch=ALL-UNNAMED)
+if [[ ${LOW_LATENCY:-} == 1 ]]; then
+    jvm+=(-Dagrona.disable.bounds.checks=true)
+    cores=$(getconf _NPROCESSORS_ONLN)
+    if ((cores <= 12)); then
+        echo "Warning: 12 threads will spin, and there are $cores cores. Expect a worse tail." >&2
+    fi
+fi
 ./gradlew -q shadowJar
 mkdir -p "$logs"
 
@@ -24,7 +33,7 @@ trap 'exit 0' INT TERM
 start() {
     local name=$1
     shift
-    java --add-opens java.base/sun.nio.ch=ALL-UNNAMED -cp build/libs/aeron-app-0.0.1-all.jar "$@" >"$logs/$name.log" 2>&1 &
+    java "${jvm[@]}" -cp build/libs/aeron-app-0.0.1-all.jar "$@" >"$logs/$name.log" 2>&1 &
     pids+=($!)
 }
 
