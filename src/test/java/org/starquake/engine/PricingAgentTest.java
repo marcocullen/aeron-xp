@@ -182,6 +182,7 @@ class PricingAgentTest {
 
         assertEquals(List.of("1:100200/100210"), sent);
         assertEquals(0, counters.held[PLATINUM.id].get());
+        assertEquals(0, counters.readBoundReached.get());
         assertEquals(0, agent.doWork());
     }
 
@@ -518,6 +519,7 @@ class PricingAgentTest {
 
         assertEquals(1, sent.size());
         assertEquals(MOST_PER_CYCLE, counters.received.get() - 1);
+        assertEquals(1, counters.readBoundReached.get());
     }
 
     @Test
@@ -778,7 +780,7 @@ class PricingAgentTest {
 
     private static CountersManager countersManager() {
         return new CountersManager(
-                new UnsafeBuffer(ByteBuffer.allocateDirect(16 * 1024)),
-                new UnsafeBuffer(ByteBuffer.allocateDirect(4 * 1024)));
+                new UnsafeBuffer(ByteBuffer.allocateDirect(32 * 1024)),
+                new UnsafeBuffer(ByteBuffer.allocateDirect(8 * 1024)));
     }
 }

@@ -49,8 +49,8 @@ class PricingAgentTimesTest {
     private final UnsafeBuffer buffer = new UnsafeBuffer(ByteBuffer.allocateDirect(1024));
     private final VendorQuoteCodec codec = new VendorQuoteCodec();
     private final PricingCounters counters = new PricingCounters(new CountersManager(
-            new UnsafeBuffer(ByteBuffer.allocateDirect(16 * 1024)),
-            new UnsafeBuffer(ByteBuffer.allocateDirect(4 * 1024))));
+            new UnsafeBuffer(ByteBuffer.allocateDirect(32 * 1024)),
+            new UnsafeBuffer(ByteBuffer.allocateDirect(8 * 1024))));
 
     private final List<List<Long>> stored = new ArrayList<>();
     private final List<List<Long>> prices = new ArrayList<>();
@@ -245,6 +245,51 @@ class PricingAgentTimesTest {
 
         assertEquals(List.of(3_000L, 2_000L, heldSince), prices.getLast().subList(0, 3));
         assertEquals(List.of(intervalEnds + 5_000_000, now - 3), books.getLast().subList(0, 2));
+    }
+
+    @Test
+    void aBreakoutInTheTurnThatSeesTheMoveWasNotHeldWhateverWasHeldBefore() {
+        openForABreakout();
+        send(received(1_000, quote(1, 1, band(1, 100_000, 100_010))));
+        agent.doWork();
+        assertEquals(List.of(), prices, "too small a move");
+
+        send(received(2_000, quote(1, 1, band(1, 100_100, 100_110))));
+        agent.doWork();
+
+        assertEquals(1, counters.breakouts[PLATINUM.id].get());
+        assertEquals(List.of(2_000L, 1_000L, NOT_HELD), prices.getLast().subList(0, 3));
+    }
+
+    @Test
+    void aBreakoutThatHadToWaitForTheFloorWasHeld() {
+        openForABreakout();
+        now -= 2_000_000;
+        send(received(1_000, quote(1, 1, band(1, 100_100, 100_110))));
+        agent.doWork();
+        assertEquals(List.of(), prices, "too soon");
+        long heldSince = books.getLast().getLast();
+
+        now += 2_000_000;
+        send(received(2_000, quote(1, 1, band(1, 100_101, 100_111))));
+        agent.doWork();
+
+        assertEquals(1, counters.breakouts[PLATINUM.id].get());
+        assertEquals(List.of(2_000L, 1_000L, heldSince), prices.getLast().subList(0, 3));
+    }
+
+    /** Ends 3 ms after a price, with an interval of 100 ms, a breakout at 5 basis points and a floor of 2 ms. */
+    private void openForABreakout() {
+        send(received(500, quote(1, 1, band(1, 100_000, 100_010))));
+        agent.doWork();
+        configs.change(1, PLATINUM, config -> {
+            config.intervalMicros = 100_000;
+            config.breakoutMilliBps = 5_000;
+            config.breakoutFloorMicros = 2_000;
+        });
+        settle();
+        prices.clear();
+        now += 3_000_000;
     }
 
     @Test

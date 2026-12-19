@@ -102,6 +102,8 @@ Only to a cell that has been configured. The first rule that applies wins.
   the desk included, knows within a second where each cell stands, and at which revision.
 - What is sent is built from the newest quotes at that moment, never from those that started the interval.
 - A refused send changes nothing but the time of the next attempt, 1 ms later. One tier's refusal delays no other tier.
+- To the observer, a breakout sent in the turn that first sees the move was not held, whatever smaller changes were held before
+  it. One that had to wait for the floor was held, and so is every change that waits for its interval.
 - The observer is not told about `CONFIG` and `REFRESH` prices: no quote caused them. Sending one still ends the wait of any
   quote it contains.
 

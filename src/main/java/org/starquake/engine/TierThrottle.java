@@ -38,6 +38,8 @@ final class TierThrottle {
     /** The last attempt was refused, so there is no other before {@link #nextVisit}. */
     private final boolean[] refused;
     private final boolean[] holding;
+    /** At the last look the mid had moved far enough for a breakout, but it was too soon after the last price. */
+    private final boolean[] atFloor;
 
     // About the last quote sent.
     private final long[] sentAt;
@@ -51,6 +53,7 @@ final class TierThrottle {
         nextVisit = new long[cellCount];
         refused = new boolean[cellCount];
         holding = new boolean[cellCount];
+        atFloor = new boolean[cellCount];
         sentAt = new long[cellCount];
         sentMid = new long[cellCount];
         sentBands = new int[cellCount];
@@ -92,10 +95,11 @@ final class TierThrottle {
         if (waiting && isDue) {
             return SendReason.INTERVAL;
         }
-        if (waiting && now - sentAt[cell] >= config.breakoutFloorMicros * NANOS_PER_MICRO
-                && hasBrokenOut(sentMid[cell], mid, config.breakoutMilliBps)) {
+        boolean brokenOut = waiting && hasBrokenOut(sentMid[cell], mid, config.breakoutMilliBps);
+        if (brokenOut && now - sentAt[cell] >= config.breakoutFloorMicros * NANOS_PER_MICRO) {
             return SendReason.BREAKOUT;
         }
+        atFloor[cell] = brokenOut;
         long refreshAt = sentAt[cell] + REFRESH_NANOS;
         if (isDue && now - refreshAt >= 0) {
             return SendReason.REFRESH;
@@ -111,9 +115,15 @@ final class TierThrottle {
         return holding[cell];
     }
 
+    /** For a {@link SendReason#BREAKOUT}: whether the move had been seen before, and had to wait for the floor. */
+    boolean waitedForFloor(int cell) {
+        return atFloor[cell];
+    }
+
     void onSent(int cell, TierConfig config, SendReason reason, long mid, int bands, long now) {
         configChanged[cell] = false;
         somethingChanged[cell] = false;
+        atFloor[cell] = false;
         sentAt[cell] = now;
         sentMid[cell] = mid;
         sentBands[cell] = bands;

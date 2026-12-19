@@ -152,6 +152,9 @@ public final class PricingAgent implements Agent {
             emptyRounds = read == 0 ? emptyRounds + 1 : 0;
             total += read;
         }
+        if (emptyRounds == 0) {
+            counters.readBoundReached.incrementOrdered();
+        }
         return total;
     }
 
@@ -341,8 +344,12 @@ public final class PricingAgent implements Agent {
         }
         long sent = stageClock.nanoTime();
         if (causedByQuote) {
-            observer.onPriceSent(unpriced.newestReceived(cell), unpriced.oldestReceived(cell), unpriced.heldSince(cell),
-                    started, priced, sent);
+            // Earlier, smaller changes may have been held, but the one that broke out was not: it went the first time we
+            // saw it. How fast that was is what matters most about a breakout.
+            boolean atOnce = reason == SendReason.BREAKOUT && hasNewQuotes && !throttle.waitedForFloor(cell);
+            long heldSince = atOnce ? EngineObserver.NOT_HELD : unpriced.heldSince(cell);
+            observer.onPriceSent(unpriced.newestReceived(cell), unpriced.oldestReceived(cell), heldSince, started,
+                    priced, sent);
         }
         throttle.onSent(cell, config, reason, doubleMid, bands, now);
         unpriced.onPriceSent(cell);
