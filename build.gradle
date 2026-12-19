@@ -27,7 +27,6 @@ dependencies {
     implementation 'io.aeron:aeron-client:1.46.7'
     implementation 'io.aeron:aeron-archive:1.46.7'
     implementation 'io.aeron:aeron-driver:1.46.7'
-    implementation 'com.lmax:disruptor:4.0.0'
 
     testImplementation platform('org.junit:junit-bom:5.14.5')
     testImplementation 'org.junit.jupiter:junit-jupiter'

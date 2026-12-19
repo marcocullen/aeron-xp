@@ -6,53 +6,54 @@ The design we are building, not only what exists today (see the roadmap). Where 
 ## A pricing instance
 
 ```
- internal market data     thread A: ingress                 conflating ring              thread B: pricing
- ───────────────────▶  decode → shard filter → cleanse ──▶ latest book per pair ──▶  skew → tiers → throttle ──▶ client
-        (SBE)                       (plain method calls)    + "pair changed"              (plain method calls)   quotes
+ internal market data      one pinned thread per shard (PricingAgent)
+ ───────────────────▶  decode → shard filter → checks → cleanse → keep the source's prices → mark the pair dirty
+        (SBE)                                                                                    │
+                       client quotes ◀── skew → tiers → throttle ◀── build composite ◀── take one dirty pair
+                                              (planned)
 ```
 
-A background thread reads counters and does everything else that must stay off the two critical threads.
+Everything on the latency path is a plain method call on one thread. A background thread reads counters and does
+everything else that must stay off it. The flow is followed step by step, with diagrams, in
+[notes/05](notes/05-single-threaded-engine.md).
 
-## Stages are not threads
+## Why one thread
 
-Splitting logic into small stages and deciding which thread runs them are separate decisions. Stages are plain classes.
-Threads are assigned to Agrona `Agent`s (a `doWork()` that does a bounded amount of work and returns), as Aeron's own
-Media Driver does with `ThreadingMode`.
+Work is split by pair, across shards, not by stage, across threads. Splitting by stage needs a lock and a queue between
+the halves, and each price then pays for the hop. An earlier version did that (see
+[notes/04](notes/04-ingress-and-conflating-ring.md)).
 
-| Topology | Threads | Use |
-|---|---|---|
-| `SPLIT` (default) | ingress and pricing each have one | Ingress keeps draining while pricing is busy |
-| `SINGLE` | both agents share one | Deterministic replay tests |
+A second thread would let ingress keep draining while pricing is busy. It would be worth it only if reading and pricing
+together need more than one core, and a shard can be made smaller first. Stages stay plain classes that know nothing about
+threads, so the choice can be reversed if the benchmark says so.
 
-A queue appears only where the event rate changes. Between decode and cleanse, one tick in is one tick out, so a hop would
-cost a cache-line transfer and buy nothing.
+## Conflation
 
-## The conflating ring (PR4)
+A queue appears only where the event rate changes: many quotes in, one price out.
 
-The Disruptor does not conflate: it never overwrites an unread slot. Neither it nor Agrona ships a keyed conflating
-buffer, so we build one:
+- `CompositeBuilder.update` runs for every quote. It replaces one source's prices and touches nothing else. A source is one
+  LP on one feed, so the same LP reached through two vendors is two separate prices.
+- `DirtyPairs` holds each changed pair once, oldest change first.
+- `CompositeBuilder.build` runs only for the pair about to be priced: the best bid and ask for each standard band across
+  all sources, and the quote each came from.
 
-- `CompositeBuilder`: the ingress thread keeps the latest ladder of each source privately and combines them into one
-  composite book per pair: the best bid and ask for each volume band, and who gave each. A source is one LP on one feed,
-  so the same LP reached through two vendors is two separate prices.
-- `LatestBookStore`: one pre-allocated composite per pair, guarded by a sequence lock so a reader never sees half a write.
-- A ring carrying only pair slots, and a `pending` flag per pair.
-- **Writer:** update the book; publish the pair only if it was not already pending.
-- **Reader:** clear `pending` *first*, then read the book, so a write that lands afterwards announces itself again.
-- Both sides use `getAndSet` on `pending`, which always writes. A compare-and-exchange is not enough: when it fails it is
-  only a read, and the last update could be lost.
-- If the reader throws, its pair counts as consumed, so a pricing bug cannot fill the ring and stop ingress.
+Each duty cycle reads up to a fixed number of quotes per feed, then prices one pair. When pricing is slow, more quotes
+arrive per cycle and more of them are folded together, so the engine does less work per quote as load rises.
 
-Each pair is queued at most once, but the poller frees entries only at the end of a batch. The ring therefore has twice
-as many slots as there are pairs, and then it can never be full.
+## A price we cannot trust is removed
 
-One ingress thread polls every vendor's stream, so each pair has a single writer however many vendors there are.
+A rejected quote replaces nothing, but the price it was meant to replace is dead too. So once the engine knows the source,
+a reject withdraws that source's prices for the pair. When no source is left, the book is handed over empty, which tells
+pricing to stop quoting.
+
+This stops at the engine for now. A quote that the feed handler rejects or cannot publish is only counted there, so the
+old price stays live. So does the price of an LP that goes silent or a feed that dies. All of that is PR6.
 
 ## Determinism
 
-With two threads, *which* ticks get conflated depends on timing, so replaying the market data does not reproduce the
-quotes exactly. Recording what the pricing thread actually read restores it, provided configuration changes and time also
-arrive as recorded inputs.
+One thread does not make a replay exact by itself. How many quotes are read per cycle, and how the feeds interleave,
+depend on timing. Replaying exactly needs the order in which the thread consumed its inputs, including configuration
+changes and time.
 
 ## Bad input on the hot path
 
@@ -70,8 +71,11 @@ Agrona `AtomicCounter`, and drop. Exceptions stay for programming errors, with a
 | 1 | SBE schema and vendor quote codec | merged |
 | 2 | Topology and simulated vendor feed | merged |
 | 3 | Feed handler: vendor format to internal | merged |
-| 4 | Ingress thread and conflating ring | in review |
-| 5 | Pricing thread, quote store, counters | |
-| 6 | House configuration and real pricing | |
-| 7 | Run the whole topology, archive replay | |
-| 8 | Latency and staleness benchmark | |
+| 4 | Ingress thread and conflating ring | merged, replaced by 5 |
+| 5 | Single-threaded engine, conflation before combining | in review |
+| 6 | Source health: expiry, dead feeds, crossed books | |
+| 7 | Identity and time on the wire | |
+| 8 | Runnable engine, client quotes, latency benchmark | |
+| 9 | House configuration and real pricing | |
+| 10 | Snapshots, failover, kill switch | |
+| 11 | Replay | |
