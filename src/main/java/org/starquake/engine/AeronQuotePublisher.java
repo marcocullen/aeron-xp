@@ -7,8 +7,8 @@ import org.starquake.codec.ClientQuote;
 import org.starquake.codec.ClientQuoteCodec;
 
 /**
- * Sends client quotes to whoever is subscribed. With nobody there every quote is refused, which is what we want: the
- * pairs stay dirty, so the first client to arrive is sent current prices at once.
+ * Sends one tier's quotes to whoever is subscribed to its stream, and numbers them. With nobody there every quote is
+ * refused, which is what we want: they are tried again, so the first client to arrive is sent current prices at once.
  */
 public final class AeronQuotePublisher implements QuotePublisher {
     private final Publication publication;
