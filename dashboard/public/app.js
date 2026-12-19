@@ -1,6 +1,6 @@
 import { HistoryChart, Histogram, Sparkline, StagesChart, bucketRange, readColours } from './charts.js';
 import { count, duration, rate } from './format.js';
-import { CLOCK_STEP_NANOS, MIN_SAMPLES_BEYOND, Model, enoughSamples, isTrouble, samplesBeyond, stageId } from './model.js';
+import { CLOCK_STEP_NANOS, MIN_SAMPLES_BEYOND, Model, enoughSamples, isPerTier, isTrouble, samplesBeyond, stageId, sum } from './model.js';
 import { $, el } from './page.js';
 import { Stream } from './stream.js';
 
@@ -24,16 +24,22 @@ const COUNTER_NAMES = {
     sequenceResets: 'Vendor sequence resets',
     notConnected: 'Waited: no subscriber',
     backPressured: 'Waited: back pressure',
-    conflated: 'Conflated',
-    booksTaken: 'Client quotes sent',
+    conflated: 'Conflated on arrival',
+    readBoundReached: 'Priced with more to read',
+    booksTaken: 'Quotes sent, House too',
     booksRefused: 'Client quotes refused',
-    clientNotConnected: 'Refused: no client',
+    clientNotConnected: 'Refused: nobody there',
     clientBackPressured: 'Refused: back pressure',
     bandsCrossed: 'Crossed, not quoted',
+    bandsMissing: 'Not offered, not quoted',
     emptyQuotes: 'Empty quotes sent',
     tooSmall: 'Too small to price',
     notOwned: 'Other shards’ pairs',
     withdrawn: 'Prices withdrawn',
+    configForwarded: 'Settings changed',
+    configMalformed: 'Settings refused: malformed',
+    configRefused: 'Settings refused: out of limits',
+    configRingFull: 'Settings that must be sent again',
 };
 const counterName = (label) => COUNTER_NAMES[label]
     ?? label.charAt(0).toUpperCase() + label.slice(1).replace(/([A-Z])/g, (letter) => ' ' + letter.toLowerCase());
@@ -41,8 +47,13 @@ const counterName = (label) => COUNTER_NAMES[label]
 /** Always on the card, even at 0. Others join them once they have counted anything. */
 const ALWAYS_SHOWN = {
     'feed-handler': ['received', 'published', 'ticksMissed'],
-    engine: ['received', 'conflated', 'booksTaken', 'booksRefused'],
+    engine: ['received', 'booksRefused'],
 };
+/**
+ * Never on the card. `accepted` says nothing that `received` and the refusals do not, what a tier is sent has a table of
+ * its own, and the settings are repeated every second whether or not anything changed.
+ */
+const NOT_ON_CARD = new Set(['accepted', 'booksTaken', 'configReceived', 'configNotNewer']);
 
 const model = new Model();
 let selected = null;
@@ -60,7 +71,7 @@ const stagesChart = new StagesChart($('stages-chart'), pick);
 const histogram = new Histogram($('histogram'));
 const historyChart = new HistoryChart($('history'));
 
-// Served by the observation service, the events are next door. From anywhere else: ?events=http://localhost:8080/events
+// Served by the observation service, the events are next door. From anywhere else: ?events=http://localhost:8082/events
 const eventsUrl = new URLSearchParams(location.search).get('events') ?? 'events';
 const stream = new Stream(eventsUrl, (message) => {
     if (model.ingest(message)) {
@@ -174,8 +185,7 @@ function processCard(process) {
         counterRow(label);
     }
     for (const label of Object.keys(process.counters)) {
-        // `accepted` says nothing that `received` and the refusals do not.
-        if (!always.includes(label) && process.counters[label] > 0 && label !== 'accepted') {
+        if (!always.includes(label) && process.counters[label] > 0 && !NOT_ON_CARD.has(label) && !isPerTier(label)) {
             counterRow(label);
         }
     }
@@ -183,6 +193,10 @@ function processCard(process) {
         row('Timing records lost', '', count(process.lostRecords), 'warning', true);
     }
     card.append(list);
+    const tiers = model.tiers(process);
+    if (tiers.length > 0) {
+        card.append(tierTable(process, tiers));
+    }
     return card;
 
     function counterRow(label) {
@@ -190,6 +204,19 @@ function processCard(process) {
         row(counterName(label), rate(process.rates[label]), count(total),
             isTrouble(label) && process.rates[label] > 0 ? 'warning' : '', isTrouble(label) && total > 0);
     }
+}
+
+/** What each client tier is sent, held and let through early, a second. */
+function tierTable(process, tiers) {
+    const row = (tag, className, ...cells) => el('tr', className, el('th', '', cells[0]), ...cells.slice(1).map((text) => el(tag, '', text)));
+    const perSecond = (value) => rate(value).replace('/s', '');
+    const ticks = model.ticksPerClientQuote(process);
+    const total = (key) => perSecond(sum(tiers.map((tier) => tier[key])));
+    const table = el('table', 'tiers',
+        el('thead', '', row('th', '', 'A second', 'Quotes', 'Breakouts', 'Held')),
+        el('tbody', '', ...tiers.map((tier) => row('td', '', tier.name, perSecond(tier.sent), perSecond(tier.breakouts), perSecond(tier.held))),
+            row('td', 'sum', 'All clients', total('sent'), total('breakouts'), total('held'))));
+    return el('div', '', table, el('p', 'state', ticks === null ? 'Ticks per client quote: –' : `${ticks.toFixed(1)} ticks per client quote`));
 }
 
 // --- The stages
@@ -271,7 +298,10 @@ function stageNote(stage, summary) {
         return `This is near one step of the clock (${CLOCK_STEP_NANOS} ns), so the percentiles jump between steps. Read the mean.`;
     }
     return {
-        'total.tick-to-quote': 'From the feed handler reading the newest tick in a price to the quote leaving for the client.',
+        'engine.throttle-hold': 'Waiting on purpose: from the first change a tier was not sent yet to its turn. Set by its interval, '
+            + 'so it says nothing about speed. Prices and breakouts sent at once are not in it.',
+        'total.tick-to-quote': 'From the feed handler reading the newest tick in a price to the quote leaving for the client. '
+            + 'Only prices that were not held, and breakouts sent at once.',
         'total.oldest-quote': 'The same for the oldest tick waiting in that price. It shows what conflation hides.',
     }[stage.key] ?? `Measured in ${stage.process}.`;
 }

@@ -26,7 +26,9 @@ class SnapshotJsonTest {
                 new ProcessHistory(report("feed-handler-1", ProcessKind.FEED_HANDLER, "received", "published",
                         "withdrawalsPublished", "ticksMissed", "backPressured", "notConnected"), 0),
                 new ProcessHistory(report("engine-1", ProcessKind.ENGINE, "received", "accepted", "conflated",
-                        "booksTaken", "booksRefused"), 0)), 1, 1);
+                        "booksTaken", "booksRefused", "sentHouse", "heldHouse", "breakoutsHouse", "sentPlatinum",
+                        "heldPlatinum", "breakoutsPlatinum", "sentGold", "heldGold", "breakoutsGold", "sentSilver",
+                        "heldSilver", "breakoutsSilver", "sentBronze", "heldBronze", "breakoutsBronze"), 0)), 1, 1);
 
         assertEquals(withoutNumbers(Files.readString(SAMPLE)), withoutNumbers(json));
     }
