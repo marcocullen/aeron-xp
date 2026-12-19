@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs the whole pipeline natively and opens the dashboard and the control panel. Ctrl-C stops all of it.
 #   ./run.sh [ticksPerSecond]      200,000 by default. Logs are in build/run/
-#   LOW_LATENCY=1 ./run.sh         no thread on the price's path sleeps. Needs 12 free cores
+#   LOW_LATENCY=1 ./run.sh         no thread on the price's path sleeps. Needs 6 free cores
 #   NO_OPEN=1 ./run.sh             do not open a browser
 #   DASHBOARD_PORT=9082 CONTROL_PORT=9081 ./run.sh    if 8082 or 8081 is taken
 # What the desk sets is kept in state/control, also over a rebuild. Remove it to start with the standard settings.
@@ -34,9 +34,14 @@ check_free CONTROL_PORT "$control_port"
 jvm=(--add-opens java.base/sun.nio.ch=ALL-UNNAMED)
 if [[ ${LOW_LATENCY:-} == 1 ]]; then
     jvm+=(-Dagrona.disable.bounds.checks=true)
-    cores=$(getconf _NPROCESSORS_ONLN)
-    if ((cores <= 12)); then
-        echo "Warning: 12 threads will spin, and there are $cores cores. Expect a worse tail." >&2
+    # Whole cores: two spinning threads on the two halves of one core slow each other down.
+    if command -v lscpu >/dev/null; then
+        cores=$(lscpu -p=CORE,SOCKET | grep -v '^#' | sort -u | wc -l)
+    else
+        cores=$(sysctl -n hw.physicalcpu)
+    fi
+    if ((cores < 8)); then
+        echo "Warning: 6 threads will spin, and there are $cores physical cores. Expect a worse tail." >&2
     fi
 fi
 ./gradlew -q shadowJar
