@@ -40,6 +40,7 @@ const COUNTER_NAMES = {
     booksRefused: 'Client quotes refused',
     clientNotConnected: 'Refused: no client',
     clientBackPressured: 'Refused: back pressure',
+    bandsCrossed: 'Crossed, not quoted',
     emptyQuotes: 'Empty quotes sent',
     tooSmall: 'Too small to price',
     notOwned: 'Other shards’ pairs',

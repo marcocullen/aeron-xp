@@ -14,7 +14,9 @@ const MAX_EVENTS = 50;
 
 /** Counter labels are free-form, so a new one is judged by its words. */
 const TROUBLE = /miss|drop|refus|reject|lost|fail|error|malformed|unknown|bad|outofrange|toomany|crossed|reset|connected|pressure/i;
-export const isTrouble = (counter) => TROUBLE.test(counter);
+/** A book crossed between sources is an ordinary market event, and that band is simply not quoted. */
+const NORMAL = new Set(['bandsCrossed']);
+export const isTrouble = (counter) => !NORMAL.has(counter) && TROUBLE.test(counter);
 
 export const stageId = (stage) => stage.process + '|' + stage.key;
 export const samplesBeyond = (count, percentile) => count * (1 - percentile / 100);

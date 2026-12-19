@@ -120,11 +120,12 @@ Status: done (GitHub #13, #14)
 - End to end: feed handler receive → client quote sent, and the age of the oldest quote folded into that price.
 
 ## Feature 15: Observation service
-Status: pending
+Status: done (GitHub #14, #15)
 - Its own process. Shows a live histogram per stage for the last second, the last 10 seconds and since start. A web page, served by the service itself.
+- The dashboard is static files in `dashboard/public`, drawn with ECharts. `node dashboard/mock-server.mjs` feeds it made-up data and faults.
 
 ## Feature 16: Benchmark and decisions
-Status: pending
+Status: next
 - Steady and burst load, with busy-spin dedicated threads. Timed from when a tick should have been sent, so that a stall is not hidden. macOS numbers indicative only.
 - The cost of observing: on against off.
 - Use it to decide: one thread or two, the fragment limit of 32, and whether the feed handler should sit on the pricing box.
