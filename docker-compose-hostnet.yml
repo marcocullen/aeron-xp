@@ -1,0 +1,64 @@
+# Experiment: the topology of docker-compose-topology.yml with host networking.
+# No veth, no bridge, no NAT: every process shares the host network namespace and talks over
+# loopback. Each process still runs its own Media Driver, so the hop count is unchanged — only
+# the virtual network path is removed. Channels are rewritten from the fixed 10.77.x.x addresses
+# to 127.0.0.1 ports; nothing else about the wiring changes. It exists to answer one question:
+# is the tail a cost of the virtual network? The answer, in docs/notes/23-spin-agent.md, is no.
+#
+# Build the jar and image first:  ./gradlew shadowJar && docker build -t aeron-xp-app .
+#
+#   SPIN_AGENT=0 TICKS_PER_SECOND=100000 docker compose -f docker-compose-hostnet.yml up -d
+#
+# Dashboard at http://localhost:8082 (8080 is llama-server).
+
+name: aeron-hostnet
+
+x-host: &host
+  image: aeron-xp-app
+  network_mode: host
+  shm_size: 512m
+  environment:
+    LOW_LATENCY: ${LOW_LATENCY:-0}
+    SPIN_AGENT: ${SPIN_AGENT:-0}
+    JAVA_TOOL_OPTIONS: ${LOW_LATENCY:+-Dagrona.disable.bounds.checks=true}
+
+services:
+  observation:
+    <<: *host
+    command: [ "java", "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED", "-cp", "/app/application.jar",
+               "org.starquake.observe.ObservationServiceMain",
+               "aeron:udp?endpoint=127.0.0.1:40010", "8082", "/dashboard" ]
+    volumes:
+      - ./dashboard/public:/dashboard:ro
+
+  client-a:
+    <<: *host
+    command: [ "java", "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED", "-cp", "/app/application.jar",
+               "org.starquake.client.ClientSimMain",
+               "aeron:udp?endpoint=127.0.0.1:40005|control=127.0.0.1:40004|control-mode=dynamic" ]
+
+  engine-1:
+    <<: *host
+    command: [ "java", "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED", "-cp", "/app/application.jar",
+               "org.starquake.engine.PricingMain",
+               "1", "aeron:udp?control=127.0.0.1:40004|control-mode=dynamic", "1,2,3,4",
+               "aeron:udp?endpoint=127.0.0.1:40003|control=127.0.0.1:40002|control-mode=dynamic",
+               "aeron:udp?endpoint=127.0.0.1:40010" ]
+
+  feed-handler-a:
+    <<: *host
+    command: [ "java", "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED", "-cp", "/app/application.jar",
+               "org.starquake.feed.FeedHandlerMain",
+               "1", "aeron:udp?endpoint=127.0.0.1:40001", "1001",
+               "aeron:udp?control=127.0.0.1:40002|control-mode=dynamic",
+               "aeron:udp?endpoint=127.0.0.1:40010" ]
+
+  vendor-a:
+    <<: *host
+    # Last, and a little later, as in the bridge topology.
+    command: [ "sh", "-c", "sleep 5; exec java --add-opens java.base/sun.nio.ch=ALL-UNNAMED -cp /app/application.jar
+               org.starquake.vendor.VendorSimMain
+               ${TICKS_PER_SECOND:-1000} 'aeron:udp?endpoint=127.0.0.1:40001'" ]
+    depends_on:
+      - feed-handler-a
+      - engine-1
