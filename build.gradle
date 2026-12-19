@@ -28,6 +28,8 @@ dependencies {
     implementation 'io.aeron:aeron-archive:1.46.7'
     implementation 'io.aeron:aeron-driver:1.46.7'
     implementation 'org.hdrhistogram:HdrHistogram:2.2.2'
+    // For org.starquake.control only. Nothing on the price's path may use it, and a test checks that.
+    implementation 'com.fasterxml.jackson.core:jackson-databind:2.23.1'
 
     testImplementation platform('org.junit:junit-bom:5.14.5')
     testImplementation 'org.junit.jupiter:junit-jupiter'
