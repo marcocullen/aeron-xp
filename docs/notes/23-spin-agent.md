@@ -92,8 +92,40 @@ engine needs a core for the driver and a core for the agent, or `LOW_LATENCY=1` 
 So the 12–35 ms windows at 1M are not scheduler contention between vendor and engine either — they are the engine's
 own two hot threads sharing too few cores. Pinning answered that by ruling itself out. What is left is the transport
 itself: at 1M the engine is simply over its capacity on this hardware, and no idle strategy or core assignment fixes
-that. The honest ceiling for this box is the 100k row, where spin-agent gives p50 30 µs and p99 100 µs on one core
-per process.
+that. The honest ceiling for this box is the 100k row; pinning the agent to its own physical core sharpens it further
+(below).
+
+## HT-aware pinning: a big win on the median, the far tail stays
+
+This host has 8 physical cores with SMT (hyper-threading): the logical CPUs `(n, n+8)` are siblings on one physical
+core, and two hot threads on the two siblings of a core share that core's execution units. So each hot process was
+pinned to its own physical core, and the engine — which has two hot threads, its SHARED Media Driver and its pricing
+agent — was given two. At 100k with the agent spinning, engine tick-to-quote:
+
+| Engine cpuset | Where the two hot threads landed | p50 | Typical p99 | Far tail |
+|---|---|---|---|---|
+| unpinned, bridge | — | 31 µs | 105 µs | p99.9 ~600 µs |
+| `4,12,6,14` (two physical cores) | both on core 4's SMT siblings | 6 µs | 56–65 µs | spikes to 2–3 ms |
+| `4,6` (one thread per physical core) | separate physical cores | 6 µs | 56–65 µs | spikes to 5–9 ms |
+
+**The median collapses.** Pinning the pricing agent to a dedicated logical CPU drops p50 from 31 µs to 6 µs — it spins
+at 100% on its own hardware thread instead of sharing. Typical p99 improves too, to 56–65 µs.
+
+**The scheduler co-locates the engine's two hot threads anyway.** With cpuset `4,12,6,14`, spanning physical cores 4
+and 6, the Media Driver and the pricing agent were both observed on the SMT siblings of physical core 4 (logical 4 and
+12). A container-level cpuset cannot guarantee the two threads avoid siblings; the scheduler still decides. Forcing one
+hardware thread per physical core (`4,6`) does put them on separate cores, but it leaves the engine only two hardware
+threads in total, so the JVM's other threads compete — trading SMT contention for thread contention.
+
+**The far tail does not move.** Even with the engine's two hot threads on genuinely separate physical cores, about 40%
+of one-second windows still showed a p99 of 5–9 ms and p99.9 up to 14 ms, while p50 held at 6 µs. The tail is bimodal,
+not a uniform slowdown, so it is not placement. It is host noise: llama-server wandering across cores (measured before
+and after, about 100–120% CPU throughout), ~90–105k interrupts a second, 250–300k context switches a second, and
+JVM/Aeron batching. No core assignment fixes that on a shared host. To confirm the tail is host noise rather than
+something in the engine, llama-server would have to be paused and the run repeated; that was not done here.
+
+So HT-aware pinning is worth doing for the median and typical p99 — one physical core per hot process, two for the
+engine — but it is not a fix for the far tail.
 
 ## Worth understanding
 
@@ -112,6 +144,10 @@ per process.
 - **Conflation follows busyness.** A spinning agent keeps up with nearly every tick at 20k, so quotes stop arriving
   while a pair is already dirty. At 1M both configurations conflate about 44%: the engine simply cannot keep up, and no
   idle strategy changes that.
+- **Pinning wins the median, loses the far tail.** Pinning each hot process to its own physical core drops p50 from
+  31 µs to 6 µs at 100k, because the pricing agent spins on a dedicated hardware thread. But the scheduler still puts
+  the engine's driver and agent on one core's SMT siblings unless you force one thread per physical core, and even then
+  the occasional multi-millisecond p99 spikes remain. That far tail is host noise, not placement.
 
 ## Trade-offs
 
@@ -120,6 +156,7 @@ per process.
 | Spin the agent only | Halves p50, ~30% better p99, half the conflation below saturation | One whole core per spinning process, even when idle |
 | Spin at 1M | Better median (40 vs 49 µs) | Worse tail: 1.1–1.7 ms p99 and recurring 10–35 ms windows |
 | Keep the driver shared | One core, not four; the driver still polls the socket each time round | The driver sleeps between bursts, adding a wake-up per hop |
+| Pin a process to its own physical core | p50 31 → 6 µs at 100k; the agent spins on a dedicated thread | The far tail does not improve, and the scheduler may still put the engine's two threads on one core's SMT siblings |
 
 ## Known gaps
 
@@ -127,8 +164,12 @@ per process.
 - The 12–35 ms windows at 1M are not the bridge and not vendor/engine scheduler contention — pinning to separate
   physical cores made them worse. They are the engine's own driver and agent threads sharing too few cores, and at 1M
   the engine is over capacity on this hardware.
-- Nothing is pinned to a core in the bridge topology. Pinning helped nowhere measured here, because the SHARED driver
-  needs a core of its own; `LOW_LATENCY=1` with a dedicated driver is the pinned-friendly configuration.
+- Nothing is pinned in the bridge topology. At 100k, pinning each hot process to its own physical core drops p50 from
+  31 µs to 6 µs, but the far tail stays spiky because it is host noise, not placement. At 1M, pinning the engine to two
+  logical CPUs made it worse, because there the engine is over capacity.
+- The far tail — p99.9 and the occasional 5–22 ms spike — is attributed to host noise (llama-server, interrupts,
+  JVM/Aeron batching) but not confirmed, because llama-server was never paused. A run with it stopped would confirm or
+  clear that.
 - The per-second histogram windows are noisy; single-window extremes are not conclusions.
 
 ## Check your understanding
@@ -140,3 +181,5 @@ per process.
    confirm what is left?
 5. Pinning the vendor and engine to separate physical cores made the tail worse. Why does the SHARED Media Driver
    make pinning counter-productive, and which configuration would pin cleanly?
+6. HT-aware pinning dropped p50 from 31 µs to 6 µs but left the far tail spiky. What does that tell you about what
+   pinning can and cannot fix, and why does the scheduler still put the engine's two threads on SMT siblings?
