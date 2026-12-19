@@ -82,6 +82,7 @@ h3 span { font-weight: 400; color: var(--ink-2); margin-left: 4px; }
 header { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 12px; }
 .spacer { flex: 1; }
 label { color: var(--ink-2); }
+header a { color: var(--accent); }
 select {
   font: inherit; color: var(--ink); background: var(--surface); max-width: 100%;
   border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; margin-left: 4px;

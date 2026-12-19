@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Price control</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="control.css">
+<script>
+  // Before the first paint, so that the page never flashes in the wrong theme.
+  document.documentElement.dataset.theme = localStorage.getItem('theme') ?? '';
+</script>
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <h1>Price control</h1>
+  <span id="status" class="status" role="status"></span>
+  <span class="spacer"></span>
+  <button type="button" id="pull-all" class="pull">Pull everything</button>
+  <button type="button" id="resume-all">Resume everything</button>
+  <span class="spacer"></span>
+  <a href="#" data-port="8080" data-path="/">Dashboard</a>
+  <label>Theme
+    <select id="theme">
+      <option value="">System</option>
+      <option value="light">Light</option>
+      <option value="dark">Dark</option>
+    </select>
+  </label>
+</header>
+
+<!-- Always there and always one line, so that an alarm moves nothing. -->
+<div id="notice">
+  <p id="alarm" role="alert"></p>
+  <p id="keys">
+    <span><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> move</span>
+    <span><kbd>Enter</kbd> edit, and back</span>
+    <span><kbd>P</kbd> pull</span>
+    <span><kbd>R</kbd> resume</span>
+    <span class="more"><kbd>Home</kbd> whole pair</span>
+    <span class="in-field">In a field: <kbd>↑</kbd><kbd>↓</kbd> step, <kbd>Shift</kbd> ten steps</span>
+    <span class="in-field"><kbd>Alt</kbd> <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> next field</span>
+    <span><kbd>Esc</kbd> cancel</span>
+    <span><kbd>Ctrl</kbd> or <kbd>⌘</kbd> <kbd>Enter</kbd> send</span>
+  </p>
+</div>
+
+<main>
+  <section class="card blotter" aria-label="Prices">
+    <table id="blotter" role="grid" aria-label="Prices by pair and tier, for the smallest size"></table>
+  </section>
+
+  <div class="side">
+    <section class="card ticket" aria-labelledby="ticket-symbol">
+      <div class="title">
+        <h2 id="ticket-symbol"></h2>
+        <span id="ticket-market"></span>
+        <span class="spacer"></span>
+        <button type="button" id="pull-pair" class="pull">Pull pair</button>
+        <span class="sub">Resume</span>
+        <button type="button" id="resume-pair">pair</button>
+        <button type="button" id="resume-tier"></button>
+      </div>
+      <table id="ticket"></table>
+      <div id="field-bar">
+        <p id="field-note" role="status"></p>
+        <label for="copy-to">Copy to</label>
+        <select id="copy-to"></select>
+        <button type="button" id="copy">Copy</button>
+      </div>
+    </section>
+
+    <section class="card tray" aria-labelledby="tray-title">
+      <div class="title">
+        <h2 id="tray-title">Staged</h2>
+        <span id="why-not" class="sub"></span>
+        <span class="spacer"></span>
+        <button type="button" id="discard">Discard all</button>
+        <button type="button" id="send">Send</button>
+      </div>
+      <p id="sent" role="status"></p>
+      <ul id="staged"></ul>
+    </section>
+  </div>
+</main>
+
+<dialog id="ask" aria-labelledby="ask-title">
+  <h2 id="ask-title"></h2>
+  <ul id="ask-list"></ul>
+  <div class="buttons">
+    <button type="button" id="ask-no">Cancel</button>
+    <button type="button" id="ask-yes"></button>
+  </div>
+</dialog>
+</body>
+</html>
