@@ -16,6 +16,8 @@ const FAULTS = {
     silent: 'The engine goes silent: ages grow and nothing becomes live',
     slow: 'A change is answered after 4 s',
     refuse: 'Every change is refused with a 400',
+    lost: 'The next change is never answered, and nothing is changed. Switches itself off',
+    unheard: 'The service has restarted, and has not heard the engine yet',
     hang: 'A change gets no answer: the connection is cut, and nothing is changed',
     quiet: 'The stream stays open and says nothing',
     down: 'The stream is cut and refused',
@@ -137,8 +139,14 @@ export class MockControl {
                 const market = this.#market(pair);
                 return {
                     id: pair.id, symbol: pair.symbol, tickUnits: pair.tickUnits,
-                    market: market && { quote: market, ageMillis: this.#now - pair.heard },
+                    market: this.faults.has('unheard') ? null : market && { quote: market, ageMillis: this.#now - pair.heard },
                     tiers: pair.tiers.map((cell) => {
+                        if (this.faults.has('unheard')) {
+                            return {
+                                tier: cell.tier, config: cell.config, liveRevision: null, quote: null, ageMillis: null,
+                                quotesPerSecond: 0, breakoutsPerSecond: 0,
+                            };
+                        }
                         const quote = priceOf(market, cell.live, BAND_VOLUMES, pair.tickUnits);
                         const priced = quote.some(Boolean);
                         const silent = this.faults.has('silent');
@@ -250,6 +258,9 @@ export class MockControl {
             response.destroy();
             return;
         }
+        if (this.faults.delete('lost')) {
+            return;
+        }
         const [status, body] = this.#answer(text);
         json(status, body);
     }
@@ -295,7 +306,7 @@ export class MockControl {
         if (!Number.isSafeInteger(basedOnRevision)) {
             return [problem('Missing', pair, tier, 'basedOnRevision')];
         }
-        const known = new Set(FIELDS.map(({ key }) => key));
+        const known = new Set(['enabled', ...FIELDS.map(({ key }) => key)]);
         const wrong = [...known].filter((key) => config?.[key] === undefined).map((key) => problem('Missing', pair, tier, key))
             .concat(Object.keys(config ?? {}).filter((key) => !known.has(key)).map((key) => problem('Unknown', pair, tier, key)));
         return wrong.length > 0 ? wrong : check(config, LIMITS).map(({ field, text }) =>

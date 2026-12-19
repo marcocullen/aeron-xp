@@ -16,8 +16,8 @@ node --test dashboard/test/*.mjs
 
 | Part of the page | What it is for |
 |---|---|
-| Blotter | 28 pairs by 4 tiers, for 1M: bid, ask, spread, skew and state. ✕ pulls a cell, a pair or a tier, ▶ resumes |
-| Ticket | The selected pair: every field for the four tiers, what the throttle really does, and the price of every size |
+| Blotter | 28 pairs by 4 tiers, for 1M: bid, ask, spread, skew and state. ✕ pulls a cell or a pair, Pull a tier. Nothing here resumes |
+| Ticket | The selected pair: every field for the four tiers, pull and resume, what the throttle really does, and the price of every size |
 | Staged | What will change, what is wrong with it, and what became of the last request |
 | Line under the header | The keys, and in their place an alarm when something is wrong. Always one line, so nothing moves |
 
@@ -37,8 +37,18 @@ flowchart LR
   It is pending until an engine has put the new revision in a price, and only then live. "Pulled" without "off" means that
   clients may still have the price.
 - **A pull is not an edit.** It goes at once and leaves staged edits out. It also does not give up: after a conflict or a lost
-  connection it reads the newest configuration and tries again for 10 seconds, because off is right whatever else has changed. A
-  send is never repeated by itself: what the trader decided was based on what they saw.
+  connection it reads the newest configuration and tries again for 10 seconds, because off is right whatever else has changed. It
+  waits only 1 second for each answer, or one lost request would use up all ten. If the late request was taken after all, the
+  revision makes the next one harmless. A send is never repeated by itself: what the trader decided was based on what they saw.
+- **Off is only off when an engine says so.** A pull that failed or takes more than a second is named in the alarm until an
+  engine has confirmed it, and "Pull again" pulls all of those. After the service restarts it has not heard the engine yet. Then
+  every cell is pending, also those that are set to off.
+- **Pull and Resume never share a place.** A button that changes from one to the other turns a second click into the opposite, and
+  with two traders the first click may not be yours. A pull button only ever pulls.
+- **Resuming is never urgent.** One cell goes at once. More than one always asks, and names those that the last pull from this page
+  did not switch off: they may be off for a reason. Then it resumes the cells it asked about, and none that changed since.
+- **On and off are not a field.** So they are never staged or copied, no send can resume anything, and a pull never conflicts with
+  an edit. The preview of a cell that is off shows the price it would have if it were on.
 - **No answer is not a no.** After a timeout the change may have been taken. The edits stay staged, and if the next message shows
   them in place they are dropped.
 - **Whose change is it?** Each edit remembers the configuration it was made on. A higher revision that we did not cause is a
@@ -48,7 +58,7 @@ flowchart LR
 - **The preview doubles everything.** The middle of an odd spread is half a tick. Doubled, it is a whole number, so the rounding
   is that of the pricer.
 - **The preview can be a tick off.** The pricer starts from the book. The panel only has the house view, which has been rounded
-  out to a tick already.
+  out to a tick already. Close to the maximum spread, that tick can decide whether there is a price at all.
 - **Stale depends on the cell.** An idle cell is sent every second, but never sooner than its interval. So it is stale 1.5 s after the
   longer of the two.
 
@@ -63,7 +73,8 @@ The service would take these changes. They are guards against a slip of the fing
 | Interval, breakout, floor | It becomes 10 times larger or smaller, or a time goes to 0 |
 | Price | A size that has a price would lose it, or our bid reaches the market's ask, or our ask its bid |
 | Number of cells | More than 28, which is one tier on every pair |
-| Pull or resume everything | Always. A cell, a pair or a tier never asks |
+| Pull | Only for everything |
+| Resume | Always, but for a single cell |
 
 ## Trade-offs
 
@@ -78,10 +89,10 @@ The service would take these changes. They are guards against a slip of the fing
 
 ## Known gaps
 
-- "Resume" switches on every cell of the tier or pair that is off, also one that was off before the last pull. "Resume
-  everything" says so when it asks.
+- The page only knows about its own last pull, until it is reloaded. Before that, or after someone else's, it names every cell.
+- If one of the cells to resume is changed in the moment that the request is on its way, none of them is resumed.
 - The time to live is counted from the click to the message that shows it, so up to 250 ms of it is waiting for the message.
-- Staged edits live in the page. A reload loses them, after a warning from the browser.
+- Staged edits and pulls that are still being tried live in the page. A reload loses them, after a warning from the browser.
 - No login and no name: the panel says that someone else made a change, and cannot say who.
 
 ## Check your understanding

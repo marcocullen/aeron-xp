@@ -9,10 +9,10 @@ const STALE_MARGIN_MILLIS = 1500;
 const HOUSE_INTERVAL_MICROS = 250_000;
 /** How long we believe an accepted change over a message that does not have it yet. */
 const BELIEVE_MILLIS = 5000;
-/** So that a double click on Pull does not resume. */
-const RESUME_GUARD_MILLIS = 1000;
 /** A change should be live long before this. */
 export const SLOW_MILLIS = 3000;
+/** A pull sooner. */
+const LATE_PULL_MILLIS = 1000;
 const MAX_LOG = 20;
 
 export const isStale = (ageMillis, intervalMicros) =>
@@ -45,7 +45,8 @@ class Cell {
     /** Requests on their way that change this cell. */
     inFlight = 0;
     believeUntil = 0;
-    resumeFrom = 0;
+    /** A pull that no engine has confirmed: when it was first asked, and its revision once the service took it. Else null. */
+    pulling = null;
 
     constructor(pair, tier) {
         this.pair = pair;
@@ -70,7 +71,10 @@ class Cell {
         return this.staged?.values.has(id) ?? false;
     }
 
-    /** Drops edits that are in place already, and starts from a newer configuration if it says the same. */
+    /**
+     * Drops edits that are in place already, and starts from a newer configuration if it says the same. Switching a cell on or
+     * off is no conflict with its edits, which leave that as it is.
+     */
     reconcile() {
         if (!this.conflicted) {
             return;
@@ -117,6 +121,8 @@ export class Desk {
     /** The staged edits are on their way, and cannot be changed until we know the answer. */
     sending = false;
     #bySymbol = new Map();
+    /** What the last pull from this page switched off. */
+    #lastPulled = new Set();
 
     constructor(now = Date.now) {
         this.now = now;
@@ -175,6 +181,10 @@ export class Desk {
         return this.pairs.flatMap((pair) => pair.cells);
     }
 
+    ofTier(id) {
+        return this.cells().filter((cell) => cell.tier === id);
+    }
+
     tierLabel(id) {
         return this.tiers.find((tier) => tier.id === id)?.label ?? `Tier ${id}`;
     }
@@ -182,10 +192,8 @@ export class Desk {
     // --- Where things stand
 
     isPending(cell) {
-        // A cell never heard from is only pending if we are waiting for something we sent.
-        return cell.liveRevision === null
-            ? this.log.some((entry) => entry.state === 'pending' && entry.waiting.has(cell))
-            : cell.liveRevision < cell.config.revision;
+        // Never heard from is not confirmed either: after a restart of the service, clients may have any price.
+        return cell.liveRevision === null || cell.liveRevision < cell.config.revision;
     }
 
     /** As `{ id, level, text }`. Pending comes first: until a pull is confirmed, clients may still have the price. */
@@ -196,7 +204,7 @@ export class Desk {
         if (this.isPending(cell)) {
             return { id: 'pending', level: 'warning', text: cell.config.enabled ? 'Pending' : 'Pulling' };
         }
-        if (cell.ageMillis !== null && isStale(cell.ageMillis, cell.config.intervalMicros)) {
+        if (this.isOld(cell)) {
             return { id: 'stale', level: 'critical', text: 'Stale' };
         }
         if (!cell.config.enabled) {
@@ -208,20 +216,21 @@ export class Desk {
         return { id: 'live', level: 'good', text: 'Live' };
     }
 
+    /** Not heard from lately, or ever. */
     isOld(cell, streamLive = true) {
-        return !streamLive || (cell.ageMillis !== null && isStale(cell.ageMillis, cell.config.intervalMicros));
+        return !streamLive || cell.ageMillis === null || isStale(cell.ageMillis, cell.config.intervalMicros);
     }
 
     isMarketOld(pair, streamLive = true) {
         return !streamLive || (pair.market !== null && isStale(pair.market.ageMillis, HOUSE_INTERVAL_MICROS));
     }
 
-    /** The price of every band with the staged edits, or null when the market is not current. */
+    /** The price of every band with the staged edits, as if the cell were on. Null when the market is not current. */
     preview(cell, streamLive = true) {
         if (!cell.pair.market?.quote || this.isMarketOld(cell.pair, streamLive)) {
             return null;
         }
-        return priceOf(cell.pair.market.quote, cell.wanted, this.bandVolumes, cell.pair.tickUnits);
+        return priceOf(cell.pair.market.quote, { ...cell.wanted, enabled: true }, this.bandVolumes, cell.pair.tickUnits);
     }
 
     // --- Staging
@@ -355,11 +364,22 @@ export class Desk {
 
     toPull(cells, streamLive = true) {
         // If we cannot be sure that a cell is off, it is pulled again. That costs nothing.
-        return cells.filter((cell) => cell.config.enabled || cell.inFlight > 0 || !streamLive);
+        return cells.filter((cell) => cell.config.enabled || this.isPending(cell) || cell.inFlight > 0 || !streamLive);
     }
 
     toResume(cells) {
-        return cells.filter((cell) => !cell.config.enabled && cell.inFlight === 0 && this.now() >= cell.resumeFrom);
+        return cells.filter((cell) => !cell.config.enabled && cell.inFlight === 0);
+    }
+
+    /** Those that were off for another reason: before the last pull from this page, or by someone else. */
+    notFromLastPull(cells) {
+        return cells.filter((cell) => !this.#lastPulled.has(cell));
+    }
+
+    /** Every cell whose pull failed, or is taking long. It stays one until an engine has confirmed it. */
+    latePulls() {
+        return this.cells().filter(({ pulling, inFlight }) => pulling !== null
+            && ((inFlight === 0 && pulling.revision === null) || this.now() - pulling.since > LATE_PULL_MILLIS));
     }
 
     /** A line in the log, and the cells marked as on their way. */
@@ -368,11 +388,10 @@ export class Desk {
         this.log = [entry, ...this.log].slice(0, MAX_LOG);
         cells.forEach((cell) => { cell.inFlight++; });
         if (kind === 'pull') {
-            cells.forEach((cell) => {
-                cell.resumeFrom = this.now() + RESUME_GUARD_MILLIS;
-                // Or the next send would switch it on again.
-                cell.unstage('enabled');
-            });
+            this.#lastPulled = new Set(cells.filter((cell) => cell.config.enabled || this.#lastPulled.has(cell)));
+            cells.forEach((cell) => { cell.pulling = { since: cell.pulling?.since ?? this.now(), revision: null }; });
+        } else if (kind === 'resume') {
+            cells.forEach((cell) => { cell.pulling = null; });
         }
         return entry;
     }
@@ -385,13 +404,16 @@ export class Desk {
                 cell.believeUntil = this.now() + BELIEVE_MILLIS;
             }
             cell.refused = [];
+            if (entry.kind === 'pull') {
+                cell.pulling = { ...cell.pulling, revision };
+            }
             if (cell.staged) {
                 for (const [id, value] of cell.staged.values) {
                     if (valueOf(config, FIELD.get(id)) === value) {
                         cell.unstage(id);
                     }
                 }
-                // A pull goes out on top of what someone else set. The trader still has to be shown that.
+                // Not if the pull went out on top of what someone else set. The trader still has to be shown that.
                 if (cell.staged?.base.revision === config.revision) {
                     cell.staged.base = { ...config, revision };
                 }
@@ -415,6 +437,12 @@ export class Desk {
     }
 
     #settle() {
+        for (const cell of this.cells().filter((each) => each.pulling !== null && each.inFlight === 0)) {
+            const off = !cell.config.enabled && !this.isPending(cell);
+            if (off || (cell.pulling.revision !== null && cell.liveRevision >= cell.pulling.revision)) {
+                cell.pulling = null;
+            }
+        }
         for (const entry of this.log.filter((each) => each.state === 'pending')) {
             for (const cell of entry.waiting) {
                 if (cell.liveRevision !== null && cell.liveRevision >= entry.revision) {

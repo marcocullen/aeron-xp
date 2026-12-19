@@ -1,5 +1,6 @@
-// The editable fields of docs/CONTROL.md, section 1, in the units a trader thinks in. Values stay whole numbers of the
-// wire's unit; only text has a decimal point, and it is cut and padded as text, so nothing ever drifts.
+// The fields of docs/CONTROL.md, section 1, in the units a trader thinks in. `enabled` is not one of them: a cell is pulled or
+// resumed, and that is never staged. Values stay whole numbers of the wire's unit; only text has a decimal point, and it is cut
+// and padded as text, so nothing ever drifts.
 
 const MILLIS = [0, 1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10_000, 30_000, 60_000].map((each) => each * 1000);
 const MILLI_BPS = [0, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10_000, 20_000, 50_000, 100_000];
@@ -14,7 +15,6 @@ const markup = (band) => ({
 
 /** In the order of the ticket. `step` is in the wire's unit; a `ladder` is for fields where ratios matter, not differences. */
 export const FIELDS = [
-    { id: 'enabled', key: 'enabled', label: 'Quoting', about: 'Off tells the tier to stop' },
     ...[0, 1, 2, 3].map(markup),
     { id: 'minSpreadTicks', key: 'minSpreadTicks', label: 'Min spread', ...PIPS, step: 1,
         about: 'A tighter price is widened to this' },
@@ -54,6 +54,7 @@ export function withValue(config, field, value) {
     return { ...config, [field.key]: config[field.key].map((old, band) => (band === field.band ? value : old)) };
 }
 
+/** Whether two configurations say the same, on or off aside. */
 export const sameValues = (one, other) => FIELDS.every((field) => valueOf(one, field) === valueOf(other, field));
 
 /** Moves the decimal point of a whole number to the left. */
@@ -64,13 +65,10 @@ export function decimal(value, digits, fixed) {
 }
 
 export function show(field, value) {
-    if (field.id === 'enabled') {
-        return value ? 'On' : 'Off';
-    }
     return (field.signed && value > 0 ? '+' : '') + decimal(value, field.digits, field.fixed);
 }
 
-export const showWithUnit = (field, value) => (field.unit ? `${show(field, value)} ${field.unit}` : show(field, value));
+export const showWithUnit = (field, value) => `${show(field, value)} ${field.unit}`;
 
 /** What was typed, as `{ value }` or `{ problem }`. */
 export function parse(field, text) {
@@ -102,7 +100,7 @@ export function limitsOf(field, config, limits) {
 /** Everything the service would refuse, as `{ field, text }`. */
 export function check(config, limits) {
     const problems = [];
-    for (const field of FIELDS.filter((each) => each.unit)) {
+    for (const field of FIELDS) {
         const value = valueOf(config, field);
         const [lowest, highest] = limitsOf(field, config, limits);
         if (!Number.isSafeInteger(value) || value < lowest || value > highest) {

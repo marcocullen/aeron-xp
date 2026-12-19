@@ -46,6 +46,8 @@ main { grid-template-columns: minmax(0, 1fr) minmax(478px, 34%); gap: 8px; align
 .card { padding: 8px 10px; }
 .title { display: flex; align-items: center; gap: 8px; }
 .title h2 { white-space: nowrap; }
+.ticket .title { gap: 6px; }
+.ticket .title button { padding: 3px 7px; }
 
 table { font-variant-numeric: tabular-nums; }
 .price { white-space: nowrap; }
@@ -76,13 +78,13 @@ td.tier, th.tier { border-left: 1px solid var(--grid); }
 .state { font-size: 10px; color: var(--ink-2); white-space: nowrap; }
 .pending .state, .stale .state { color: var(--ink); font-weight: 600; }
 td .state .mark { width: auto; margin-right: 3px; }
+td.off .cross { opacity: 0.4; }
 .off .price, .none .price { opacity: 0.5; }
 #blotter th.pair { position: relative; }
 #blotter tbody th.pair { white-space: nowrap; }
-th.pair .toggle { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); }
-button.toggle { border-color: transparent; background: none; color: var(--ink-2); padding: 0; width: 19px; height: 20px; font-size: 11px; line-height: 1; }
-button.toggle:hover:not(:disabled), button.toggle[data-does=resume]:not(:disabled) { color: var(--ink); border-color: var(--axis); }
-button.toggle[data-does=pull]:hover { background: var(--critical); border-color: var(--critical); color: #fff; }
+th.pair .cross { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); }
+button.cross { border-color: transparent; background: none; color: var(--ink-2); padding: 0; width: 19px; height: 20px; font-size: 11px; line-height: 1; }
+button.cross:hover:not(:disabled) { background: var(--critical); border-color: var(--critical); color: #fff; }
 td.tier, th.pair { cursor: default; outline-offset: -2px; }
 td.tier.staged { box-shadow: inset 0 0 0 1px var(--line); background: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--line) 8%, transparent) 7px 14px); }
 td.tier.conflicted { box-shadow: inset 0 0 0 2px var(--critical); }
@@ -106,7 +108,9 @@ td.tier.current:focus, th.pair.current:focus { outline-width: 2px; }
 #ticket thead th { padding: 2px 4px 4px; text-align: center; border-radius: 6px 6px 0 0; }
 #ticket thead th b { display: block; color: var(--ink); font-weight: 600; }
 #ticket thead th .state { display: block; font-size: 11px; margin: 1px 0 3px; }
-#ticket thead th button { width: 100%; padding: 3px 0; }
+.switches { display: flex; gap: 3px; }
+#ticket thead th button { flex: 1; padding: 3px 0; font-size: 11px; }
+#ticket thead th .pull + button { flex: none; padding: 3px 4px; }
 #ticket thead th.current { background: var(--wash); }
 #ticket tbody th { text-align: left; font-size: 12px; color: var(--ink-2); position: static; white-space: nowrap; }
 #ticket tbody th.current { color: var(--ink); font-weight: 600; }
@@ -120,8 +124,7 @@ td.tier.current:focus, th.pair.current:focus { outline-width: 2px; }
 .field input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .step { padding: 0; height: 21px; line-height: 1; border-radius: 5px 0 0 5px; border-right: 0; color: var(--ink-2); }
 .step:last-child { border-radius: 0 5px 5px 0; border-right: 1px solid var(--axis); border-left: 0; }
-.switch { grid-column: 2 / -1; height: 21px; padding: 0; font-size: 12px; }
-.changed input, .changed .switch { border-color: var(--line); background: color-mix(in srgb, var(--line) 14%, var(--surface)); font-weight: 650; }
+.changed input { border-color: var(--line); background: color-mix(in srgb, var(--line) 14%, var(--surface)); font-weight: 600; letter-spacing: -0.3px; }
 .wrong input { border-color: var(--critical); box-shadow: inset 0 -2px 0 var(--critical); }
 #ticket .measured th, #ticket .measured td { height: 15px; font-size: 11px; padding: 0; }
 #ticket .measured th { padding-left: 8px; }
@@ -156,7 +159,7 @@ td.tier.current:focus, th.pair.current:focus { outline-width: 2px; }
 
 dialog { color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 10px; padding: 18px 20px; width: min(520px, 92vw); }
 dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
-dialog ul { margin: 10px 0 16px; padding-left: 18px; }
+dialog ul { margin: 10px 0 16px; padding-left: 18px; max-height: 50vh; overflow-y: auto; }
 dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
 dialog button { padding: 6px 14px; }
 

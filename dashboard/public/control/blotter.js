@@ -59,9 +59,11 @@ class PriceView {
 
 export class Blotter {
     #rows = new Map();
-    #heads = new Map();
 
-    /** @param on `select(symbol, tier)`, `edit()`, `pull(cells)` and `resume(cells)`. Tier 0 is the pair itself. */
+    /**
+     * @param on `select(symbol, tier)`, `edit()`, `pull(cells)` and `resume(cells)`. Tier 0 is the pair itself. There is no button
+     *           to resume, so that a second click can never undo a pull
+     */
     constructor(desk, on) {
         this.desk = desk;
         this.on = on;
@@ -72,10 +74,6 @@ export class Blotter {
     draw(selected, streamLive) {
         if (this.#rows.size !== this.desk.pairs.length) {
             this.#build();
-        }
-        for (const [tier, head] of this.#heads) {
-            const cells = this.desk.pairs.map((pair) => pair.cells.find((cell) => cell.tier === tier));
-            head.resume.disabled = !streamLive || this.desk.toResume(cells).length === 0;
         }
         for (const pair of this.desk.pairs) {
             this.#drawRow(pair, selected, streamLive);
@@ -91,13 +89,9 @@ export class Blotter {
         const { desk } = this;
         const names = (...texts) => el('span', 'names', ...texts.map((text) => el('span', '', text)));
         const heads = desk.tiers.map(({ id, label: name }) => {
-            const ofTier = () => desk.pairs.map((pair) => pair.cells.find((cell) => cell.tier === id));
-            const pull = button('Pull', 'pull', () => this.on.pull(ofTier()));
-            const resume = button('Resume', '', () => this.on.resume(ofTier()));
+            const pull = button('Pull', 'pull', () => this.on.pull(desk.ofTier(id)));
             pull.setAttribute('aria-label', `Pull ${name} on all pairs`);
-            resume.setAttribute('aria-label', `Resume ${name} on all pairs`);
-            this.#heads.set(id, { resume });
-            return el('th', 'tier', el('span', 'tier-head', el('b', '', name), pull, resume), names('Bid', 'Ask', 'Spread'));
+            return el('th', 'tier', el('span', 'tier-head', el('b', '', name), pull), names('Bid', 'Ask', 'Spread'));
         });
         const market = el('th', 'market', el('span', 'tier-head', el('b', '', 'Market')), names('Bid', 'Ask', 'Spr'));
         const body = el('tbody');
@@ -109,11 +103,9 @@ export class Blotter {
     }
 
     #buildRow(pair) {
-        const row = { cells: new Map(), market: quoteView() };
+        const row = { pair, cells: new Map(), market: quoteView() };
         row.symbol = el('span', 'symbol', pair.symbol);
-        row.toggle = button('✕', 'toggle', () => this.#toggle(pair.cells, row.toggle));
-        row.toggle.tabIndex = -1;
-        row.name = el('th', 'pair', row.symbol, row.toggle);
+        row.name = el('th', 'pair', row.symbol, this.#pullButton(pair.cells, `${pair.symbol} on all tiers`));
         row.name.scope = 'row';
         row.name.tabIndex = -1;
         this.#selectable(row.name, pair, 0);
@@ -122,11 +114,10 @@ export class Blotter {
             view.skew = el('span', 'skew');
             view.mark = el('span', 'mark');
             view.state = el('span');
-            view.toggle = button('✕', 'toggle', () => this.#toggle([cell], view.toggle));
-            view.toggle.tabIndex = -1;
+            const pull = this.#pullButton([cell], `${pair.symbol} ${this.desk.tierLabel(cell.tier)}`);
             view.element = el('td', 'tier', el('span', 'quote', view.bid.element, view.ask.element,
                 el('span', 'about', el('span', 'widths', view.skew, view.spread), el('span', 'state', view.mark, view.state)),
-                view.toggle));
+                pull));
             view.element.tabIndex = -1;
             view.element.setAttribute('role', 'gridcell');
             this.#selectable(view.element, pair, cell.tier);
@@ -144,11 +135,17 @@ export class Blotter {
         element.addEventListener('dblclick', () => this.on.edit());
     }
 
-    /** What the button says is what it does, even if the cells change under the finger. */
-    #toggle(cells, toggle) {
-        // Back to the cell, where the keys work.
-        toggle.closest('td, th').focus();
-        this.on[toggle.dataset.does](cells);
+    /** It only ever pulls, whatever the cells become under the finger. */
+    #pullButton(cells, name) {
+        const pull = button('✕', 'cross', () => {
+            // Back to the cell, where the keys work.
+            pull.closest('td, th').focus();
+            this.on.pull(cells);
+        });
+        pull.tabIndex = -1;
+        pull.title = `Pull ${name}`;
+        pull.setAttribute('aria-label', pull.title);
+        return pull;
     }
 
     #drawRow(pair, selected, streamLive) {
@@ -157,7 +154,6 @@ export class Blotter {
         row.element.classList.toggle('selected', isPair);
         row.name.tabIndex = isPair && selected.tier === 0 ? 0 : -1;
         row.name.classList.toggle('current', isPair && selected.tier === 0);
-        this.#drawToggle(row.toggle, pair.cells, `${pair.symbol} on all tiers`, streamLive);
 
         const market = pair.market?.quote?.[0] ?? null;
         drawQuote(row.market, market, pair.tickUnits);
@@ -180,18 +176,7 @@ export class Blotter {
             label(view.element, [name, state.text, ...quote ? [`bid ${priceText(quote[0], pair.tickUnits)}`,
                 `ask ${priceText(quote[1], pair.tickUnits)}`, `spread ${pips(spreadTicks(quote, pair.tickUnits))} pips`] : [],
             ...skew ? [`skew ${signedPips(skew)} pips`] : [], ...cell.staged ? ['changes staged'] : []].join(', '));
-            this.#drawToggle(view.toggle, [cell], name, streamLive);
         }
-    }
-
-    #drawToggle(toggle, cells, name, streamLive) {
-        const anyOn = cells.some((cell) => cell.config.enabled);
-        const does = anyOn ? 'pull' : 'resume';
-        toggle.dataset.does = does;
-        toggle.disabled = !anyOn && (!streamLive || this.desk.toResume(cells).length === 0);
-        write(toggle, anyOn ? '✕' : '▶');
-        label(toggle, `${anyOn ? 'Pull' : 'Resume'} ${name}`);
-        toggle.title = toggle.getAttribute('aria-label');
     }
 
     #key(event) {
@@ -215,8 +200,8 @@ export class Blotter {
             Home: () => go(row, 0),
             End: () => go(row, this.desk.tiers.length),
             Enter: () => this.on.edit(),
-            p: () => this.#ofStop(row, column, 'pull', event),
-            r: () => this.#ofStop(row, column, 'resume', event),
+            p: () => this.#ofStop(rows[row], column, 'pull', event),
+            r: () => this.#ofStop(rows[row], column, 'resume', event),
         }[event.key.length === 1 ? event.key.toLowerCase() : event.key];
         if (act) {
             event.preventDefault();
@@ -224,11 +209,10 @@ export class Blotter {
         }
     }
 
-    #ofStop(row, column, does, event) {
+    #ofStop({ pair }, column, does, event) {
         // A key that is held down acts once.
         if (!event.repeat) {
-            const { cells } = this.desk.pairs[row];
-            this.on[does](column === 0 ? cells : [cells[column - 1]]);
+            this.on[does](column === 0 ? pair.cells : [pair.cells[column - 1]]);
         }
     }
 }

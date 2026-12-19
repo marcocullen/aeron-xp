@@ -1,3 +1,7 @@
+/** Long enough for a slow service, because a send is not tried again. */
+const ANSWER_MILLIS = 10_000;
+/** A pull asks again instead of waiting. The revision makes that safe: a late one is refused if the cell has changed since. */
+const PULL_ANSWER_MILLIS = 1000;
 const KEEP_TRYING_MILLIS = 10_000;
 const RETRY_MILLIS = 250;
 
@@ -9,7 +13,8 @@ const pause = (millis) => new Promise((resolve) => { setTimeout(resolve, millis)
  */
 export class Sender {
     /**
-     * @param post   sends a body to `/changes`, and gives `{ status, body }`. Throws if there was no answer
+     * @param post   sends a body to `/changes`, waits so many milliseconds, and gives `{ status, body }`. Throws if there was no
+     *               answer
      * @param latest gives the newest message
      */
     constructor(desk, post, latest, { now = Date.now, sleep = pause } = {}) {
@@ -31,11 +36,17 @@ export class Sender {
         }
     }
 
-    async resume(cells) {
-        const off = this.desk.toResume(cells);
+    /**
+     * @param asked the cells, with the configuration the trader saw. Any that has changed since is left alone
+     * @return how many were asked for
+     */
+    async resume(asked) {
+        const off = this.desk.toResume(asked.filter(({ cell, config }) => cell.config.revision === config.revision)
+            .map(({ cell }) => cell));
         if (off.length > 0) {
             await this.#once(this.desk.begin('resume', off), switched(off, true));
         }
+        return off.length;
     }
 
     async pull(cells, streamLive = true) {
@@ -48,7 +59,7 @@ export class Sender {
         while (true) {
             // Read again each time: someone may have changed them.
             const changes = switched(on, false);
-            const answer = await this.#ask(changes);
+            const answer = await this.#ask(changes, PULL_ANSWER_MILLIS);
             if (answer.status === 200) {
                 this.desk.accepted(entry, changes, answer.body.revision);
                 return;
@@ -60,12 +71,16 @@ export class Sender {
             }
             entry.text = answer.status === 409 ? 'Changed meanwhile, trying again' : 'No answer, trying again';
             await this.sleep(RETRY_MILLIS);
-            await this.#catchUp();
+            // An answer that came too late may have been a yes.
+            if (await this.#catchUp() && on.every((cell) => !cell.config.enabled && cell.inFlight === 1)) {
+                this.desk.accepted(entry, switched(on, false), Math.max(...on.map((cell) => cell.config.revision)));
+                return;
+            }
         }
     }
 
     async #once(entry, changes) {
-        const answer = await this.#ask(changes);
+        const answer = await this.#ask(changes, ANSWER_MILLIS);
         if (answer.status === 200) {
             this.desk.accepted(entry, changes, answer.body.revision);
             return;
@@ -77,7 +92,7 @@ export class Sender {
     }
 
     /** Gives `{ status, body }`, with null for no answer, or none that makes sense. */
-    async #ask(changes) {
+    async #ask(changes, answerMillis) {
         const body = {
             changes: changes.map(({ cell, config }) => {
                 const { revision, ...values } = config;
@@ -85,7 +100,7 @@ export class Sender {
             }),
         };
         try {
-            const answer = await this.post(body);
+            const answer = await this.post(body, answerMillis);
             const understood = answer.status !== 200 || Number.isSafeInteger(answer.body?.revision);
             return understood ? { status: answer.status, body: answer.body ?? {} } : { status: null, body: {} };
         } catch {
@@ -102,7 +117,7 @@ export class Sender {
             [pair, tier === null ? null : this.desk.tierLabel(tier), field].filter(Boolean).concat(text).join(' ')).join('. ');
         const conflicts = body.conflicts?.length ?? 0;
         let text = `Refused (${status}). ${said}`.trim();
-        if (status === null || status >= 500) {
+        if (status === null || (status >= 500 && problems.length === 0)) {
             text = 'No answer from the control service, so it may or may not have been taken';
         } else if (status === 409) {
             text = `${conflicts === 1 ? 'A cell was' : `${conflicts} cells were`} changed by someone else first. `
@@ -122,14 +137,17 @@ export class Sender {
         }
     }
 
+    /** Returns false if there was no message to be had. */
     async #catchUp() {
         try {
             const message = await this.latest();
             if (message.time > this.desk.time) {
                 this.desk.ingest(message);
             }
+            return true;
         } catch {
             // Then the stream will have to bring it.
+            return false;
         }
     }
 }

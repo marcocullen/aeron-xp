@@ -8,17 +8,26 @@ const KINDS = { send: ['Sending', 'Sent'], pull: ['Pulling', 'Pulled'], resume: 
 const seconds = (millis) => `${(millis / 1000).toFixed(1)} s`;
 const plural = (count, one) => `${count} ${one}${count === 1 ? '' : 's'}`;
 
-/** EURUSD Gold; EURUSD, 4 tiers; Gold, 28 pairs; or so many cells. */
+/** As many as this are named one by one. */
+const FEW = 3;
+
+/** EURUSD Gold; EURUSD Gold, GBPUSD Silver; EURUSD, 4 tiers; Gold, 28 pairs; or so many cells. */
 export function nameCells(desk, cells) {
     const tiers = new Set(cells.map((cell) => cell.tier));
     const pairs = new Set(cells.map((cell) => cell.pair.symbol));
-    if (cells.length === 1) {
-        return `${cells[0].pair.symbol} ${desk.tierLabel(cells[0].tier)}`;
+    if (cells.length <= FEW) {
+        return cells.map((cell) => `${cell.pair.symbol} ${desk.tierLabel(cell.tier)}`).join(', ');
     }
     if (pairs.size === 1) {
         return `${cells[0].pair.symbol}, ${tiers.size} tiers`;
     }
     return tiers.size === 1 ? `${desk.tierLabel(cells[0].tier)}, ${pairs.size} pairs` : plural(cells.length, 'cell');
+}
+
+/** Every one of them, a line for each tier. */
+export function listCells(desk, cells) {
+    return desk.tiers.map(({ id, label }) => [label, cells.filter((cell) => cell.tier === id)]).filter(([, some]) => some.length > 0)
+        .map(([label, some]) => `${label}: ${some.map((cell) => cell.pair.symbol).join(', ')}`);
 }
 
 /** A line about something sent, as `{ level, text }`. */
@@ -106,6 +115,7 @@ export class Tray {
     #conflict(cell) {
         const { desk } = this;
         const { base, values } = cell.staged;
+        // On or off is never a conflict, so there is always something here.
         const theirs = FIELDS.filter((field) => valueOf(base, field) !== valueOf(cell.config, field))
             .map((field) => `${fieldName(field, desk.bandVolumes)} ${show(field, valueOf(base, field))} → ${
                 showWithUnit(field, valueOf(cell.config, field))}`);
@@ -137,7 +147,7 @@ export class Tray {
         go.append(el('b', '', where), ` ${desk.tierLabel(tier)} ${fieldPhrase(field, desk.bandVolumes)} `,
             el('s', '', show(field, from)), ' → ', el('b', '', showWithUnit(field, to)));
         go.title = symbols.join(', ');
-        const drop = button('✕', 'toggle', () => {
+        const drop = button('✕', 'cross', () => {
             cells.forEach((cell) => desk.unstage(cell, field.id));
             this.on.changed();
         });

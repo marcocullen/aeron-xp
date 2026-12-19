@@ -4,43 +4,34 @@ import { Blotter, write } from './blotter.js';
 import { Desk, SLOW_MILLIS } from './desk.js';
 import { Sender } from './sender.js';
 import { Ticket } from './ticket.js';
-import { Tray, nameCells } from './tray.js';
+import { Tray, listCells, nameCells } from './tray.js';
 import { unusual } from './unusual.js';
 
 /** Six missed messages. */
 const QUIET_MILLIS = 1500;
-const ANSWER_MILLIS = 10_000;
-const LATE_PULL_MILLIS = 1000;
 const NOTE_MILLIS = 4000;
-const MAX_ASKED = 8;
 
 const desk = new Desk();
 /** The pair in the ticket, and the tier in it. Tier 0 is the pair as a whole. */
 let selected = null;
 let note = null;
 let noteUntil = 0;
-/** A pull that failed, until it works or is dismissed. */
-let failedPull = null;
 
-const sender = new Sender(desk, async (body) => {
+const sender = new Sender(desk, async (body, answerMillis) => {
     const response = await fetch('../changes', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-        signal: AbortSignal.timeout(ANSWER_MILLIS),
+        signal: AbortSignal.timeout(answerMillis),
     });
     // A page from a proxy or an empty answer is not JSON. The status still counts.
     return { status: response.status, body: await response.json().catch(() => null) };
-}, async () => (await fetch('../snapshot', { signal: AbortSignal.timeout(2000) })).json());
+}, async () => (await fetch('../snapshot', { signal: AbortSignal.timeout(1000) })).json());
 
 const stream = new Stream('../events', (message) => {
-    if (desk.ingest(message)) {
+    const isNew = desk.ingest(message);
+    if (isNew) {
         redraw();
-        if (selected === null) {
-            selected = { symbol: desk.pairs[0].symbol, tier: desk.tiers[0].id };
-            draw();
-            // So that the keys work at once.
-            blotter.focus(selected);
-        }
     }
+    return isNew;
 }, redraw, QUIET_MILLIS);
 
 const isLive = () => stream.state === 'live';
@@ -72,6 +63,10 @@ function redraw() {
 }
 
 function draw() {
+    const first = selected === null && desk.pairs.length > 0;
+    if (first) {
+        selected = { symbol: desk.pairs[0].symbol, tier: desk.tiers[0].id };
+    }
     drawStatus();
     if (selected === null) {
         return;
@@ -80,6 +75,10 @@ function draw() {
     ticket.draw(selected, isLive());
     tray.draw(isLive(), Date.now() < noteUntil ? note : null);
     $('resume-all').disabled = !isLive() || desk.toResume(desk.cells()).length === 0;
+    if (first) {
+        // So that the keys work at once.
+        blotter.focus(selected);
+    }
 }
 
 function select(symbol, tier) {
@@ -115,13 +114,10 @@ function drawStatus() {
 
 function drawAlarm(since) {
     const alarms = [];
-    const pulling = desk.log.filter((entry) => entry.kind === 'pull' && entry.state === 'sending'
-        && Date.now() - entry.at > LATE_PULL_MILLIS);
-    if (pulling.length > 0) {
-        alarms.push(`NOT PULLED YET: ${pulling.map((entry) => nameCells(desk, entry.cells)).join('; ')}. Still trying.`);
-    }
-    if (failedPull) {
-        alarms.push(`PULL NOT CONFIRMED: ${nameCells(desk, failedPull.entry.cells)}. ${failedPull.entry.text}.`);
+    const pulls = desk.latePulls();
+    if (pulls.length > 0) {
+        const trying = pulls.some((cell) => cell.inFlight > 0) ? ' Still trying.' : '';
+        alarms.push(`NOT CONFIRMED OFF: ${nameCells(desk, pulls)}. Clients may still have a price.${trying}`);
     }
     if (selected !== null && !isLive()) {
         alarms.push(`NOT LIVE. Nothing heard from the control service since ${since}. These prices are old. `
@@ -131,30 +127,27 @@ function drawAlarm(since) {
         const stale = cells.filter((cell) => desk.isOld(cell));
         if (stale.length > 0) {
             alarms.push(stale.length === cells.length
-                ? 'NO PRICES FROM THE ENGINE. What is shown is old, and changes do not become live.'
-                : `Prices are old for ${nameCells(desk, stale)}.`);
+                ? 'NOTHING HEARD FROM THE ENGINE. Prices are old or missing, and no change is confirmed, on or off.'
+                : `Nothing heard lately for ${nameCells(desk, stale)}.`);
         }
-        const slow = desk.log.filter((entry) => entry.state === 'pending' && Date.now() - entry.at > SLOW_MILLIS);
+        const slow = desk.log.filter((entry) => entry.kind !== 'pull' && entry.state === 'pending'
+            && Date.now() - entry.at > SLOW_MILLIS);
         if (slow.length > 0) {
             alarms.push(`Not confirmed by the engine: ${slow.map((entry) => nameCells(desk, [...entry.waiting])).join('; ')}.`);
         }
     }
     const text = alarms.join(' ');
     const alarm = $('alarm');
-    if (alarm.title !== text) {
-        alarm.title = text;
+    if (alarm.dataset.text !== text) {
+        alarm.dataset.text = text;
         alarm.replaceChildren(...text ? [el('span', 'mark critical'), el('span', 'text', text)] : []);
-        if (failedPull) {
+        if (pulls.length > 0) {
             const again = el('button', 'pull', 'Pull again');
-            again.addEventListener('click', () => pull(failedPull.entry.cells));
-            const dismiss = el('button', '', 'Dismiss');
-            dismiss.addEventListener('click', () => {
-                failedPull = null;
-                draw();
-            });
-            alarm.append(again, dismiss);
+            again.addEventListener('click', () => pull(desk.latePulls()));
+            alarm.append(again);
         }
     }
+    alarm.title = [text, ...listCells(desk, pulls)].join('\n');
     $('notice').classList.toggle('alarmed', text !== '');
 }
 
@@ -163,8 +156,7 @@ function drawAlarm(since) {
 /** Asks, and does it on yes. */
 function ask(title, lines, yes, className, act, yesFirst) {
     write($('ask-title'), title);
-    $('ask-list').replaceChildren(...lines.slice(0, MAX_ASKED).map((line) => el('li', '', line)),
-        ...lines.length > MAX_ASKED ? [el('li', '', `and ${lines.length - MAX_ASKED} more`)] : []);
+    $('ask-list').replaceChildren(...lines.map((line) => el('li', '', line)));
     write($('ask-yes'), yes);
     $('ask-yes').className = className;
     $('ask-yes').onclick = () => {
@@ -178,8 +170,9 @@ function ask(title, lines, yes, className, act, yesFirst) {
 async function run(job) {
     noteUntil = 0;
     draw();
-    await job;
+    const result = await job;
     draw();
+    return result;
 }
 
 /** Checked again, because the desk may have changed while we asked. */
@@ -198,7 +191,7 @@ function send() {
         sendNow();
         return;
     }
-    ask('This is an unusual change', found.map(({ cell, text }) => (cell ? `${nameCells(desk, [cell])}: ${text}` : text)),
+    ask('This is an unusual change', found.map(({ cells, text }) => (cells.length > 0 ? `${nameCells(desk, cells)}: ${text}` : text)),
         'Send anyway', 'primary', sendNow, false);
 }
 
@@ -207,21 +200,31 @@ async function pull(cells) {
         say(`${nameCells(desk, cells)}: already off`);
         return;
     }
-    const pulling = sender.pull(cells, isLive());
-    const entry = desk.log[0];
-    await run(pulling);
-    if (entry.state === 'failed') {
-        failedPull = { entry };
-    } else if (failedPull?.entry.cells.every((cell) => entry.cells.includes(cell))) {
-        failedPull = null;
-    }
-    draw();
+    await run(sender.pull(cells, isLive()));
 }
 
+/** One cell at once. More than one always asks, and then does what it asked about and nothing else. */
 function resume(cells) {
-    if (isLive() && desk.toResume(cells).length > 0) {
-        run(sender.resume(cells));
+    const asked = desk.toResume(cells).map((cell) => ({ cell, config: cell.config }));
+    if (!isLive() || asked.length === 0) {
+        say(isLive() ? 'Nothing to resume here' : 'Not live, so nothing is resumed');
+        return;
     }
+    const go = async () => {
+        const left = asked.length - (isLive() ? await run(sender.resume(asked)) : 0);
+        if (left > 0) {
+            say(`${left} of ${asked.length} stay off: changed meanwhile, or not live`);
+        }
+    };
+    if (asked.length === 1) {
+        go();
+        return;
+    }
+    const off = asked.map(({ cell }) => cell);
+    const others = desk.notFromLastPull(off);
+    ask(`Resume ${nameCells(desk, off)}?`, others.length === 0 ? ['All of them were switched off by the last pull from this page.']
+        : ['These were not switched off by the last pull from this page:', ...listCells(desk, others)],
+    'Resume', 'primary', go, false);
 }
 
 $('send').append(el('kbd', '', /Mac/.test(navigator.platform) ? '⌘ Enter' : 'Ctrl Enter'));
@@ -229,11 +232,7 @@ $('send').addEventListener('click', send);
 $('ask-no').addEventListener('click', () => $('ask').close());
 $('pull-all').addEventListener('click', () => ask('Pull every pair on every tier?',
     ['Every client is told to stop. What is staged stays staged.'], 'Pull everything', 'pull', () => pull(desk.cells()), true));
-$('resume-all').addEventListener('click', () => {
-    const off = desk.toResume(desk.cells());
-    ask(`Resume all ${off.length} cells that are off?`, ['Also those that were off before the last pull.'],
-        'Resume everything', 'primary', () => resume(desk.cells()), false);
-});
+$('resume-all').addEventListener('click', () => resume(desk.cells()));
 
 document.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
@@ -249,7 +248,8 @@ document.addEventListener('keydown', (event) => {
 });
 
 window.addEventListener('beforeunload', (event) => {
-    if (desk.stagedCells().length > 0) {
+    const unfinished = desk.cells().some((cell) => cell.staged || cell.typed.size > 0 || cell.inFlight > 0);
+    if (unfinished || desk.latePulls().length > 0) {
         event.preventDefault();
     }
 });

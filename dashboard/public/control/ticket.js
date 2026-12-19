@@ -29,6 +29,7 @@ export class Ticket {
         this.on = on;
         $('pull-pair').addEventListener('click', () => on.pull(this.pair.cells));
         $('resume-pair').addEventListener('click', () => on.resume(this.pair.cells));
+        $('resume-tier').addEventListener('click', () => on.resume(desk.ofTier(this.tier)));
         $('copy').addEventListener('click', () => this.#copy());
     }
 
@@ -39,7 +40,7 @@ export class Ticket {
     focus() {
         const input = this.#views.get(this.tier).inputs.get(this.field);
         input.element.focus();
-        input.element.select?.();
+        input.element.select();
     }
 
     draw({ symbol, tier }, streamLive) {
@@ -66,14 +67,15 @@ export class Ticket {
             const view = { inputs: new Map(), measured: new Map(), ladder: [], mark: el('span', 'mark'), state: el('span') };
             view.pull = button('Pull', 'pull', () => this.on.pull([this.pair.cells.find((cell) => cell.tier === id)]));
             view.resume = button('Resume', '', () => this.on.resume([this.pair.cells.find((cell) => cell.tier === id)]));
-            view.head = el('th', '', el('b', '', name), el('span', 'state', view.mark, view.state), view.pull, view.resume);
+            view.head = el('th', '', el('b', '', name), el('span', 'state', view.mark, view.state),
+                el('span', 'switches', view.pull, view.resume));
             view.head.scope = 'col';
             this.#views.set(id, view);
             return view.head;
         });
         const rows = [];
         for (const field of FIELDS) {
-            const name = el('th', '', fieldName(field, this.desk.bandVolumes), ...field.unit ? [el('span', 'unit', field.unit)] : []);
+            const name = el('th', '', fieldName(field, this.desk.bandVolumes), el('span', 'unit', field.unit));
             name.scope = 'row';
             name.title = field.about;
             this.#names.set(field.id, name);
@@ -118,36 +120,24 @@ export class Ticket {
             this.field = field.id;
             this.on.select(this.pair.symbol, tier);
         };
-        const view = { was: el('s', 'was') };
-        if (field.id === 'enabled') {
-            const toggle = () => {
+        const input = el('input');
+        Object.assign(input, { type: 'text', inputMode: 'decimal', autocomplete: 'off', spellcheck: false });
+        input.setAttribute('role', 'spinbutton');
+        input.addEventListener('input', () => {
+            this.desk.type(cell(), field.id, input.value);
+            this.on.changed();
+        });
+        const stepper = (text, direction) => {
+            const each = button(text, 'step', (event) => {
                 choose();
-                this.desk.stage(cell(), field.id, !cell().wanted.enabled);
-                this.on.changed();
-            };
-            view.element = button('', 'switch', toggle);
-            view.element.setAttribute('role', 'switch');
-            view.holder = el('td', '', el('span', 'field', view.was, view.element));
-        } else {
-            const input = el('input');
-            Object.assign(input, { type: 'text', inputMode: 'decimal', autocomplete: 'off', spellcheck: false });
-            input.setAttribute('role', 'spinbutton');
-            input.addEventListener('input', () => {
-                this.desk.type(cell(), field.id, input.value);
-                this.on.changed();
+                step(direction, event.shiftKey);
             });
-            const stepper = (text, direction) => {
-                const each = button(text, 'step', (event) => {
-                    choose();
-                    step(direction, event.shiftKey);
-                });
-                each.tabIndex = -1;
-                each.setAttribute('aria-hidden', 'true');
-                return each;
-            };
-            view.element = input;
-            view.holder = el('td', '', el('span', 'field', view.was, stepper('−', -1), input, stepper('+', 1)));
-        }
+            each.tabIndex = -1;
+            each.setAttribute('aria-hidden', 'true');
+            return each;
+        };
+        const view = { was: el('s', 'was'), element: input };
+        view.holder = el('td', '', el('span', 'field', view.was, stepper('−', -1), input, stepper('+', 1)));
         view.element.addEventListener('focus', () => {
             // What Esc goes back to.
             view.before = cell().isStaged(field.id) ? valueOf(cell().wanted, field) : null;
@@ -171,7 +161,7 @@ export class Ticket {
                 event.preventDefault();
                 this.#move(field, tier, ...move);
             }
-        } else if (up && field.unit) {
+        } else if (up) {
             event.preventDefault();
             step(up, event.shiftKey);
         } else if (event.key === 'Escape') {
@@ -183,7 +173,13 @@ export class Ticket {
             }
             this.on.changed();
             this.on.leave();
-        } else if (event.key === 'Enter' && field.unit) {
+        } else if (event.key.toLowerCase() === 'p') {
+            // Never part of a number, and somebody in a hurry means it.
+            event.preventDefault();
+            if (!event.repeat) {
+                this.on.pull([cell]);
+            }
+        } else if (event.key === 'Enter') {
             event.preventDefault();
             this.on.leave();
         }
@@ -195,7 +191,7 @@ export class Ticket {
         if (FIELDS[row] && this.desk.tiers[column]) {
             const input = this.#views.get(this.desk.tiers[column].id).inputs.get(FIELDS[row].id).element;
             input.focus();
-            input.select?.();
+            input.select();
         }
     }
 
@@ -210,6 +206,10 @@ export class Ticket {
         $('resume-pair').disabled = !streamLive || this.desk.toResume(cells).length === 0;
         label($('pull-pair'), `Pull ${symbol} on all tiers`);
         label($('resume-pair'), `Resume ${symbol} on all tiers`);
+        const tier = this.desk.tierLabel(this.tier);
+        $('resume-tier').disabled = !streamLive || this.desk.toResume(this.desk.ofTier(this.tier)).length === 0;
+        write($('resume-tier'), `all ${tier}`);
+        label($('resume-tier'), `Resume ${tier} on all pairs`);
     }
 
     #drawTier(cell, view, streamLive, moved) {
@@ -218,9 +218,6 @@ export class Ticket {
         view.mark.className = `mark ${state.level}`;
         write(view.state, state.text);
         view.head.classList.toggle('current', cell.tier === this.tier);
-        const on = cell.config.enabled;
-        view.pull.hidden = !on;
-        view.resume.hidden = on;
         view.resume.disabled = !streamLive || this.desk.toResume([cell]).length === 0;
         label(view.pull, `Pull ${name}`);
         label(view.resume, `Resume ${name}`);
@@ -245,13 +242,8 @@ export class Ticket {
         view.holder.className = [staged ? 'changed' : '', problem ? 'wrong' : ''].filter(Boolean).join(' ');
         write(view.was, staged ? show(field, valueOf(base, field)) : '');
         view.was.title = staged ? `Now ${showWithUnit(field, valueOf(base, field))}` : '';
-        label(view.element, `${name} ${fieldName(field, this.desk.bandVolumes)}${field.unit ? `, ${field.unit}` : ''}${
+        label(view.element, `${name} ${fieldName(field, this.desk.bandVolumes)}, ${field.unit}${
             staged ? `, changed from ${show(field, valueOf(base, field))}` : ''}`);
-        if (field.id === 'enabled') {
-            write(view.element, show(field, value));
-            view.element.setAttribute('aria-checked', String(value));
-            return;
-        }
         const input = view.element;
         const text = cell.typed.get(field.id) ?? show(field, value);
         // What is being typed is left alone, unless it was changed by a step.
@@ -305,8 +297,8 @@ export class Ticket {
         const field = FIELD.get(this.field);
         const problem = problemWith(cell, field, this.desk.problemsOf(cell));
         const name = `${this.desk.tierLabel(cell.tier)} ${fieldPhrase(field, this.desk.bandVolumes)}`;
-        const [lowest, highest] = field.unit ? limitsOf(field, cell.wanted, this.desk.limits) : [];
-        const range = field.unit ? ` ${show(field, lowest)} to ${showWithUnit(field, highest)}` : '';
+        const [lowest, highest] = limitsOf(field, cell.wanted, this.desk.limits);
+        const range = ` ${show(field, lowest)} to ${showWithUnit(field, highest)}`;
         const note = $('field-note');
         const text = problem ? `${name}: ${problem.text}` : `${name}: ${field.about}.${range}`;
         if (note.title !== text) {

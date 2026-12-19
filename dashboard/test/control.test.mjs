@@ -151,10 +151,12 @@ test('each state is told apart', () => {
     const { desk, next } = start();
     const states = () => [['EURUSD', 1], ['GBPUSD', 2], ['USDJPY', 4], ['AUDUSD', 1]]
         .map(([pair, tier]) => desk.stateOf(desk.cell(pair, tier)).id);
-    assert.deepEqual(states(), ['live', 'pending', 'off', 'none']);
+    assert.deepEqual(states(), ['live', 'pending', 'off', 'pending']);
     next(5000, (message) => message.pairs.forEach((pair) => pair.tiers.forEach((cell) => { cell.ageMillis &&= 5000; })));
-    assert.deepEqual(states(), ['stale', 'pending', 'stale', 'none']);
+    assert.deepEqual(states(), ['stale', 'pending', 'stale', 'pending']);
     assert.equal(desk.stateOf(desk.cell('EURUSD', 1), false).id, 'stale', 'nothing is live when the stream is down');
+    next(250, (message) => Object.assign(inMessage(message, 'EURUSD', 1), { quote: null, ageMillis: 3 }));
+    assert.equal(states()[0], 'none');
 });
 
 test('a long interval is not staleness', () => {
@@ -273,13 +275,13 @@ test('an edit that someone else has made already is done', () => {
 /** A service that gives these answers in turn, and remembers what it was asked. */
 function service(desk, clock, ...answers) {
     const asked = [];
-    const post = async (body) => {
+    const post = async (body, millis) => {
         asked.push(body);
         const answer = answers.shift();
         if (answer instanceof Error) {
             throw answer;
         }
-        return typeof answer === 'function' ? answer() : answer;
+        return typeof answer === 'function' ? answer(body, millis) : answer;
     };
     const newest = { message: null };
     const sender = new Sender(desk, post, async () => newest.message ?? Promise.reject(new Error('down')),
@@ -393,15 +395,6 @@ test('a pull leaves staged edits out, keeps them, and is no conflict of ours', a
     assert.equal(cell.wanted.enabled, false, 'a later send does not resume it');
 });
 
-test('a pull drops a staged resume', async () => {
-    const { desk, clock } = start();
-    const cell = desk.cell('USDJPY', 4);
-    const { sender } = service(desk, clock, ok(REVISION + 50));
-    desk.stage(cell, 'enabled', true);
-    await sender.pull([cell], false);
-    assert.equal(cell.staged, null);
-});
-
 test('a pull goes on after a conflict and a dropped connection, on top of what others set', async () => {
     const { desk, clock, message } = start();
     const { sender, asked, newest } = service(desk, clock, new Error('cut'),
@@ -432,16 +425,102 @@ test('a pull gives up in the end and says so, but not on a refusal it cannot cha
     assert.equal(other.asked.length, 1);
 });
 
-test('a double click on pull does not resume', async () => {
+/** Waits as long as it is told to, and gets nothing. */
+const hang = (clock) => (_, millis) => {
+    clock.millis += millis;
+    throw new Error('timeout');
+};
+
+test('a pull whose request hangs is tried again within seconds', async () => {
     const { desk, clock } = start();
+    const { sender, asked } = service(desk, clock, hang(clock), ok(REVISION + 50));
+    const from = clock.millis;
+    await sender.pull([desk.cell('EURUSD', 1)]);
+    assert.equal(asked.length, 2);
+    assert.ok(clock.millis - from < 2000);
+    assert.equal(desk.log[0].state, 'pending');
+});
+
+test('a pull that was taken after we stopped waiting is seen, and is no conflict with staged edits', async () => {
+    const { desk, clock, message } = start();
+    const { sender, asked, newest } = service(desk, clock, hang(clock));
     const cell = desk.cell('EURUSD', 1);
-    const { sender, asked } = service(desk, clock, ok(REVISION + 50), ok(REVISION + 60));
+    desk.type(cell, 'skewTicks', '0.3');
+    newest.message = { ...structuredClone(message), time: message.time + 100 };
+    change('EURUSD', 1, REVISION + 7, { enabled: false })(newest.message);
     await sender.pull([cell]);
-    await sender.resume([cell]);
     assert.equal(asked.length, 1);
-    clock.millis += 1000;
-    await sender.resume([cell]);
-    assert.equal(asked[1].changes[0].config.enabled, true);
+    assert.equal(desk.log[0].state, 'pending');
+    assert.equal(desk.log[0].revision, REVISION + 7);
+    assert.equal(cell.conflicted, false);
+    assert.equal(cell.wanted.skewTicks, 3);
+});
+
+test('every pull that failed stays until an engine has confirmed it', async () => {
+    const { desk, clock, next } = start();
+    const [one, other] = [desk.cell('EURUSD', 1), desk.cell('GBPUSD', 1)];
+    const { sender } = service(desk, clock, { status: 400, body: {} }, { status: 400, body: {} }, ok(REVISION + 50));
+    await sender.pull([one]);
+    await sender.pull([other]);
+    assert.deepEqual(desk.latePulls(), [one, other]);
+    await sender.pull(desk.latePulls());
+    const off = (pair) => (message) => {
+        change(pair, 1, REVISION + 50, { enabled: false })(message);
+        inMessage(message, pair, 1).liveRevision = REVISION + 50;
+    };
+    next(2000, off('EURUSD'));
+    assert.deepEqual(desk.latePulls(), [other], 'taken, and still not confirmed');
+    next(250, off('GBPUSD'));
+    assert.deepEqual(desk.latePulls(), []);
+});
+
+test('a cell never heard from is not confirmed, on or off, and can be pulled again', () => {
+    const { desk } = start(change('AUDUSD', 1, REVISION, { enabled: false }));
+    const cell = desk.cell('AUDUSD', 1);
+    assert.deepEqual(desk.stateOf(cell), { id: 'pending', level: 'warning', text: 'Pulling' });
+    assert.equal(desk.stateOf(desk.cell('AUDUSD', 2)).text, 'Pending');
+    assert.equal(desk.isOld(cell), true);
+    assert.deepEqual(desk.toPull([cell]), [cell]);
+});
+
+// --- Resuming
+
+const asSeen = (cells) => cells.map((cell) => ({ cell, config: cell.config }));
+
+test('only what was asked about is resumed, and only if nobody has changed it', async () => {
+    const { desk, clock, next } = start((message) => {
+        change('EURUSD', 1, REVISION, { enabled: false })(message);
+        change('EURUSD', 2, REVISION, { enabled: false })(message);
+    });
+    const { sender, asked } = service(desk, clock, ok(REVISION + 50));
+    const seen = asSeen(desk.toResume(desk.pair('EURUSD').cells));
+    next(250, (message) => {
+        change('EURUSD', 2, REVISION + 7, { enabled: false, skewTicks: 5 })(message);
+        change('EURUSD', 3, REVISION + 7, { enabled: false })(message);
+    });
+    assert.equal(await sender.resume(seen), 1);
+    assert.deepEqual(asked[0].changes.map(({ tier, config: { enabled } }) => [tier, enabled]), [[1, true]]);
+});
+
+test('what the last pull did not switch off is known', async () => {
+    const { desk, clock } = start();
+    const { sender } = service(desk, clock, ok(REVISION + 50));
+    const { cells } = desk.pair('USDJPY');
+    assert.deepEqual(desk.notFromLastPull(desk.toResume(cells)), [cells[3]], 'nothing was pulled from here yet');
+    await sender.pull(cells, false);
+    const off = desk.toResume(cells);
+    assert.equal(off.length, 4);
+    assert.deepEqual(desk.notFromLastPull(off), [cells[3]], 'it was off before, though pulled again');
+});
+
+test('a staged edit never switches a cell on, whatever is copied', async () => {
+    const { desk, clock } = start();
+    const { sender, asked } = service(desk, clock, ok(REVISION + 50));
+    desk.type(desk.cell('EURUSD', 4), 'skewTicks', '0.3');
+    desk.copy(desk.cell('EURUSD', 4), 'skewTicks', 'all');
+    await sender.send();
+    assert.equal(asked[0].changes.find(({ pair }) => pair === 'USDJPY').config.enabled, false);
+    assert.ok(FIELDS.every(({ key }) => key !== 'enabled'));
 });
 
 test('a cell that is off is left alone, unless we cannot be sure', () => {
@@ -486,8 +565,28 @@ test('a price through the market, and very many cells, are unusual', () => {
     assert.deepEqual(unusual(many).map(({ text }) => text), ['Changes 40 cells at once']);
 });
 
-test('every field of a configuration can be edited', () => {
-    const { revision, ...values } = sample().pairs[0].tiers[0].config;
+test('the worst comes first, and the same on many pairs is one line', () => {
+    const { desk } = start();
+    desk.type(desk.cell('EURUSD', 4), 'markupTicks.0', '9');
+    desk.copy(desk.cell('EURUSD', 4), 'markupTicks.0', 'all');
+    desk.type(desk.cell('USDJPY', 1), 'skewTicks', '5');
+    desk.type(desk.cell('GBPUSD', 1), 'maxVolume', '10');
+    const lines = unusual(desk);
+    assert.match(lines[0].text, /through the market/);
+    assert.deepEqual(lines[0].cells, [desk.cell('USDJPY', 1)]);
+    assert.match(lines[1].text, /No price any more/);
+    assert.deepEqual(lines.slice(2).map(({ cells }) => cells.length).sort(), [1, 4]);
+});
+
+test('a cell that is off is looked at as if it were on', () => {
+    const { desk } = start();
+    desk.type(desk.cell('USDJPY', 4), 'skewTicks', '10');
+    assert.match(unusual(desk)[0].text, /through the market/);
+    assert.ok(desk.preview(desk.cell('USDJPY', 4))[0]);
+});
+
+test('every field of a configuration can be edited, but for on and off', () => {
+    const { revision, enabled, ...values } = sample().pairs[0].tiers[0].config;
     assert.deepEqual([...new Set(FIELDS.map(({ key }) => key))].sort(), Object.keys(values).sort());
     assert.ok(FIELDS.every((field) => valueOf(values, field) !== undefined));
 });
