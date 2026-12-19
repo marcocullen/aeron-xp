@@ -1,10 +1,15 @@
 package org.starquake.vendor;
 
 /**
- * A currency pair as the simulator quotes it. Prices are integers: {@code mantissa x 10^exponent}.
+ * A currency pair as the simulator quotes it. A price is a whole number of ticks: {@code mantissa x 10^exponent}.
  *
- * @param openingMid   mid price mantissa at start
- * @param halfSpread   half spread of the smallest band, in the last decimal place
+ * @param halfSpread half spread of the smallest band, in ticks, of the LP that is tightest in this pair
+ * @param weight     its share of the traffic, against the weights of the other pairs
  */
-public record SimPair(String symbol, int exponent, long openingMid, long halfSpread) {
+record SimPair(String symbol, SimCurrency base, SimCurrency quote, int exponent, int halfSpread, int weight) {
+    static SimPair of(String symbol, int halfSpread, int weight) {
+        SimCurrency quote = SimCurrency.valueOf(symbol.substring(3));
+        return new SimPair(symbol, SimCurrency.valueOf(symbol.substring(0, 3)), quote,
+                quote == SimCurrency.JPY ? -3 : -5, halfSpread, weight);
+    }
 }
