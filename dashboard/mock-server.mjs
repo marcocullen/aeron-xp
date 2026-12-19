@@ -6,8 +6,7 @@
 
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { extname, join, normalize } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { faultsPage, servePublic } from './mock-pages.mjs';
 
 const FAULTS = {
     stall: 'The engine pauses for a moment every 20 s: latencies and conflation jump',
@@ -31,7 +30,6 @@ for (const fault of faults) {
     }
 }
 
-const PUBLIC = fileURLToPath(new URL('./public/', import.meta.url));
 const TICKS = 20_000;
 const CLOCK_STEP = 125 / 3;
 const bounds = JSON.parse(await readFile(new URL('./sample-snapshot.json', import.meta.url))).bucketUpperNanos;
@@ -231,8 +229,6 @@ setInterval(() => {
     }
 }, 1000);
 
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.txt': 'text/plain' };
-
 createServer(async (request, response) => {
     const { pathname } = new URL(request.url, 'http://localhost');
     const send = (status, type, body) => {
@@ -262,18 +258,8 @@ createServer(async (request, response) => {
             response.end();
             return;
         }
-        const item = ([name, text]) => `<li><a href="/mock/${name}">${name}</a> ${faults.has(name) ? '<b>ON</b>' : ''}: ${text}`;
-        send(200, 'text/html', `<title>Mock faults</title><h1>Faults</h1><p>Click to switch on or off.<ul>${
-            [...Object.entries(FAULTS), ...Object.entries(RESTARTS)].map(item).join('')}</ul>`);
+        send(200, 'text/html', faultsPage({ ...FAULTS, ...RESTARTS }, faults));
     } else {
-        const path = normalize(join(PUBLIC, pathname === '/' ? 'index.html' : pathname));
-        try {
-            if (!path.startsWith(PUBLIC)) {
-                throw new Error('outside public');
-            }
-            send(200, TYPES[extname(path)] ?? 'application/octet-stream', await readFile(path));
-        } catch {
-            send(404, 'text/plain', 'not found');
-        }
+        await servePublic(response, pathname);
     }
 }).listen(port, 'localhost', () => console.log(`Dashboard on http://localhost:${port}, faults on http://localhost:${port}/mock`));

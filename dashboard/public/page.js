@@ -1,0 +1,26 @@
+// What the dashboard and the control panel have in common.
+
+export const $ = (id) => document.getElementById(id);
+
+/** An element with text or children. Names come off the network, so nothing here is ever parsed as HTML. */
+export function el(tag, className = '', ...children) {
+    const element = document.createElement(tag);
+    if (className) {
+        element.className = className;
+    }
+    element.append(...children);
+    return element;
+}
+
+// The two pages come from two services, on the same host.
+for (const link of document.querySelectorAll('a[data-port]')) {
+    const url = new URL(link.dataset.path, location.href);
+    url.port = link.dataset.port;
+    link.href = url.href;
+}
+
+$('theme').value = document.documentElement.dataset.theme;
+$('theme').addEventListener('change', (event) => {
+    document.documentElement.dataset.theme = event.target.value;
+    localStorage.setItem('theme', event.target.value);
+});

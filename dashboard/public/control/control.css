@@ -1,0 +1,177 @@
+/* On top of ../style.css. The page fits a 1440 x 900 screen: the rows of the blotter share the height there is. */
+:root { --row: clamp(22px, calc((100vh - 152px) / 28), 30px); }
+
+body { padding: 10px; }
+header { margin-bottom: 6px; min-height: 30px; }
+.sub { font-size: 12px; }
+
+button {
+  font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px;
+  padding: 3px 10px; cursor: pointer; white-space: nowrap;
+}
+button:hover:not(:disabled) { background: var(--wash); }
+button:disabled { color: var(--ink-2); opacity: 0.55; cursor: default; }
+button.pull { border-color: var(--critical); font-weight: 600; }
+button.pull:hover:not(:disabled) { background: var(--critical); color: #fff; }
+#send:not(:disabled), button.primary { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; font-weight: 600; }
+button.plain { border: 0; padding: 0; background: none; text-align: left; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+button.plain:hover:not(:disabled) { background: none; text-decoration: underline; }
+:root { --accent-strong: #1f6fca; }
+[hidden] { display: none !important; }
+
+kbd {
+  font: 11px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif; border: 1px solid var(--axis); border-radius: 4px; padding: 0 4px;
+  background: var(--surface); color: var(--ink); margin-right: 1px;
+}
+#send kbd { background: none; color: inherit; border-color: currentColor; margin-left: 8px; opacity: 0.8; }
+
+.mark.off::before { content: '○'; color: var(--ink-2); }
+.mark.none::before { content: '–'; color: var(--ink-2); }
+
+#notice { height: 28px; margin-bottom: 8px; display: flex; align-items: center; border: 1px solid transparent; border-radius: 6px; overflow: hidden; }
+#keys { display: flex; gap: 14px; color: var(--ink-2); font-size: 12px; white-space: nowrap; }
+#alarm { display: none; align-items: center; gap: 4px; min-width: 0; flex: 1; font-weight: 600; }
+#alarm .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+#alarm button { padding: 0 8px; margin-left: 6px; }
+#notice.alarmed { border-color: var(--critical); border-left-width: 6px; padding: 0 4px 0 8px;
+  background: color-mix(in srgb, var(--critical) 14%, var(--surface)); }
+.alarmed #alarm { display: flex; }
+.alarmed #keys { display: none; }
+
+/* Only the prices are the past. What is staged and the way to pull are as good as ever. */
+.stale main { opacity: 1; filter: none; }
+.old .price, .old .spread, .old .now, #ticket-market.old { opacity: 0.4; filter: grayscale(1); }
+
+main { grid-template-columns: minmax(0, 1fr) minmax(478px, 34%); gap: 8px; align-items: start; }
+.card { padding: 8px 10px; }
+.title { display: flex; align-items: center; gap: 8px; }
+.title h2 { white-space: nowrap; }
+
+table { font-variant-numeric: tabular-nums; }
+.price { white-space: nowrap; }
+
+/* --- Blotter */
+.blotter { padding: 4px 0 4px 8px; overflow-x: auto; }
+#blotter { table-layout: fixed; min-width: 900px; }
+#blotter th, #blotter td { padding: 0; height: var(--row); line-height: 1.15; }
+#blotter thead th { height: 44px; vertical-align: bottom; padding-bottom: 3px; text-align: left; font-weight: 400; color: var(--ink-2); }
+#blotter th.pair { width: 79px; }
+#blotter .market { width: 134px; }
+#blotter tr.selected { background: var(--wash); }
+#blotter tbody th { background: none; position: static; font-weight: 600; }
+.tier-head { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
+.tier-head b { color: var(--ink); font-weight: 600; margin-right: auto; }
+.tier-head button { padding: 1px 6px; font-size: 11px; }
+td.tier, th.tier { border-left: 1px solid var(--grid); }
+#blotter td.tier, #blotter th.tier { padding: 0 2px 0 6px; }
+.quote, .names { display: grid; grid-template-columns: 1fr 1fr 48px 19px; align-items: center; text-align: right; column-gap: 1px; }
+.market .quote, .market .names { grid-template-columns: 1fr 1fr 28px; padding-right: 6px; }
+.names { font-size: 10.5px; }
+.blotter .price { font-size: 10.5px; color: var(--ink-2); position: relative; padding: 2px 0; }
+.blotter .price .pips { font-size: 13px; font-weight: 650; color: var(--ink); }
+.spread { font-size: 11.5px; }
+.about { display: grid; line-height: 1; }
+.widths { display: flex; justify-content: flex-end; gap: 4px; }
+.skew { font-size: 11px; font-weight: 600; color: var(--accent); margin-right: auto; }
+.state { font-size: 10px; color: var(--ink-2); white-space: nowrap; }
+.pending .state, .stale .state { color: var(--ink); font-weight: 600; }
+td .state .mark { width: auto; margin-right: 3px; }
+.off .price, .none .price { opacity: 0.5; }
+#blotter th.pair { position: relative; }
+#blotter tbody th.pair { white-space: nowrap; }
+th.pair .toggle { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); }
+button.toggle { border-color: transparent; background: none; color: var(--ink-2); padding: 0; width: 19px; height: 20px; font-size: 11px; line-height: 1; }
+button.toggle:hover:not(:disabled), button.toggle[data-does=resume]:not(:disabled) { color: var(--ink); border-color: var(--axis); }
+button.toggle[data-does=pull]:hover { background: var(--critical); border-color: var(--critical); color: #fff; }
+td.tier, th.pair { cursor: default; outline-offset: -2px; }
+td.tier.staged { box-shadow: inset 0 0 0 1px var(--line); background: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--line) 8%, transparent) 7px 14px); }
+td.tier.conflicted { box-shadow: inset 0 0 0 2px var(--critical); }
+td.tier.current, th.pair.current { outline: 1px solid var(--accent); }
+td.tier.current:focus, th.pair.current:focus { outline-width: 2px; }
+
+/* A bar above a price that went up and below one that went down. */
+.price::after { content: ''; position: absolute; right: 0; width: 24px; height: 2px; border-radius: 1px; background: var(--accent); opacity: 0; }
+.price.up::after { top: 0; animation: moved 0.7s ease-out; }
+.price.down::after { bottom: 0; animation: moved 0.7s ease-out; }
+.price.again::after { animation-name: moved-again; }
+@keyframes moved { from { opacity: 0.5; } to { opacity: 0; } }
+@keyframes moved-again { from { opacity: 0.5; } to { opacity: 0; } }
+
+/* --- Ticket and tray */
+.side { display: flex; flex-direction: column; gap: 8px; height: calc(100vh - 92px); min-width: 0; }
+#ticket-market { color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#ticket { table-layout: fixed; margin-top: 4px; }
+#ticket th, #ticket td { padding: 1px 0; border-top: 0; height: 22px; line-height: 1.2; }
+#ticket thead td { width: 80px; }
+#ticket thead th { padding: 2px 4px 4px; text-align: center; border-radius: 6px 6px 0 0; }
+#ticket thead th b { display: block; color: var(--ink); font-weight: 600; }
+#ticket thead th .state { display: block; font-size: 11px; margin: 1px 0 3px; }
+#ticket thead th button { width: 100%; padding: 3px 0; }
+#ticket thead th.current { background: var(--wash); }
+#ticket tbody th { text-align: left; font-size: 12px; color: var(--ink-2); position: static; white-space: nowrap; }
+#ticket tbody th.current { color: var(--ink); font-weight: 600; }
+.unit { font-size: 10.5px; color: var(--ink-2); font-weight: 400; margin-left: 3px; }
+.field { display: grid; grid-template-columns: minmax(0, 1fr) 15px 37px 15px; align-items: center; padding: 0 3px; }
+.was { font-size: 10.5px; color: var(--ink-2); overflow: hidden; white-space: nowrap; }
+.field input {
+  font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; width: 100%; height: 21px; text-align: center; padding: 0 1px;
+  color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 0;
+}
+.field input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.step { padding: 0; height: 21px; line-height: 1; border-radius: 5px 0 0 5px; border-right: 0; color: var(--ink-2); }
+.step:last-child { border-radius: 0 5px 5px 0; border-right: 1px solid var(--axis); border-left: 0; }
+.switch { grid-column: 2 / -1; height: 21px; padding: 0; font-size: 12px; }
+.changed input, .changed .switch { border-color: var(--line); background: color-mix(in srgb, var(--line) 14%, var(--surface)); font-weight: 650; }
+.wrong input { border-color: var(--critical); box-shadow: inset 0 -2px 0 var(--critical); }
+#ticket .measured th, #ticket .measured td { height: 15px; font-size: 11px; padding: 0; }
+#ticket .measured th { padding-left: 8px; }
+#ticket .measured td { padding-right: 20px; color: var(--ink); text-align: right; }
+.ladder tr:first-child > * { border-top: 1px solid var(--grid) !important; }
+#ticket .band th, #ticket .band td { height: 31px; vertical-align: middle; }
+.band .unit { float: right; display: grid; text-align: right; line-height: 14px; margin-right: 2px; }
+.band td { font-size: 10px; color: var(--ink-2); }
+#ticket:not(.edited) .unit span + span { visibility: hidden; }
+.now, .next { display: flex; justify-content: space-between; height: 14px; line-height: 14px; padding: 0 2px 0 4px; }
+.band .pips { font-weight: 650; color: var(--ink); }
+.next:not(:empty) { background: color-mix(in srgb, var(--line) 14%, var(--surface)); color: var(--ink); }
+#field-bar { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--grid); padding-top: 6px; margin-top: 4px; }
+#field-note { flex: 1; min-width: 0; font-size: 12px; line-height: 1.25; height: 2.5em; overflow: hidden; color: var(--ink-2); }
+#field-note b { color: var(--ink); font-weight: 600; }
+#field-note b::first-letter { text-transform: uppercase; }
+#field-bar label { font-size: 12px; white-space: nowrap; }
+#field-bar select { margin: 0; padding: 3px; }
+
+.tray { flex: 1; min-height: 96px; display: flex; flex-direction: column; }
+#why-not { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#sent { font-size: 12px; margin: 5px 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 18px; flex: none; }
+#sent[data-level=critical] { font-weight: 600; white-space: normal; }
+#staged { list-style: none; overflow-y: auto; flex: 1; min-height: 0; font-size: 12px; }
+#staged li { display: flex; align-items: center; gap: 4px; border-top: 1px solid var(--grid); padding: 1px 0; min-height: 24px; }
+#staged li .plain { flex: 1; white-space: nowrap; }
+#staged li s { color: var(--ink-2); }
+#staged .problem .plain { font-weight: 600; white-space: normal; }
+#staged .conflict { align-items: start; padding: 4px 0; }
+.conflict .what { flex: 1; display: grid; }
+.conflict .buttons { display: grid; gap: 3px; }
+
+dialog { color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 10px; padding: 18px 20px; width: min(520px, 92vw); }
+dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
+dialog ul { margin: 10px 0 16px; padding-left: 18px; }
+dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
+dialog button { padding: 6px 14px; }
+
+@media (max-width: 1380px) {
+  :root { --row: 26px; }
+  main { display: flex; flex-direction: column; align-items: stretch; }
+  .side { display: contents; }
+  /* Send stays in reach, wherever the page is scrolled to. */
+  .tray { flex: none; min-height: 0; position: sticky; bottom: 0; z-index: 1; box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.15); }
+  #staged { max-height: 100px; }
+  #notice.alarmed { position: sticky; top: 0; z-index: 2; }
+  .more, .in-field { display: none; }
+  .field, .now, .next { max-width: 112px; margin: 0 auto; }
+  #ticket .measured td { text-align: center; padding: 0 0 0 42px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .price.up::after, .price.down::after { animation: none; }
+}
