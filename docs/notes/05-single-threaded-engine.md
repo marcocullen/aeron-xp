@@ -3,7 +3,8 @@
 ## What changed
 
 The pricing instance now runs on one thread instead of two. `PricingAgent` reads every feed, keeps the latest prices of
-each source, and builds one pair's book per cycle. The conflating ring, the seqlock store and the Disruptor dependency
+each source, and builds one pair's book per cycle. Keeping the latest prices (`LatestQuotes`) and combining them
+(`Aggregator`) are separate steps. The conflating ring, the seqlock store and the Disruptor dependency
 from [note 04](04-ingress-and-conflating-ring.md) are gone. `DirtyPairs`, a small queue of changed pairs, replaces them.
 
 There is still nothing to run: no `main` starts a `PricingAgent` yet, and nothing beyond `BookHandler` exists. The tests
@@ -25,7 +26,7 @@ Words used throughout:
 ## Architecture
 
 Green and solid exists today. Grey and dashed is planned. Yellow boxes are threads; the blue boxes around them are
-processes. Every arrow inside the pricing thread is a plain method call. `VendorSimMain` and `FeedHandlerMain` each run
+processes. `VendorSimMain` and `FeedHandlerMain` each run
 their own Media Driver, the part of Aeron that moves the bytes. The pricing process is outlined with dashes because its
 code exists but nothing starts it.
 
@@ -55,18 +56,20 @@ flowchart TB
             OQ["PricingAgent.onQuote<br/>decode and check, once per quote"]
             SC["ShardConfig<br/>pair id to slot"]
             CL["Cleanser<br/>fit to price from?"]
-            CB["CompositeBuilder<br/>latest prices per source and band"]
+            LQ["LatestQuotes<br/>latest prices per source and band"]
+            AG["Aggregator<br/>today BestPriceAggregator"]
             DP["DirtyPairs<br/>changed pairs, oldest first"]
             PN["PricingAgent.priceNext<br/>one pair per cycle"]
             BH["BookHandler.onBook<br/>an interface, no real implementation yet"]
-            PR["Pricing rules<br/>skew, markup per tier, throttle"]
+            PR["Pricing rules<br/>skew, markup per tier, rounding"]
             CP["Client quote publication"]
             OQ -->|"1 owned?"| SC
             OQ -->|"2 accept"| CL
-            OQ -->|"3 update or withdraw"| CB
+            OQ -->|"3 update or withdraw"| LQ
             OQ -->|"4 mark"| DP
             DP -->|"5 take"| PN
-            CB -->|"6 build"| PN
+            PN -->|"6 aggregate"| AG
+            LQ -->|"all sources of the pair"| AG
             PN -->|"7 CompositeBook"| BH
             BH -.-> PR
             PR -.-> CP
@@ -86,7 +89,7 @@ flowchart TB
 
     classDef now fill:#d3f2d8,stroke:#1a7f37,stroke-width:2px,color:#0b2e13
     classDef planned fill:#eeeeee,stroke:#777777,stroke-width:2px,stroke-dasharray:6 4,color:#444444
-    class VS,A1,FH,VM,A2,OQ,SC,CL,CB,DP,PN,BH now
+    class VS,A1,FH,VM,A2,OQ,SC,CL,LQ,AG,DP,PN,BH now
     class MORE,PR,CP,CR,CLIENTS planned
     style VP fill:#eaf2fd,stroke:#1f5fbf,stroke-width:2px,color:#0b2545
     style FP fill:#eaf2fd,stroke:#1f5fbf,stroke-width:2px,color:#0b2545
@@ -95,6 +98,8 @@ flowchart TB
     style FT fill:#fff8dc,stroke:#b08800,color:#3d2f00
     style PT fill:#fff8dc,stroke:#b08800,color:#3d2f00
 ```
+
+Every arrow there is a call, except the one from `LatestQuotes` to `Aggregator`, which shows what it reads.
 
 Two things the picture cannot show:
 
@@ -114,8 +119,9 @@ sequenceDiagram
     participant F as FeedHandlerAgent
     participant A as Aeron log
     participant P as PricingAgent
-    participant B as CompositeBuilder
+    participant B as LatestQuotes
     participant D as DirtyPairs
+    participant G as Aggregator
     participant H as BookHandler
 
     rect rgba(80, 160, 90, 0.15)
@@ -131,7 +137,8 @@ sequenceDiagram
         P->>D: mark(0), added
         P->>D: take()
         D-->>P: slot 0
-        P->>B: build(slot 0, book)
+        P->>G: aggregate(quotes, slot 0, book)
+        G->>B: read every source
         P->>H: onBook(book)
         H-->>P: true, booksTaken + 1
     end
@@ -147,7 +154,7 @@ sequenceDiagram
             P->>D: mark(0), only the first is added
         end
         Note over P,D: conflated + 31
-        P->>B: build once, from quote 32
+        P->>G: aggregate once, LPBB at quote 32
         P->>H: onBook(book)
         H-->>P: true
         Note over P: cycle 3 reads the last 8, conflated + 7, one more book
@@ -166,7 +173,7 @@ sequenceDiagram
         P->>D: mark(0), already waiting, conflated + 1
         P->>D: take()
         D-->>P: slot 0
-        P->>B: build again, from the newer quote
+        P->>G: aggregate again, with the newer quote
         P->>H: onBook(book)
         H-->>P: true, the refused book is never sent
     end
@@ -180,8 +187,8 @@ flowchart TD
     Q["Quote read from feed f"] --> K{"Decodes, pair owned,<br/>LP id known, spot?"}
     K -->|"no"| DROP["Count it and drop it<br/>malformed, notOwned, unknownLp, notSpot<br/>Stored prices are not touched"]
     K -->|"yes, so the source is known"| L{"Sizes and prices positive,<br/>and the Cleanser accepts?"}
-    L -->|"yes"| U["accepted<br/>CompositeBuilder.update<br/>No levels clears the source"]
-    L -->|"no"| W["badLevel or notClean<br/>CompositeBuilder.withdraw"]
+    L -->|"yes"| U["accepted<br/>LatestQuotes.update<br/>No levels clears the source"]
+    L -->|"no"| W["badLevel or notClean<br/>LatestQuotes.withdraw"]
     U --> M["DirtyPairs.mark"]
     W --> HAD{"Did the source<br/>have a price?"}
     HAD -->|"yes, withdrawn + 1"| M
@@ -245,7 +252,7 @@ the message in the log. `VendorQuoteCodec.decode` copies the fields into the eng
 
 Our quote passes, so `accepted` goes up.
 
-**7. Its prices are stored.** `CompositeBuilder.update(0, 0, quote)` works out the source number:
+**7. Its prices are stored.** `LatestQuotes.update(0, 0, quote)` works out the source number:
 `feed x (maxLpId + 1) + lpId`, which is `0 x 4 + 2 = 2`. With three bands, source 2 owns cells 6, 7 and 8 of EURUSD's
 bid array, and the same cells of its ask array. For each of our bands, it finds the smallest level that is at least as
 big:
@@ -266,9 +273,10 @@ it would return false and the quote would count as `conflated`.
 **9. The pair is taken.** With the feeds polled, `doWork` calls `priceNext`. `DirtyPairs.take` returns slot 0 and clears
 its waiting flag.
 
-**10. The book is built.** `CompositeBuilder.build(0, book)` walks all four sources in memory order and keeps the best
-of each side per band. Source 0 does not exist, because LP ids start at 1, and source 3 (LPCC) has not quoted. Neither
-needs a special case: an empty cell holds bid 0 and ask `Long.MAX_VALUE`, which lose every comparison.
+**10. The sources are combined.** `BestPriceAggregator.aggregate(quotes, 0, book)` walks all four sources in memory
+order and keeps the best of each side per band. Source 0 does not exist, because LP ids start at 1, and source 3 (LPCC)
+has not quoted. Neither needs a special case: an empty cell holds bid 0 and ask `Long.MAX_VALUE`, which lose every
+comparison.
 
 | Band | LPAA | LPBB | Composite | Bid from | Ask from |
 |---|---|---|---|---|---|
@@ -282,7 +290,7 @@ The LPs are 4 points wide at 1M, and the composite is 3. Combining sources is wh
 pair. So the handler must read it before it returns. It returns true, and `booksTaken` goes up.
 
 So the engine copies the prices three times, always into memory allocated at start-up: log to `LadderQuote`,
-`LadderQuote` to the builder's arrays, and the winners to the book.
+`LadderQuote` to the arrays of `LatestQuotes`, and the winners to the book.
 
 ## Walkthrough: a burst
 
@@ -304,7 +312,7 @@ cycle. EURUSD's remaining quotes are read in that cycle too, but go behind it an
 EURUSD is, it has one place in the queue.
 
 **If the handler refuses** the second book, because the output is full for example, `onBook` returns false. EURUSD goes
-to the back of the queue. The refused book is thrown away. When EURUSD's turn comes, `build` runs again, so any quote
+to the back of the queue. The refused book is thrown away. When EURUSD's turn comes, `aggregate` runs again, so any quote
 read in the meantime is in it. If a cycle reads nothing and the handler refuses, `doWork` returns 0, so an idle strategy
 may pause instead of retrying at full speed.
 
@@ -317,7 +325,7 @@ LPBB no longer wants to trade EURUSD. Three ways that can arrive:
   price" into cells 6, 7 and 8 on both sides, and the pair is marked. The next book is LPAA alone: 108497000 / 108501000
   at 1M.
 - **A quote the engine rejects**, say with a size of 0, which `VendorMapper` does not check. It counts as `badLevel`.
-  `CompositeBuilder.withdraw` clears the same cells and returns true because there was a price. `withdrawn` goes up and
+  `LatestQuotes.withdraw` clears the same cells and returns true because there was a price. `withdrawn` goes up and
   the pair is marked. The book is the same.
 - **A vendor tick with a bid of 0.** Today this does **not** pull the price. `VendorMapper` rejects it as `badPrice`,
   the engine never sees it, and the old price stays. See the gaps below.
@@ -341,20 +349,39 @@ production latency.
 - **Cost:** nothing is read while a book is being priced. A slow `BookHandler` delays every pair in the shard. If it is
   slow for long enough, Aeron's buffers fill and quotes are lost before they reach us.
 
-### Update on every quote, build only for the pair being priced
+### Update on every quote, aggregate only the pair being priced
 
 - **Alternative:** rebuild the whole composite on every quote, as note 04 did. It conflated too, but after the expensive
   part.
-- **Why:** with 90 sources and 10 bands, a rebuild took 10 to 11 us. Now `update` takes 77 ns, and `update` plus `build`
-  1.4 us. With 3 sources and 5 bands it is 26 ns and 71 ns. For comparison, decoding a 10-level quote takes 27 ns. Two
-  gains are mixed here: conflating first means fewer builds, and flat arrays with fixed bands make each build cheaper.
-- **Cost:** there is no finished book between builds. Anything that wants the composite has to ask for a build.
+- **Why:** with 90 sources and 10 bands, a rebuild took 10 to 11 us. Now `update` takes about 80 ns, and `update` plus
+  `aggregate` about 1.4 us. With 3 sources and 5 bands it is about 30 ns and 70 ns. For comparison, decoding a 10-level
+  quote takes 27 ns. Two gains are mixed here: conflating first means combining less often, and flat arrays with fixed
+  bands make each time cheaper.
+- **Cost:** there is no finished book in between. Anything that wants the composite has to ask for it.
+
+### Conflation and aggregation are separate
+
+- **Alternative:** one class that stores the quotes and combines them. This slice first had that, as `CompositeBuilder`.
+- **Why:** they change for different reasons. "What is the latest from each source" has one answer. "What do the sources
+  say together" has several: the best price, a weighted mid, a median, other LPs for another client tier. The best price
+  is also the likeliest to be stale or wrong, so it should not be built into the store. Timed again after the split, the
+  cost was the same.
+- **Cost:** `LatestQuotes` still maps prices to our bands when it stores them, so every aggregator works per band and none
+  can see the raw levels. And `CompositeBook` names one source per price, which a blended price does not have.
+
+### Aggregation stays on the pricing thread
+
+- **Alternative:** an aggregator process that publishes composites to the pricing instances.
+- **Why:** each pair is priced by one instance, so its aggregate has one reader. A process in between would add a hop to
+  every price and share nothing.
+- **Cost:** if risk, or a cross with legs on two shards, needs the same aggregate, it is worked out twice. With several
+  readers the answer changes.
 
 ### Fixed standard bands
 
 - **Alternative:** price every size that any LP happens to send.
 - **Why:** we decide what we price. Before, an LP that sent ten tiny sizes could push our real sizes out of the book.
-  Fixed bands also give a fixed array layout, which is why `build` is a plain walk through memory.
+  Fixed bands also give a fixed array layout, which is why aggregating is a plain walk through memory.
 - **Cost:** the bands are the same for every pair in an instance. Detail an LP offers between our bands is lost.
 
 ### Full amount, never added up
@@ -398,8 +425,8 @@ production latency.
 - **Why:** a retried book ages while it waits. Waiting stops the whole shard. Dropping loses the last price of a pair
   that then goes quiet. Marking the pair again needs no extra storage and always sends something built from the latest
   quotes.
-- **Cost:** each retry is a full `build`. And a handler that sent half its output before it returned false is asked for
-  all of it again, so it must be safe to repeat.
+- **Cost:** each retry aggregates the pair again. And a handler that sent half its output before it returned false is
+  asked for all of it again, so it must be safe to repeat.
 
 ### A handler that throws loses its pair's turn
 
@@ -442,6 +469,10 @@ add a handoff around them rather than rewrite them. Note 04 says what that hando
 
 ## Known gaps
 
+- **Cleansing is not one phase yet.** The rules are spread over `VendorMapper`, `PricingAgent` and the `Cleanser` stub.
+  They are in the right place in the sequence, before conflation, because conflation would let a bad tick overwrite a good
+  one. The plan is to check each source once, in the feed handler, and to compare sources after aggregation. See
+  [ARCHITECTURE.md](../ARCHITECTURE.md).
 - **Silence is not noticed.** An LP that goes quiet, or a feed that dies, leaves its last prices in the composite for
   ever.
 - **The feed handler keeps bad news to itself.** A tick it rejects, a gap in the sequence, or a quote it could not
@@ -466,5 +497,7 @@ add a handoff around them rather than rewrite them. Note 04 says what that hando
 3. A feed sends 100 quotes for EURUSD, then one for GBPUSD, and nothing else. How many cycles pass before GBPUSD is
    priced, and how many EURUSD books are built by the end? What changes if the limit is 100?
 4. A `badLevel` quote withdraws the source's price, but a `malformed` one does not. Why not? Is that safe?
-5. Someone proposes a second thread because `build` takes 1.4 us with 90 sources. What would you ask to see first, and
+5. Someone proposes a second thread because `aggregate` takes 1.4 us with 90 sources. What would you ask to see first, and
    what would you try before a thread?
+6. An LP sends one wildly wrong price and corrects it a moment later. Why must the check for that sit before conflation?
+   Why can a check against the other LPs not sit there too?

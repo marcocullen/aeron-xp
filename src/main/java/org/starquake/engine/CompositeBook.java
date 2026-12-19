@@ -1,7 +1,7 @@
 package org.starquake.engine;
 
 /**
- * The best price in each standard band for one pair, and the quote each came from. Mutable and pre-allocated. All arrays
+ * One price per side in each standard band for one pair, and the quote each came from. Mutable and pre-allocated. All arrays
  * have one entry per band, smallest first.
  *
  * <p>A band that no source can fill has {@link #NO_PRICE} on both sides. Its feed, LP and quote ids are then left over
@@ -27,7 +27,7 @@ public final class CompositeBook {
     public final int[] askLpIds;
     public final long[] askQuoteIds;
 
-    CompositeBook(long[] volumes) {
+    public CompositeBook(long... volumes) {
         this.volumes = volumes.clone();
         bandCount = volumes.length;
         bids = new long[bandCount];

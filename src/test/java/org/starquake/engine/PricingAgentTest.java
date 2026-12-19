@@ -47,6 +47,7 @@ class PricingAgentTest {
     /** Each book handed over, as pairId:bid/ask of the smallest band, or pairId:none. */
     private final List<String> books = new ArrayList<>();
     private BookHandler handler = this::record;
+    private Aggregator aggregator = new BestPriceAggregator(BANDS.length);
 
     private MediaDriver driver;
     private Aeron aeron;
@@ -66,7 +67,9 @@ class PricingAgentTest {
         feedA = aeron.addPublication("aeron:ipc", 1);
         feedB = aeron.addPublication("aeron:ipc", 2);
         agent = new PricingAgent(new ShardConfig(1, 1, 2), LpRegistry.DEFAULT.maxLpId(), BANDS,
-                quote -> quote.quoteId != NOT_CLEAN, book -> handler.onBook(book), counters, inA, inB);
+                quote -> quote.quoteId != NOT_CLEAN,
+                (quotes, slot, into) -> aggregator.aggregate(quotes, slot, into), book -> handler.onBook(book),
+                counters, inA, inB);
         awaitConnected(feedA);
         awaitConnected(feedB);
         // A publication can be connected before the subscription has its image, and a poll would then find nothing.
@@ -135,6 +138,24 @@ class PricingAgentTest {
 
         assertEquals(List.of("1:101/110"), books);
         assertEquals(List.of(0, 1), feeds);
+    }
+
+    @Test
+    void aggregatesOnlyThePairBeingPriced() {
+        List<Integer> slots = new ArrayList<>();
+        Aggregator best = aggregator;
+        aggregator = (quotes, slot, into) -> {
+            slots.add(slot);
+            best.aggregate(quotes, slot, into);
+        };
+        for (int i = 0; i < 10; i++) {
+            send(feedA, quote(1, 1, band(1, 100, 110)));
+            send(feedA, quote(2, 1, band(1, 200, 210)));
+        }
+
+        runUntilIdle();
+
+        assertEquals(List.of(0, 1), slots);
     }
 
     @Test

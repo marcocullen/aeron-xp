@@ -29,16 +29,19 @@ Status: done (#5), replaced by PR5
 ## PR5: Single-threaded engine (`org.starquake.engine`)
 Status: in review
 - `PricingAgent`: one thread per shard. Each cycle polls every feed (at most 32 fragments each), then builds and hands over one dirty pair.
-- `CompositeBuilder`: `update` per quote keeps one source's prices per standard band; `build` per priced pair combines all sources.
+- `LatestQuotes` (conflation): per quote, keeps one source's prices per standard band.
+- `Aggregator` (interface) and `BestPriceAggregator`: per priced pair, combines all sources into a `CompositeBook`.
 - `DirtyPairs`: FIFO of changed pairs, each queued once. Replaces `ConflatingRing`, `LatestBookStore` and the Disruptor dependency.
 - A rejected quote from a known source withdraws the price it would have replaced. A refused book is offered again, rebuilt from the latest quotes.
 - Tests only, no runnable main.
 
-## PR6: Source health
+## PR6: Cleanse phase and source health
 Status: pending
+- A cleanse phase in the feed handler, before publishing, for every rule that needs one source only: bad price or size, crossed within one LP, spike against its own last price. It replaces the checks in `VendorMapper`, and the engine's `Cleanser` stub goes.
+- A rejected tick with a known pair and LP publishes a withdrawal (a quote with no levels). One that cannot be sent is kept and retried.
+- A sanity phase after aggregation for rules that compare sources: too far from the others, crossed composite.
 - Per-source state (live, stale, down) and last-update time; expiry for quiet LPs; feed disconnect takes its sources down.
-- The feed handler tells the engine about gaps, rejects and dropped quotes, instead of only counting them.
-- Crossed-book rule, within one LP and across the composite.
+- The feed handler tells the engine about gaps and dropped quotes, instead of only counting them.
 
 ## PR7: Identity and time on the wire
 Status: pending
@@ -54,7 +57,8 @@ Status: pending
 
 ## PR9: House configuration and real pricing
 Status: pending
-- `PairConfig` (including bands per pair), `PairConfigStore`; `Pricer`: mid → skew → per tier and band markup → round away from mid; per-pair throttle, with a timer so a suppressed last price is still sent.
+- `PairConfig` (including bands per pair), `PairConfigStore`; `Pricer`: mid → skew → per tier and band markup → round away from mid; per-pair throttle where the dirty pair is taken, so a suppressed price is never aggregated, with a timer so the last one is still sent.
+- Choose the aggregation: best price, weighted mid, median, LP pools per tier. Decide how a blended price names its sources.
 - Tests: table-driven pricing, rounding, throttle.
 
 ## PR10: Snapshots, failover, kill switch
@@ -67,7 +71,7 @@ Status: pending
 - Record inputs in the order the pricing thread consumed them, with configuration and time; replay gives identical quotes.
 
 ## Backlog
-Real cleanse rules, keep spot and forward books apart, per-shard multicast groups, Linux pinning, Docker multi-host, RFQ service, remove the old archive demos from the jar and rewrite the README.
+Keep spot and forward books apart, per-shard multicast groups, Linux pinning, Docker multi-host, RFQ service, remove the old archive demos from the jar and rewrite the README.
 
 ## Notes
 
@@ -89,6 +93,7 @@ Real cleanse rules, keep spot and forward books apart, per-shard multicast group
 - `LadderQuote` is mutable and pre-allocated, max 10 levels (`MAX_LEVELS`). `VendorQuoteCodec` is not thread safe; `decode` returns a `DecodeResult` and never throws on bad input.
 
 **Decisions**
+- Phases: cleanse (per source) → conflate → aggregate → sanity (across sources) → price → publish. Aggregation is a phase on the pricing thread, not a process, until several consumers need the same aggregate.
 - Bad market data is counted (`AtomicCounter`) and dropped; exceptions are for our bugs (`CountedErrorHandler` + `DistinctErrorLog`).
 - Publishers never wait on a consumer: count and continue. Output back-pressure keeps the pair dirty rather than dropping the newest price.
 - Clocks are injected (`NanoClock`) so rate limits and throttles are tested without sleeping, and time can be replayed.

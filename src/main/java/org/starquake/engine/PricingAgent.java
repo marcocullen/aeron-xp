@@ -28,7 +28,8 @@ public final class PricingAgent implements Agent {
     private final int maxLpId;
     private final ShardConfig shard;
     private final Cleanser cleanser;
-    private final CompositeBuilder builder;
+    private final LatestQuotes quotes;
+    private final Aggregator aggregator;
     private final BookHandler bookHandler;
     private final PricingCounters counters;
 
@@ -38,15 +39,16 @@ public final class PricingAgent implements Agent {
     private final CompositeBook book;
 
     /** @param bands the sizes we price, ascending */
-    public PricingAgent(ShardConfig shard, int maxLpId, long[] bands, Cleanser cleanser, BookHandler bookHandler,
-                        PricingCounters counters, Subscription... subscriptions) {
+    public PricingAgent(ShardConfig shard, int maxLpId, long[] bands, Cleanser cleanser, Aggregator aggregator,
+                        BookHandler bookHandler, PricingCounters counters, Subscription... subscriptions) {
         this.shard = shard;
         this.maxLpId = maxLpId;
         this.cleanser = cleanser;
+        this.aggregator = aggregator;
         this.bookHandler = bookHandler;
         this.counters = counters;
-        this.builder = new CompositeBuilder(shard.slotCount(), subscriptions.length, maxLpId, bands);
-        this.book = builder.newBook();
+        this.quotes = new LatestQuotes(shard.slotCount(), subscriptions.length, maxLpId, bands);
+        this.book = new CompositeBook(bands);
         this.dirty = new DirtyPairs(shard.slotCount());
         this.subscriptions = subscriptions.clone();
         this.handlers = new FragmentHandler[subscriptions.length];
@@ -101,7 +103,7 @@ public final class PricingAgent implements Agent {
         }
 
         counters.accepted.incrementOrdered();
-        if (!builder.update(slot, feed, quote) && quote.levelCount > 0) {
+        if (!quotes.update(slot, feed, quote) && quote.levelCount > 0) {
             counters.tooSmall.incrementOrdered();
         }
         if (!dirty.mark(slot)) {
@@ -110,7 +112,7 @@ public final class PricingAgent implements Agent {
     }
 
     private void withdraw(int slot, int feed) {
-        if (builder.withdraw(slot, feed, quote.lpId)) {
+        if (quotes.withdraw(slot, feed, quote.lpId)) {
             counters.withdrawn.incrementOrdered();
             dirty.mark(slot);
         }
@@ -121,7 +123,7 @@ public final class PricingAgent implements Agent {
         if (slot == DirtyPairs.NONE) {
             return 0;
         }
-        builder.build(slot, book);
+        aggregator.aggregate(quotes, slot, book);
         book.pairId = shard.pairIdOf(slot);
         // If this throws, the pair has already been taken, so a pricing bug in one pair cannot hold up the others.
         if (bookHandler.onBook(book)) {
