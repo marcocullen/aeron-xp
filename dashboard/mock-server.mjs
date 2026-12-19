@@ -30,7 +30,11 @@ for (const fault of faults) {
     }
 }
 
-const TICKS = 20_000;
+const TICKS = 200_000;
+/** Of a busy stage only one in so many is drawn, and counted that many times. */
+const TICKS_A_SAMPLE = 10;
+/** Quotes and breakouts a second for 28 pairs. */
+const TIERS = { House: [112, 0], Platinum: [5600, 900], Gold: [2800, 350], Silver: [1120, 100], Bronze: [280, 20] };
 const CLOCK_STEP = 125 / 3;
 const bounds = JSON.parse(await readFile(new URL('./sample-snapshot.json', import.meta.url))).bucketUpperNanos;
 
@@ -47,6 +51,7 @@ const ENGINE_STAGES = [
     ['engine.store', 'Decode and store', 110, 0.5],
     ['engine.dirty-wait', 'Wait for its turn', 400, 0.9],
     ['engine.aggregate', 'Aggregate', 90, 0.4],
+    ['engine.throttle-hold', 'Held by the throttle', 4_000_000, 0.9],
     ['engine.price', 'Price', 39, 0.4],
     ['engine.publish', 'Publish client quote', 120, 0.5],
     ['total.tick-to-quote', 'Tick to quote', 21_600, 0.5, true],
@@ -100,7 +105,9 @@ class Stage {
         Object.assign(this, { processName, key, label, median, sigma, network });
     }
 
-    second(samples, { slower = 1, stalled = 0, earlier = 0 }) {
+    second(count, { slower = 1, stalled = 0, earlier = 0 }) {
+        const times = count > 20_000 ? TICKS_A_SAMPLE : 1;
+        const samples = Math.round(count / times);
         const second = new Samples();
         this.buckets = new Array(bounds.length).fill(0);
         for (let i = 0; i < samples; i++) {
@@ -113,9 +120,9 @@ class Stage {
             }
             // Times come from two readings of a clock that moves in steps.
             nanos = Math.round(Math.floor(nanos / CLOCK_STEP + Math.random()) * CLOCK_STEP);
-            second.add(nanos);
+            second.add(nanos, times);
             const bucket = bounds.findIndex((bound) => nanos <= bound);
-            this.buckets[bucket < 0 ? bounds.length - 1 : bucket]++;
+            this.buckets[bucket < 0 ? bounds.length - 1 : bucket] += times;
         }
         this.recent = [...this.recent, second].slice(-10);
         this.sinceStart.merge(second, 1 + earlier);
@@ -184,12 +191,27 @@ function nextMessage() {
 
     if (!faults.has('silent') && !faults.has('no-engine')) {
         const conflated = Math.round(ticks * (stalled ? 0.7 : 0.24 + 0.02 * normal()));
-        const quotes = ticks - conflated;
+        const books = ticks - conflated;
+        const tiers = {};
+        let quotes = 0;
+        let atOnce = 0;
+        for (const [tier, [onTheBeat, early]] of Object.entries(TIERS)) {
+            const breakouts = ticks === 0 ? 0 : Math.round(early * (1 + 0.3 * normal()));
+            const sent = Math.min(books, onTheBeat) + breakouts;
+            Object.assign(tiers, { ['sent' + tier]: sent, ['held' + tier]: books - sent, ['breakouts' + tier]: breakouts });
+            quotes += sent;
+            atOnce += breakouts;
+        }
         engine.count({
             received: ticks, malformed: 0, accepted: ticks, conflated, booksTaken: quotes, booksRefused: stalled ? 12 : 0,
-            clientNotConnected: 0, clientBackPressured: stalled ? 12 : 0,
+            clientNotConnected: 0, clientBackPressured: stalled ? 12 : 0, ...tiers,
+            configReceived: 140, configNotNewer: 140,
         }, 1 + engineEarlier);
-        engine.stages.forEach((stage) => stage.second(quotes, {
+        const samples = {
+            'engine.hop': ticks, 'engine.store': ticks, 'engine.dirty-wait': books, 'engine.aggregate': books,
+            'engine.throttle-hold': quotes - atOnce, 'total.tick-to-quote': atOnce,
+        };
+        engine.stages.forEach((stage) => stage.second(samples[stage.key] ?? quotes, {
             slower: stage.network ? slower : 1, earlier: engineEarlier,
             stalled: stalled && (stage.network || stage.key === 'engine.dirty-wait') ? 0.3 : 0,
         }));

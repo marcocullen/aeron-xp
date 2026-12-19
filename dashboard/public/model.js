@@ -13,10 +13,15 @@ const GAP_MILLIS = 2500;
 const MAX_EVENTS = 50;
 
 /** Counter labels are free-form, so a new one is judged by its words. */
-const TROUBLE = /miss|drop|refus|reject|lost|fail|error|malformed|unknown|bad|outofrange|toomany|crossed|reset|connected|pressure/i;
-/** A book crossed between sources is an ordinary market event, and that band is simply not quoted. */
-const NORMAL = new Set(['bandsCrossed']);
+const TROUBLE = /miss|drop|refus|reject|lost|fail|error|malformed|full|unknown|bad|outofrange|toomany|crossed|reset|connected|pressure/i;
+/** Ordinary market events: a size that is crossed between sources, or that nobody offers, is simply not quoted. */
+const NORMAL = new Set(['bandsCrossed', 'bandsMissing']);
 export const isTrouble = (counter) => !NORMAL.has(counter) && TROUBLE.test(counter);
+
+/** The desk's own view of the market. It is sent like a tier, and no client gets it. */
+const HOUSE = 'House';
+const TIER_COUNTERS = /^(sent|held|breakouts)[A-Z]/;
+export const isPerTier = (counter) => TIER_COUNTERS.test(counter);
 
 export const stageId = (stage) => stage.process + '|' + stage.key;
 export const samplesBeyond = (count, percentile) => count * (1 - percentile / 100);
@@ -154,12 +159,32 @@ export class Model {
         };
     }
 
-    /** A book is taken when its client quote is sent. Without that counter, a tick-to-quote sample is a quote sent too. */
+    /** What the engine does for each client tier a second, in the order it counts them. House is left out. */
+    tiers(engine) {
+        return Object.keys(engine.counters)
+            .filter((label) => /^sent[A-Z]/.test(label) && label !== 'sent' + HOUSE)
+            .map((label) => label.slice('sent'.length))
+            .map((name) => ({
+                name, sent: engine.rates['sent' + name], held: engine.rates['held' + name], breakouts: engine.rates['breakouts' + name],
+            }));
+    }
+
+    /** Client quotes a second, without House. An engine without tiers counts the books taken, or failing that its samples. */
     clientQuotes(engine) {
+        const tiers = this.tiers(engine);
+        if (tiers.length > 0) {
+            return sum(tiers.map((tier) => tier.sent));
+        }
         if ('booksTaken' in engine.counters) {
             return engine.rates.booksTaken;
         }
         return this.stage(engine.name + '|total.tick-to-quote')?.lastSecond.count;
+    }
+
+    /** How many ticks go into one client quote: what the throttle and conflation do together. Null if there are none. */
+    ticksPerClientQuote(engine) {
+        const quotes = this.clientQuotes(engine);
+        return quotes > 0 && engine.rates.received != null ? engine.rates.received / quotes : null;
     }
 
     /** Bucket counts of a stage added up over the last so many seconds, each of which is one message. */
@@ -236,7 +261,7 @@ export class Model {
                 add('warning', `${process.name} has no engine to send to.`);
             }
             if (process.rates.clientNotConnected > 0) {
-                add('warning', `${process.name} has no client to send to.`);
+                add('warning', `${process.name} has nobody to send to on at least one stream: a tier without a client, or House without the control service.`);
             }
         }
         for (const event of this.events.filter((each) => each.time > this.time - 60_000)) {
@@ -267,7 +292,7 @@ function rates(samples) {
 }
 
 /** Adds what is known. Null when nothing is. */
-function sum(values) {
+export function sum(values) {
     const known = values.filter((value) => value != null);
     return known.length === 0 ? null : known.reduce((a, b) => a + b, 0);
 }

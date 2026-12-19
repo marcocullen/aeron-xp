@@ -87,6 +87,10 @@ class ControlAgentTest {
         assertEquals(CELLS, cellsHeard(), "nobody was there before, so it was all still to be sent");
 
         Subscription late = subscribe();
+        // Aeron lets it in where its driver last saw the first one, which may be a little behind.
+        while (late.imageAtIndex(0).position() < config.position()) {
+            late.poll((buffer, offset, length, header) -> { }, 100);
+        }
         heard.clear();
         advance(999);
         step(first);

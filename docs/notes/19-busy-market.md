@@ -29,7 +29,8 @@ The simulated vendor streams 28 pairs from 5 LPs, 200,000 ticks a second by defa
 - **The yen counts per hundred.** Then all eight values are of the same size, and a tick is the fifth decimal of every ratio.
   Only the exponent on the wire differs. Mids are kept in thousandths of a tick, and the products still fit a `long`.
 - **Random steps add up with the square root of time.** 0.3 basis points a second is 500 steps of 0.013: not 0.3 / 500, which
-  would hardly move at all.
+  would hardly move at all. That is the steps alone: with the jumps it is about 0.62 a root second per currency, and 0.87 for
+  EURUSD, which has two.
 - **Why two LPs rarely cross.** An LP is never further from the mid than half the tightest half spread, so two that are up to
   date cannot cross. They cross when one has followed a jump and another has not ticked yet. In three simulated minutes the
   worst pair was crossed 0.05% of the time, and EURUSD never.

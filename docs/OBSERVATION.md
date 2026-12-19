@@ -24,10 +24,10 @@ The observer subtracts them and records one value for each `Stage`. `NONE` switc
 | `STORE` | read | stored |
 | `DIRTY_WAIT` | dueSince | taken |
 | `AGGREGATE` | taken | aggregated |
-| `THROTTLE_HOLD` | heldSince | started. Only for a price the throttle held back |
+| `THROTTLE_HOLD` | heldSince | started. Only for a price the throttle held back, which a breakout sent at once is not |
 | `PRICE` | started | priced |
 | `CLIENT_PUBLISH` | priced | sent |
-| `TICK_TO_QUOTE` | newestReceived | sent. Only for a price that was not held: waiting on purpose says nothing about speed |
+| `TICK_TO_QUOTE` | newestReceived | sent. Only for a price that was not held: waiting on purpose says nothing about speed. A breakout counts, if it went in the turn that first saw the move |
 | `QUOTE_AGE` | oldestReceived | sent |
 
 One book is priced for several tiers. `DIRTY_WAIT` and `AGGREGATE` are recorded once for the book, the stages after them once
@@ -53,7 +53,7 @@ Nothing waits for the service: if it is not there, the second is dropped.
 
 ## 4. Observation service → dashboard
 
-HTTP on port 8080:
+HTTP on port 8082:
 - `GET /events`: server-sent events, one `data:` message a second.
 - `GET /snapshot`: the latest one as plain JSON.
 - `GET /`: static files, if the dashboard wants to be served from here.
@@ -76,4 +76,4 @@ The message is [`dashboard/sample-snapshot.json`](../dashboard/sample-snapshot.j
 |---|---|---|
 | Engine → clients, a stream per tier, 2101 to 2104 | `aeron:udp?control=localhost:40004\|control-mode=dynamic` | control `10.77.3.20:40004` |
 | → observation service, stream 3001 | `aeron:udp?endpoint=localhost:40010` | `10.77.2.30:40010` |
-| Dashboard HTTP | `localhost:8080` | published from the service's container |
+| Dashboard HTTP | `localhost:8082` | published from the service's container |

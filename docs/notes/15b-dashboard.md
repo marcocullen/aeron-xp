@@ -11,7 +11,7 @@ so there is nothing else to run:
 ./gradlew feedHandler
 ./gradlew pricingEngine
 ./gradlew clientSim
-./gradlew observation              # then open http://localhost:8080
+./gradlew observation              # then open http://localhost:8082
 ```
 
 To see it without the rest, there is a stand-in with made-up numbers. It needs only Node.
@@ -22,7 +22,7 @@ node dashboard/mock-server.mjs --fault=stall  # start with a fault; --uptime=0 s
 node --test dashboard/test/model.test.mjs
 ```
 
-To point the mock's page at the real service: `http://localhost:8090/?events=http://localhost:8080/events`.
+To point the mock's page at the real service: `http://localhost:8090/?events=http://localhost:8082/events`.
 
 ## What each view tells you
 

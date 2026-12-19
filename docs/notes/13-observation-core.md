@@ -36,7 +36,8 @@ flowchart LR
   the process is busiest, so the worst times go missing first. That is why the lost count travels with the numbers.
 - **The ring holds about 20,000 records.** That is one second of ticks in the feed handler and half a second in the engine,
   which writes two records per tick. The observer thread sleeps at most a millisecond at a time, so it is normally nearly
-  empty. The space is for when the operating system takes that thread away.
+  empty. The space is for when the operating system takes that thread away. Since Feature 22 the ring is eight times as large: see
+  [22](22-tiers-end-to-end.md).
 - **A histogram, not a list.** HdrHistogram counts values in slots whose width grows with the value, so each is right to one
   part in a thousand. It is the same size after a thousand ticks or a billion, and two can be added together exactly.
 - **The send time on the wire did not move.** It is read just before encoding, because it has to be inside the message. The

@@ -6,7 +6,9 @@ package org.starquake.observe;
  * comparable only if it runs on the same machine.
  */
 public interface EngineObserver {
-    /** For {@code heldSince}, when the throttle did not hold the price back. No clock ever returns it. */
+    /**
+     * For {@code heldSince}, when the throttle did not hold back what made us send the price. No clock ever returns it.
+     */
     long NOT_HELD = Long.MIN_VALUE;
 
     EngineObserver NONE = new EngineObserver() {
@@ -43,12 +45,15 @@ public interface EngineObserver {
 
     /**
      * Once for each tier, and only for a price that was sent because of a quote: not for one sent because the desk changed
-     * something, or as a refresh, since no tick's speed can be read from those. If an attempt is refused, the first three times carry over to
-     * the next attempt, so the delay is not hidden.
+     * something, or as a refresh, since no tick's speed can be read from those. If an attempt is refused, the first three
+     * times carry over to the next attempt, so the delay is not hidden.
      *
      * @param newestReceived when the feed handler received the newest quote folded into this price
      * @param oldestReceived the same for the oldest quote not yet in any earlier price to this tier
-     * @param heldSince      when the throttle first held back a change that is in this price, or {@link #NOT_HELD}
+     * @param heldSince      when the throttle first held back a change that is in this price, or {@link #NOT_HELD}. Also
+     *                       {@code NOT_HELD} for a breakout sent in the turn that first saw the move, whatever smaller
+     *                       changes were held before it. One that had to wait for the floor was held. So was one
+     *                       that was refused, since the first attempt
      * @param started        when work on this tier's price began
      * @param priced         when the client price had been worked out
      * @param sent           when the message had been committed

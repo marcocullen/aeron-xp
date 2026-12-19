@@ -152,6 +152,9 @@ public final class PricingAgent implements Agent {
             emptyRounds = read == 0 ? emptyRounds + 1 : 0;
             total += read;
         }
+        if (emptyRounds == 0) {
+            counters.readBoundReached.incrementOrdered();
+        }
         return total;
     }
 
@@ -332,17 +335,25 @@ public final class PricingAgent implements Agent {
         clientQuote.configRevision = config.revision;
         clientQuote.sendReason = reason.id;
         clientQuote.newestReceiveTimeNanos = unpriced.newestReceived(cell);
+        // Earlier, smaller changes may have been held, but a move that breaks out the first time we see it was not. How
+        // fast it goes is what matters most about a breakout.
+        boolean atOnce = reason == SendReason.BREAKOUT && hasNewQuotes && !throttle.hadSeenMove(cell);
         long priced = stageClock.nanoTime();
         if (!publishers[config.tierId].publish(clientQuote)) {
             refusedCount++;
             counters.booksRefused.incrementOrdered();
             throttle.onRefused(cell, now);
+            if (atOnce) {
+                // It should have gone now. Whenever it does, and with whatever newer quotes, it has waited since.
+                unpriced.holdFrom(cell, now);
+            }
             return priced;
         }
         long sent = stageClock.nanoTime();
         if (causedByQuote) {
-            observer.onPriceSent(unpriced.newestReceived(cell), unpriced.oldestReceived(cell), unpriced.heldSince(cell),
-                    started, priced, sent);
+            long heldSince = atOnce ? EngineObserver.NOT_HELD : unpriced.heldSince(cell);
+            observer.onPriceSent(unpriced.newestReceived(cell), unpriced.oldestReceived(cell), heldSince, started,
+                    priced, sent);
         }
         throttle.onSent(cell, config, reason, doubleMid, bands, now);
         unpriced.onPriceSent(cell);

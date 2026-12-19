@@ -154,6 +154,32 @@ class TierThrottleTest {
     }
 
     @Test
+    void knowsWhichBreakoutsAreOfAMoveSeenBefore() {
+        config.intervalMicros = 10_000;
+        config.breakoutMilliBps = 100;
+        config.breakoutFloorMicros = 20;
+        mid = MID + 20_000;
+        assertNull(change(19, BOTH));
+        assertEquals(BREAKOUT, throttle.decide(CELL, config, mid, BOTH, nanos(20)));
+        assertTrue(throttle.hadSeenMove(CELL));
+        assertEquals(BREAKOUT, visit(20, BOTH));
+
+        // It came back before the floor, so the next move is a new one.
+        mid += 20_000;
+        assertNull(change(30, BOTH));
+        mid -= 20_000;
+        assertNull(change(35, BOTH));
+        mid += 20_000;
+        throttle.onQuoteChanged(CELL);
+        assertEquals(BREAKOUT, throttle.decide(CELL, config, mid, BOTH, nanos(45)));
+        assertFalse(throttle.hadSeenMove(CELL));
+
+        throttle.onRefused(CELL, nanos(45));
+        assertEquals(BREAKOUT, throttle.decide(CELL, config, mid, BOTH, nanos(1_045)));
+        assertTrue(throttle.hadSeenMove(CELL));
+    }
+
+    @Test
     void aSlowDriftAddsUpToABreakout() {
         config.breakoutMilliBps = 100;
         for (int i = 1; i < 10; i++) {

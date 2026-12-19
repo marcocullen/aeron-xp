@@ -26,6 +26,9 @@ public final class PricingCounters {
     /** Live prices removed, by a quote with no levels or by one we rejected. */
     public final AtomicCounter withdrawn;
 
+    /** Times a pair was priced while quotes may still have been waiting, because the engine had read enough for one go. */
+    public final AtomicCounter readBoundReached;
+
     /** Client quotes sent, to all tiers together. */
     public final AtomicCounter booksTaken;
     /** Client quotes refused, for all tiers together. Counts every attempt. */
@@ -60,6 +63,7 @@ public final class PricingCounters {
         conflated = counters.newCounter("conflated");
         tooSmall = counters.newCounter("tooSmall");
         withdrawn = counters.newCounter("withdrawn");
+        readBoundReached = counters.newCounter("readBoundReached");
         booksTaken = counters.newCounter("booksTaken");
         booksRefused = counters.newCounter("booksRefused");
         clientNotConnected = counters.newCounter("clientNotConnected");
@@ -81,7 +85,8 @@ public final class PricingCounters {
                 + " notSpot=" + notSpot.get() + " badLevel=" + badLevel.get()
                 + " accepted=" + accepted.get()
                 + " conflated=" + conflated.get() + " tooSmall=" + tooSmall.get()
-                + " withdrawn=" + withdrawn.get() + " booksTaken=" + booksTaken.get()
+                + " withdrawn=" + withdrawn.get()
+                + " readBoundReached=" + readBoundReached.get() + " booksTaken=" + booksTaken.get()
                 + " booksRefused=" + booksRefused.get()
                 + " clientNotConnected=" + clientNotConnected.get()
                 + " clientBackPressured=" + clientBackPressured.get()

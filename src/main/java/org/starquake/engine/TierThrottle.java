@@ -38,6 +38,8 @@ final class TierThrottle {
     /** The last attempt was refused, so there is no other before {@link #nextVisit}. */
     private final boolean[] refused;
     private final boolean[] holding;
+    /** An earlier look saw a move big enough for a breakout. It was too soon after the last price, or refused. */
+    private final boolean[] moveSeen;
 
     // About the last quote sent.
     private final long[] sentAt;
@@ -51,6 +53,7 @@ final class TierThrottle {
         nextVisit = new long[cellCount];
         refused = new boolean[cellCount];
         holding = new boolean[cellCount];
+        moveSeen = new boolean[cellCount];
         sentAt = new long[cellCount];
         sentMid = new long[cellCount];
         sentBands = new int[cellCount];
@@ -92,10 +95,11 @@ final class TierThrottle {
         if (waiting && isDue) {
             return SendReason.INTERVAL;
         }
-        if (waiting && now - sentAt[cell] >= config.breakoutFloorMicros * NANOS_PER_MICRO
-                && hasBrokenOut(sentMid[cell], mid, config.breakoutMilliBps)) {
+        boolean brokenOut = waiting && hasBrokenOut(sentMid[cell], mid, config.breakoutMilliBps);
+        if (brokenOut && now - sentAt[cell] >= config.breakoutFloorMicros * NANOS_PER_MICRO) {
             return SendReason.BREAKOUT;
         }
+        moveSeen[cell] = brokenOut;
         long refreshAt = sentAt[cell] + REFRESH_NANOS;
         if (isDue && now - refreshAt >= 0) {
             return SendReason.REFRESH;
@@ -111,9 +115,15 @@ final class TierThrottle {
         return holding[cell];
     }
 
+    /** For a {@link SendReason#BREAKOUT}: whether an earlier look saw the move too, so that the price is late. */
+    boolean hadSeenMove(int cell) {
+        return moveSeen[cell];
+    }
+
     void onSent(int cell, TierConfig config, SendReason reason, long mid, int bands, long now) {
         configChanged[cell] = false;
         somethingChanged[cell] = false;
+        moveSeen[cell] = false;
         sentAt[cell] = now;
         sentMid[cell] = mid;
         sentBands[cell] = bands;
@@ -128,6 +138,8 @@ final class TierThrottle {
 
     /** Everything is kept, so the next attempt is decided as if this one had never been made. */
     void onRefused(int cell, long now) {
+        // Until the next attempt no move is looked at, so a breakout then may not be a new one.
+        moveSeen[cell] = true;
         refused[cell] = true;
         nextVisit[cell] = now + RETRY_NANOS;
     }

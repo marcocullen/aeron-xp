@@ -11,6 +11,7 @@ import org.agrona.concurrent.UnsafeBuffer;
 import org.agrona.concurrent.status.CountersManager;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.starquake.FreePort;
 import org.starquake.feed.FeedCounters;
 import org.starquake.feed.FeedHandlerAgent;
 import org.starquake.refdata.LpRegistry;
@@ -33,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** Simulator to feed handler to observation service to HTTP, with the reports going over real UDP. */
 @Timeout(20)
 class ObservationEndToEndTest {
-    private static final String CHANNEL = "aeron:udp?endpoint=localhost:40110";
+    private static final String CHANNEL = "aeron:udp?endpoint=localhost:" + FreePort.udp();
     private static final int TICKS = 1_000;
 
     private final CountersManager feedCounters = newCounters();

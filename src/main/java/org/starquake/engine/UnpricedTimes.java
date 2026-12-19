@@ -61,6 +61,12 @@ final class UnpricedTimes {
         }
     }
 
+    /** From now on this is when the wait began, whatever was held before. */
+    void holdFrom(int cell, long now) {
+        held[cell] = true;
+        heldSince[cell] = now;
+    }
+
     void onPriceSent(int cell) {
         unpriced[cell] = false;
         held[cell] = false;

@@ -128,8 +128,13 @@ main { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); transiti
 .node dd.total { color: var(--ink-2); }
 .node dd.loud { color: var(--ink); font-weight: 600; }
 .node dl .head { font-size: 11px; color: var(--ink-2); }
+.node .tiers { margin-top: 8px; }
+.node .tiers th, .node .tiers td { padding: 1px 0 1px 10px; }
+.node .tiers th:first-child { padding-left: 0; }
+.node .tiers thead th { font-size: 11px; font-weight: 400; color: var(--ink-2); }
+.node .tiers .sum > * { font-weight: 600; }
 .node.missing { border-style: dashed; background: none; }
-.silent dl { opacity: 0.45; }
+.silent dl, .silent .tiers { opacity: 0.45; }
 
 .link { display: flex; flex-direction: column; justify-content: center; padding: 0 10px; text-align: center; min-width: 0; }
 .link .value { font-size: 20px; font-weight: 600; line-height: 1.2; }

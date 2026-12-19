@@ -25,8 +25,23 @@
     "received": 1200000,
     "accepted": 1200000,
     "conflated": 310000,
-    "booksTaken": 890000,
-    "booksRefused": 0
+    "booksTaken": 549700,
+    "booksRefused": 0,
+    "sentHouse": 6700,
+    "heldHouse": 1130000,
+    "breakoutsHouse": 0,
+    "sentPlatinum": 300000,
+    "heldPlatinum": 840000,
+    "breakoutsPlatinum": 12000,
+    "sentGold": 160000,
+    "heldGold": 980000,
+    "breakoutsGold": 5000,
+    "sentSilver": 66000,
+    "heldSilver": 1070000,
+    "breakoutsSilver": 1800,
+    "sentBronze": 17000,
+    "heldBronze": 1120000,
+    "breakoutsBronze": 500
    }
   }
  ],

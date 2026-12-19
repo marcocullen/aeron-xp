@@ -10,8 +10,7 @@ import org.agrona.concurrent.SystemNanoClock;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.agrona.concurrent.status.CountersManager;
 import org.agrona.concurrent.status.CountersReader;
-import org.starquake.config.ProductConfigs;
-import org.starquake.config.TierConfig;
+import org.starquake.config.ConfigPath;
 import org.starquake.feed.FeedHandlerMain;
 import org.starquake.observe.Observations;
 import org.starquake.observe.ProcessKind;
@@ -36,30 +35,13 @@ import java.util.concurrent.TimeUnit;
  * internal channel joins the feed handler's: its control address is the feed handler's, and its endpoint is ours. The
  * observation channel is the address of the observation service, which need not be running. The house channel goes to
  * the control service alone: it carries our mid, which no client may see.
+ *
+ * <p>The config channel joins the control service's, which may come later. Until it has been heard nothing is priced, and
+ * if it stops we go on with the last settings.
  */
 public final class PricingMain {
-    /** What the simulated client listens to, until it can choose its tier. */
-    public static final int CLIENT_STREAM_ID = ClientTier.PLATINUM.streamId;
-
     // Agrona needs 512 bytes of metadata and 128 of values for each.
     private static final int MAX_COUNTERS = 256;
-
-    /**
-     * PLUG IN HERE: the configuration the control service sends. Until the config thread and its map take this one's
-     * place, no cell is configured, and without configuration there is no price. So this process reads and conflates,
-     * but sends nothing.
-     */
-    private static final ProductConfigs CONFIGS = new ProductConfigs() {
-        @Override
-        public TierConfig get(int pairId, int tierId) {
-            return null;
-        }
-
-        @Override
-        public int applyChanges(ChangeListener listener) {
-            return 0;
-        }
-    };
 
     private PricingMain() {
     }
@@ -90,10 +72,11 @@ public final class PricingMain {
              Subscription subscription = aeron.addSubscription(internalChannel, FeedHandlerMain.INTERNAL_STREAM_ID);
              Observations observations = Observations.launch(aeron, "engine-" + instanceId, ProcessKind.ENGINE,
                      observationChannel, countersManager);
+             ConfigPath configPath = ConfigPath.launch(aeron, configChannel, PairRegistry.DEFAULT, countersManager);
              AgentRunner runner = new AgentRunner(LowLatency.criticalThreadIdleStrategy(), Throwable::printStackTrace, null,
                      new PricingAgent(shard, PairRegistry.DEFAULT, LpRegistry.DEFAULT.maxLpId(),
                              StandardBands.volumes(),
-                             new PricingSteps(new BestPriceAggregator(StandardBands.COUNT), CONFIGS,
+                             new PricingSteps(new BestPriceAggregator(StandardBands.COUNT), configPath.configs(),
                                      publishers(aeron, clientChannel, houseChannel, counters)),
                              SystemNanoClock.INSTANCE, observations.engine(), counters, subscription));
              // Counters can be read from any thread, so reporting stays off the hot one.
@@ -101,12 +84,12 @@ public final class PricingMain {
 
             AgentRunner.startOnThread(runner);
             System.out.println("Low latency: " + (LowLatency.ON ? "on" : "off"));
-            reporter.scheduleAtFixedRate(() -> System.out.println(counters + "\n" + observations.summary()),
-                    1, 1, TimeUnit.SECONDS);
+            reporter.scheduleAtFixedRate(() -> System.out.println(counters + "\n" + configPath.counters() + "\n"
+                            + observations.summary()), 1, 1, TimeUnit.SECONDS);
             System.out.printf("Pricing instance %d, pairs %s: %s stream %d -> %s, a stream per tier, and House to %s%n",
                     instanceId, args[2], internalChannel, FeedHandlerMain.INTERNAL_STREAM_ID,
                     clientChannel, houseChannel);
-            System.out.println("Config from " + configChannel + " is not read yet, so nothing is priced");
+            System.out.println("Nothing is priced until the control service is heard on " + configChannel);
             barrier.await();
             reporter.shutdownNow();
             System.out.println(counters);

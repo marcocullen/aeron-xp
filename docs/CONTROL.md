@@ -102,6 +102,9 @@ Only to a cell that has been configured. The first rule that applies wins.
   the desk included, knows within a second where each cell stands, and at which revision.
 - What is sent is built from the newest quotes at that moment, never from those that started the interval.
 - A refused send changes nothing but the time of the next attempt, 1 ms later. One tier's refusal delays no other tier.
+- To the observer, a breakout sent in the turn that first sees the move was not held, whatever smaller changes were held before
+  it. One that had to wait for the floor was held, and so is every change that waits for its interval. One that was refused counts as
+  held since the first attempt.
 - The observer is not told about `CONFIG` and `REFRESH` prices: no quote caused them. Sending one still ends the wait of any
   quote it contains.
 
@@ -146,8 +149,9 @@ All of it is accepted, or none.
 | 409 | `{"conflicts": [{"pair": "EURUSD", "tier": 1, "revision": 1797678000003}]}` | Someone changed the cell after `basedOnRevision` |
 | 413, 415 | `{"problems": [...]}` | Too large, or not JSON |
 
-There is no login: whoever can reach the port can change prices. So natively it listens on `127.0.0.1`. In a container it must
-listen on `0.0.0.0`, and the port is published on the host's `127.0.0.1` only.
+There is no login: whoever can reach the port can change prices. So natively it listens on `127.0.0.1`. In a container it listens
+on one address only, that of the network that publishes ports, and the port is published on the host's `127.0.0.1`. Never on `0.0.0.0`:
+it is on the clients' network too, and there anybody could read our mid and change prices.
 
 ## Addresses
 
@@ -158,10 +162,10 @@ listen on `0.0.0.0`, and the port is published on the host's `127.0.0.1` only.
 | Engine sends House, control service reads it, stream 2200 | `aeron:udp?endpoint=localhost:40021` | `aeron:udp?endpoint=10.77.2.40:40021` |
 | Engine sends tiers, streams 2101 to 2104 | `aeron:udp?control=localhost:40004\|control-mode=dynamic` | `aeron:udp?control=10.77.3.20:40004\|control-mode=dynamic` |
 | Control service reads tiers | `aeron:udp?endpoint=localhost:0\|control=localhost:40004\|control-mode=dynamic` | `aeron:udp?endpoint=10.77.3.40:40005\|control=10.77.3.20:40004\|control-mode=dynamic` |
-| Control panel HTTP | `127.0.0.1:8081` | `0.0.0.0:8081`, published on `127.0.0.1:8081` |
+| Control panel HTTP | `127.0.0.1:8081` | `10.77.4.40:8081`, published on `127.0.0.1:8081` |
 
-In Docker the control service is `10.77.2.40` on the internal network and `10.77.3.40` on the client network, and also joins the
-network that publishes ports.
+In Docker the control service is `10.77.2.40` on the internal network and `10.77.3.40` on the client network. On the network
+that publishes ports it is `10.77.4.40`. Only the observation service is there too.
 
 ```
 ControlMain <configChannel> <houseChannel> <clientChannel> <listenAddress> <httpPort> <staticDir> <stateDir>

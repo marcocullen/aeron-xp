@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Timeout;
 import org.starquake.codec.ClientQuote;
 import org.starquake.codec.ClientQuoteCodec;
 import org.starquake.codec.DecodeResult;
+import org.starquake.refdata.ClientTier;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -30,8 +31,8 @@ class AeronQuotePublisherTest {
     private static final String CHANNEL = "aeron:ipc?term-length=64k";
 
     private final PricingCounters counters = new PricingCounters(new CountersManager(
-            new UnsafeBuffer(ByteBuffer.allocateDirect(16 * 1024)),
-            new UnsafeBuffer(ByteBuffer.allocateDirect(4 * 1024))));
+            new UnsafeBuffer(ByteBuffer.allocateDirect(32 * 1024)),
+            new UnsafeBuffer(ByteBuffer.allocateDirect(8 * 1024))));
     private final ClientQuoteCodec codec = new ClientQuoteCodec();
     private final ClientQuote quote = new ClientQuote();
     private final List<Long> sequences = new ArrayList<>();
@@ -49,7 +50,7 @@ class AeronQuotePublisherTest {
                 .threadingMode(ThreadingMode.SHARED)
                 .dirDeleteOnShutdown(true));
         aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(driver.aeronDirectoryName()));
-        publication = aeron.addPublication(CHANNEL, PricingMain.CLIENT_STREAM_ID);
+        publication = aeron.addPublication(CHANNEL, ClientTier.PLATINUM.streamId);
         publisher = new AeronQuotePublisher(publication, () -> 77, counters);
 
         quote.pairId = 3;
@@ -119,7 +120,7 @@ class AeronQuotePublisherTest {
     }
 
     private Subscription subscribe() {
-        Subscription client = aeron.addSubscription(CHANNEL, PricingMain.CLIENT_STREAM_ID);
+        Subscription client = aeron.addSubscription(CHANNEL, ClientTier.PLATINUM.streamId);
         while (!publication.isConnected() || !client.isConnected()) {
             Thread.onSpinWait();
         }

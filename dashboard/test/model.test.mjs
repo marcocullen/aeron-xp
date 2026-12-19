@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { duration } from '../public/format.js';
-import { HISTORY_MILLIS, Model, enoughSamples } from '../public/model.js';
+import { HISTORY_MILLIS, Model, enoughSamples, isPerTier, isTrouble } from '../public/model.js';
 
 const sample = () => JSON.parse(readFileSync(new URL('../sample-snapshot.json', import.meta.url)));
 
@@ -84,6 +84,44 @@ test('client quotes are the books taken, or failing that the tick-to-quote sampl
     model.ingest(message(1, (next) => { next.processes[1].counters = { booksTaken: 700 }; }));
     model.ingest(message(2, (next) => { next.processes[1].counters = { booksTaken: 1400, clientNotConnected: 3 }; }));
     assert.equal(Math.round(model.flow().clients), 700);
+});
+
+/** The engine with so many more of each, a second after the sample. */
+const withTiers = (second, rates) => message(second, (next) => {
+    for (const [label, perSecond] of Object.entries(rates)) {
+        next.processes[1].counters[label] += second * perSecond;
+    }
+});
+
+test('client quotes are those of the client tiers, without the House view', () => {
+    const model = new Model();
+    const rates = { booksTaken: 10_100, sentHouse: 100, heldHouse: 19_900, sentPlatinum: 7000, heldPlatinum: 13_000, breakoutsPlatinum: 1400, sentGold: 2500, sentSilver: 400, sentBronze: 100 };
+    model.ingest(withTiers(0, rates));
+    assert.equal(model.ticksPerClientQuote(engine(model)), null, 'not known yet');
+    model.ingest(withTiers(1, rates));
+
+    assert.equal(model.flow().clients, 10_000);
+    assert.equal(model.ticksPerClientQuote(engine(model)), 2);
+    const tiers = model.tiers(engine(model));
+    assert.deepEqual(tiers.map((tier) => tier.name), ['Platinum', 'Gold', 'Silver', 'Bronze']);
+    assert.deepEqual(tiers[0], { name: 'Platinum', sent: 7000, held: 13_000, breakouts: 1400 });
+});
+
+test('with no client quotes there are no ticks per client quote', () => {
+    const model = new Model();
+    model.ingest(message(0));
+    model.ingest(message(1));
+    assert.equal(model.ticksPerClientQuote(engine(model)), null);
+});
+
+test('holding a price back and repeating the settings is not trouble, a lost setting is', () => {
+    for (const name of ['sentGold', 'heldGold', 'breakoutsHouse', 'configReceived', 'configNotNewer', 'configForwarded', 'readBoundReached', 'bandsMissing']) {
+        assert.equal(isTrouble(name), false, name);
+    }
+    for (const name of ['configMalformed', 'configRefused', 'configRingFull', 'clientBackPressured']) {
+        assert.equal(isTrouble(name), true, name);
+    }
+    assert.ok(isPerTier('heldGold') && isPerTier('breakoutsHouse') && !isPerTier('booksTaken'));
 });
 
 test('a counter that appears later has no rate until it is seen twice', () => {

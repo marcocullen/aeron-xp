@@ -13,8 +13,13 @@ import org.agrona.concurrent.status.CountersReader;
  */
 public final class Observations implements AutoCloseable {
     public static final int STREAM_ID = 3001;
-    /** Room for about 20,000 records: the observer thread may pause for 200 ms at 100,000 a second. A power of two. */
-    private static final int RING_CAPACITY = 1024 * 1024;
+    /**
+     * Room for half a second of records, so that the observer thread may pause that long. A power of two.
+     *
+     * <p>At 200,000 ticks a second the engine writes the most: a record of 32 bytes for each quote, one of 32 for each
+     * book, nearly as many, and one of 56 for each price, some 20,000. That is 14 MB a second, so 7 MB for half of one.
+     */
+    static final int RING_CAPACITY = 8 * 1024 * 1024;
 
     private final ObserverAgent observer;
     private final Publication publication;
