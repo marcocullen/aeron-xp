@@ -58,6 +58,20 @@ class LatestQuotesTest {
         assertEquals(1, quotes.lpIdOf(5));
     }
 
+    /** A feed handler that restarts numbers from 1 again. Its prices are live, so a lower number must not be refused. */
+    @Test
+    void takesAQuoteWithALowerSequenceThanTheLast() {
+        LadderQuote before = quote(1, 1, band(1, 100, 110));
+        before.streamSequence = 100;
+        LadderQuote afterRestart = quote(1, 1, band(1, 200, 210));
+        afterRestart.streamSequence = 1;
+
+        quotes.update(0, 0, before);
+        quotes.update(0, 0, afterRestart);
+
+        assertPrices(0, 1, "200/210", NONE, NONE);
+    }
+
     @Test
     void ignoresLevelsTooSmallForEveryBand() {
         LatestQuotes millions = new LatestQuotes(1, 1, 1, 1_000_000);
