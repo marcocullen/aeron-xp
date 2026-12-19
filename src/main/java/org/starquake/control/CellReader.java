@@ -31,6 +31,12 @@ final class CellReader {
             .build();
     private static final List<String> CONFIG_FIELDS = List.of("enabled", "markupTicks", "minSpreadTicks",
             "maxSpreadTicks", "skewTicks", "intervalMicros", "breakoutMilliBps", "breakoutFloorMicros", "maxVolume");
+    /**
+     * A problem repeats text from the request. Without these two limits a small request could ask for an answer that
+     * fills the memory.
+     */
+    static final int MAX_PROBLEMS = 200;
+    static final int MAX_TEXT_LENGTH = 200;
     private static final String NOT_WHOLE = "Must be a whole number, and not a huge one";
 
     private final PairRegistry pairs;
@@ -38,6 +44,8 @@ final class CellReader {
     private final String revisionField;
     private final Map<String, Integer> pairIds = new HashMap<>();
     private final List<Problem> problems = new ArrayList<>();
+    /** Also those that are not in the list any more. */
+    private int problemCount;
 
     /**
      * @param listField     the name of the list
@@ -52,7 +60,7 @@ final class CellReader {
         }
     }
 
-    /** Everything that was wrong. If there is anything, do not use what {@link #read} returned. */
+    /** What was wrong, up to {@link #MAX_PROBLEMS}. If there is anything, do not use what {@link #read} returned. */
     List<Problem> problems() {
         return problems;
     }
@@ -66,7 +74,7 @@ final class CellReader {
         } catch (IOException e) {
             String reason = e instanceof JsonProcessingException notJson
                     ? notJson.getOriginalMessage() : e.getMessage();
-            problems.add(new Problem(null, null, null, "Not valid JSON: " + reason));
+            report(null, null, null, "Not valid JSON: " + reason);
             return cells;
         }
         if (!hasExactly(root, List.of(listField), null, null)) {
@@ -75,14 +83,17 @@ final class CellReader {
         JsonNode list = root.get(listField);
         int most = pairs.maxPairId() * (ClientTier.COUNT - 1);
         if (!list.isArray() || list.isEmpty() || list.size() > most) {
-            problems.add(new Problem(null, null, listField, "Must be a list of 1 to " + most));
+            report(null, null, listField, "Must be a list of 1 to " + most);
             return cells;
         }
         Set<Integer> seen = new HashSet<>();
         for (JsonNode node : list) {
+            if (problemCount >= MAX_PROBLEMS) {
+                break;
+            }
             TierConfig cell = cell(node);
             if (cell != null && !seen.add(ConfigStore.index(cell.pairId, cell.tierId))) {
-                problems.add(new Problem(pairs.symbol(cell.pairId), cell.tierId, null, "More than once in the list"));
+                report(pairs.symbol(cell.pairId), cell.tierId, null, "More than once in the list");
             }
             cells.add(cell);
         }
@@ -91,7 +102,7 @@ final class CellReader {
 
     /** @return null if there is something wrong with it */
     private TierConfig cell(JsonNode node) {
-        int problemsBefore = problems.size();
+        int problemsBefore = problemCount;
         String pair = node.path("pair").textValue();
         JsonNode tierNode = node.path("tier");
         Integer tier = isInt(tierNode) ? tierNode.intValue() : null;
@@ -99,10 +110,10 @@ final class CellReader {
             return null;
         }
         if (!pairIds.containsKey(pair)) {
-            problems.add(new Problem(pair, tier, "pair", "No such pair"));
+            report(pair, tier, "pair", "No such pair");
         }
         if (tier == null || !ClientTier.isKnown(tier) || tier == ClientTier.HOUSE.id) {
-            problems.add(new Problem(pair, tier, "tier", "Must be 1 to " + (ClientTier.COUNT - 1)));
+            report(pair, tier, "tier", "Must be 1 to " + (ClientTier.COUNT - 1));
         }
         TierConfig config = new TierConfig();
         config.revision = wholeLong(node, revisionField, pair, tier);
@@ -110,14 +121,14 @@ final class CellReader {
         if (hasExactly(values, CONFIG_FIELDS, pair, tier)) {
             readValues(values, config, pair, tier);
         }
-        if (problems.size() > problemsBefore) {
+        if (problemCount > problemsBefore) {
             return null;
         }
         config.pairId = pairIds.get(pair);
         config.tierId = tier;
         ConfigProblem problem = config.check();
         if (problem != ConfigProblem.NONE) {
-            problems.add(new Problem(pair, tier, problem.field, problem.text));
+            report(pair, tier, problem.field, problem.text);
             return null;
         }
         return config;
@@ -126,7 +137,7 @@ final class CellReader {
     private void readValues(JsonNode values, TierConfig into, String pair, Integer tier) {
         JsonNode enabled = values.get("enabled");
         if (!enabled.isBoolean()) {
-            problems.add(new Problem(pair, tier, "enabled", "Must be true or false"));
+            report(pair, tier, "enabled", "Must be true or false");
         }
         into.enabled = enabled.booleanValue();
         JsonNode markup = values.get("markupTicks");
@@ -135,8 +146,8 @@ final class CellReader {
                 into.markupTicks[band] = markup.get(band).intValue();
             }
         } else {
-            problems.add(new Problem(pair, tier, "markupTicks",
-                    "Must be a list of " + into.markupTicks.length + " whole numbers, one for each size"));
+            report(pair, tier, "markupTicks",
+                    "Must be a list of " + into.markupTicks.length + " whole numbers, one for each size");
         }
         into.minSpreadTicks = wholeInt(values, "minSpreadTicks", pair, tier);
         into.maxSpreadTicks = wholeInt(values, "maxSpreadTicks", pair, tier);
@@ -149,27 +160,27 @@ final class CellReader {
 
     private boolean hasExactly(JsonNode node, List<String> fields, String pair, Integer tier) {
         if (!node.isObject()) {
-            problems.add(new Problem(pair, tier, null, "Must be an object with " + String.join(", ", fields)));
+            report(pair, tier, null, "Must be an object with " + String.join(", ", fields));
             return false;
         }
-        int problemsBefore = problems.size();
+        int problemsBefore = problemCount;
         for (String field : fields) {
             if (!node.has(field)) {
-                problems.add(new Problem(pair, tier, field, "Missing"));
+                report(pair, tier, field, "Missing");
             }
         }
         node.fieldNames().forEachRemaining(field -> {
             if (!fields.contains(field)) {
-                problems.add(new Problem(pair, tier, field, "Unknown field"));
+                report(pair, tier, field, "Unknown field");
             }
         });
-        return problems.size() == problemsBefore;
+        return problemCount == problemsBefore;
     }
 
     private int wholeInt(JsonNode node, String field, String pair, Integer tier) {
         JsonNode value = node.get(field);
         if (!isInt(value)) {
-            problems.add(new Problem(pair, tier, field, NOT_WHOLE));
+            report(pair, tier, field, NOT_WHOLE);
         }
         return value.intValue();
     }
@@ -177,9 +188,20 @@ final class CellReader {
     private long wholeLong(JsonNode node, String field, String pair, Integer tier) {
         JsonNode value = node.get(field);
         if (!value.isIntegralNumber() || !value.canConvertToLong()) {
-            problems.add(new Problem(pair, tier, field, NOT_WHOLE));
+            report(pair, tier, field, NOT_WHOLE);
         }
         return value.longValue();
+    }
+
+    private void report(String pair, Integer tier, String field, String text) {
+        problemCount++;
+        if (problems.size() < MAX_PROBLEMS) {
+            problems.add(new Problem(shortened(pair), tier, shortened(field), shortened(text)));
+        }
+    }
+
+    private static String shortened(String text) {
+        return text == null || text.length() <= MAX_TEXT_LENGTH ? text : text.substring(0, MAX_TEXT_LENGTH) + "...";
     }
 
     private static boolean allInts(JsonNode list) {

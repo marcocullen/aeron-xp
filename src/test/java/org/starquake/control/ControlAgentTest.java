@@ -39,7 +39,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The control service's thread over real Aeron, one step at a time on a clock of our own. */
-@Timeout(20)
+// On a thread of its own, or a loop that waits for what never comes would not be stopped.
+@Timeout(value = 20, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class ControlAgentTest {
     private static final long START = 1_797_678_000_000L;
     private static final int CELLS = 28 * ClientTier.COUNT;

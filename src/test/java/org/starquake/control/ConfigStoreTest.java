@@ -9,8 +9,10 @@ import org.starquake.refdata.ClientTier;
 import org.starquake.refdata.PairRegistry;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.List;
 
@@ -90,17 +92,21 @@ class ConfigStoreTest {
     }
 
     @Test
-    void aRestartKeepsTheSettings() throws IOException {
+    void aRestartKeepsTheSettingsUnderNewRevisions() throws IOException {
         open().change(List.of(Configs.config(2, 3, START, -7)));
         time -= 10_000;
 
         ConfigStore store = open();
 
         assertEquals(-7, cell(store, 2, 3).skewTicks);
-        assertEquals(START + 1, cell(store, 2, 3).revision);
-        assertEquals(START, cell(store, 1, 3).revision);
-        assertEquals(START + 3, store.change(List.of(Configs.config(1, 3, START, 1))).revision(),
-                "after the new house view, which had the one in between");
+        for (TierConfig cell : store.cells()) {
+            assertEquals(START + 2, cell.revision, "one more than the highest saved, as the clock was put back");
+        }
+        assertEquals(START + 3, store.change(List.of(Configs.config(1, 3, START + 2, 1))).revision());
+        time += 60_000;
+        assertEquals(time, cell(open(), 1, 3).revision);
+        time -= 60_000;
+        assertEquals(START + 50_001, cell(open(), 1, 3).revision, "the new ones were saved at the start");
     }
 
     @Test
@@ -164,6 +170,31 @@ class ConfigStoreTest {
                 "new":{"revision":1797678000002,"enabled":true,"markupTicks":[0,0,0,4],"minSpreadTicks":2,\
                 "maxSpreadTicks":500,"skewTicks":4,"intervalMicros":5000,"breakoutMilliBps":50,\
                 "breakoutFloorMicros":1000,"maxVolume":25000000}}""", lines.get(2));
+    }
+
+    @Test
+    void aHalfWrittenAuditLineDoesNotSpoilTheNext() throws IOException {
+        Path audit = directory.resolve("audit.jsonl");
+        open().change(List.of(Configs.config(1, 1, START, 3)));
+        Files.writeString(audit, "{\"time\":\"2026-", StandardOpenOption.APPEND);
+
+        ConfigStore store = open();
+        store.change(List.of(Configs.config(1, 1, cell(store, 1, 1).revision, 4)));
+
+        List<String> lines = Files.readAllLines(audit);
+        assertEquals(3, lines.size(), lines.toString());
+        assertEquals("{\"time\":\"2026-", lines.get(1));
+        assertTrue(lines.get(2).startsWith("{\"time\":\"2026-12-19T") && lines.get(2).endsWith("}}"), lines.get(2));
+    }
+
+    @Test
+    void onlyOneServiceMayUseADirectory() throws IOException {
+        Path state = directory.resolve("new");
+        try (FileChannel lock = ControlMain.lock(state)) {
+            assertTrue(lock.isOpen());
+            assertThrows(IOException.class, () -> ControlMain.lock(state));
+        }
+        ControlMain.lock(state).close();
     }
 
     @Test

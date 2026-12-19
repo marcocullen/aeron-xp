@@ -1,6 +1,7 @@
 package org.starquake.control;
 
 import io.aeron.Aeron;
+import io.aeron.AeronCounters;
 import io.aeron.CommonContext;
 import io.aeron.Publication;
 import io.aeron.driver.MediaDriver;
@@ -36,6 +37,8 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.locks.LockSupport;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -48,7 +51,8 @@ import static org.starquake.control.Requests.changes;
 import static org.starquake.control.Requests.skewed;
 
 /** The whole service over HTTP, with a pricing instance's side of the config path at the other end. */
-@Timeout(20)
+// On a thread of its own, or a loop that waits for what never comes would not be stopped.
+@Timeout(value = 20, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class ControlServiceTest {
     private static final String IPC = "aeron:ipc";
 
@@ -68,8 +72,12 @@ class ControlServiceTest {
                 .threadingMode(ThreadingMode.SHARED)
                 .dirDeleteOnShutdown(true));
         aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(driver.aeronDirectoryName()));
+        startService(IPC, IPC);
+    }
+
+    private void startService(String houseChannel, String clientChannel) throws IOException {
         store = ConfigStore.open(directory, PairRegistry.DEFAULT, SystemEpochClock.INSTANCE);
-        service = new ControlService(aeron, IPC, IPC, IPC, store, PairRegistry.DEFAULT,
+        service = new ControlService(aeron, IPC, houseChannel, clientChannel, store, PairRegistry.DEFAULT,
                 new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), Path.of("missing"));
     }
 
@@ -109,6 +117,43 @@ class ControlServiceTest {
                 assertTrue(cell.matches("(?s)[^}]*\"quotesPerSecond\":[1-9].*"), cell);
             }
         }
+    }
+
+    @Test
+    void aRepairedFileReachesAnInstanceThatKeptRunning() throws Exception {
+        try (ConfigPath path = ConfigPath.launch(aeron, IPC, PairRegistry.DEFAULT, newCounters())) {
+            ProductConfigs configs = path.configs();
+            while (configs.get(1, 1) == null) {
+                apply(configs);
+            }
+            service.close();
+            Path file = directory.resolve("config.json");
+            // The first cell is EURUSD Platinum.
+            Files.writeString(file,
+                    Files.readString(file).replaceFirst("\"skewTicks\" : 0", "\"skewTicks\" : 42"));
+            startService(IPC, IPC);
+
+            while (configs.get(1, 1).skewTicks != 42) {
+                apply(configs);
+            }
+            assertEquals(revision(1, 1), configs.get(1, 1).revision);
+        }
+    }
+
+    /** Over UDP, because only there it matters. Nobody needs to be at the control address. */
+    @Test
+    void readsAllTiersThroughOneSocket() throws IOException {
+        service.close();
+        startService("aeron:udp?endpoint=localhost:0",
+                "aeron:udp?endpoint=localhost:0|control=localhost:40199|control-mode=dynamic");
+
+        List<String> sockets = new ArrayList<>();
+        aeron.countersReader().forEach((counterId, typeId, key, label) -> {
+            if (typeId == AeronCounters.DRIVER_RECEIVE_CHANNEL_STATUS_TYPE_ID) {
+                sockets.add(label);
+            }
+        });
+        assertEquals(2, sockets.size(), "one for House and one for the tiers, but there are " + sockets);
     }
 
     @Test

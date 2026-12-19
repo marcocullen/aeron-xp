@@ -37,7 +37,9 @@ be built side by side.
 - Two limits depend on another field: `maxSpreadTicks` is at least 1 and at least `minSpreadTicks`, and `breakoutFloorMicros` is at
   most `intervalMicros`.
 - `revision` goes up with each change: the larger of the last one plus 1 and the time of day in milliseconds. So it keeps going
-  up even if the saved state is lost. Whoever receives one that is not higher than what it has ignores it.
+  up even if the saved state is lost. When the control service starts, every cell gets a new one by the same rule, so
+  what is in a repaired or restored file reaches instances that are still running. Whoever receives one that is not higher
+  than what it has ignores it.
 - House is configured the same way, by the control service alone. Nobody can edit it.
 
 What the control service starts with when it has nothing saved. Everything is on, up to 25 million. Pairs without the dollar get

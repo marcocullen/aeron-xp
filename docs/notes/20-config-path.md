@@ -49,6 +49,9 @@ ProductConfigs configs = path.configs();
 - **A damaged file stops the start.** Starting with the standard settings instead would quietly undo what people agreed on.
 - **The revision is a time that never goes back.** A plain counter would start again at 1 if the file were lost, and every
   instance would ignore the desk until it caught up.
+- **A start gives every cell a new revision.** Someone may have repaired the file or put back an older one. Under the old
+  revisions an instance that kept running would ignore what is in it, and the panel would still say *live*. The price is
+  one `CONFIG` quote for each cell after a restart.
 - **Four tiers, one socket.** Aeron opens a socket for each subscription to port 0, and a multi-destination cast sends every
   stream to every one. Reading four tiers would make the pricing box send everything four times. A `tags` parameter in
   the channel makes the four subscriptions share one.
@@ -76,6 +79,9 @@ sent again by Aeron, about half a core. It had one socket for the four tiers.
 - A list with no changes is a 400. Beyond the statuses in CONTROL.md there are 404, 405, and 500 when a change could not be
   saved, in which case nothing has changed.
 - A crash between the line in the audit and the move of the file leaves a line for a change that never happened.
+- What somebody changes in `config.json` by hand takes effect at the next start, and is not in the audit.
+- A panel that was open during a restart gets a 409 for its first edit.
+- A wrong request gets at most 200 problems back, with long texts cut short, so that a small one cannot ask for a huge answer.
 - The map holds every pair, and the listener is told about every pair. An instance must itself skip those it does not own.
 - If two instances price the same pair, the panel shows whichever it heard last, and the sum of their rates.
 - The audit file grows for ever, and does not say who made a change: there is no login.

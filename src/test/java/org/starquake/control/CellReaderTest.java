@@ -1,5 +1,6 @@
 package org.starquake.control;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -112,6 +113,38 @@ class CellReaderTest {
         String one = cell("EURUSD", 1, 1, CONFIG);
         assertEquals(1, problems(changes(Collections.nCopies(113, one).toArray(String[]::new))).size());
         assertTrue(reader.problems().getFirst().text().contains("112"));
+    }
+
+    /** The answer repeats the request's own text, so it could be far larger than the request. */
+    @Test
+    void theAnswerToASmallRequestStaysSmall() throws Exception {
+        String longName = "x".repeat(100_000);
+        StringBuilder fields = new StringBuilder("{");
+        for (int i = 0; i < 100_000; i++) {
+            fields.append("\"").append(i).append("\":1,");
+        }
+        fields.append("\"").append(longName).append("\":1}");
+        for (String request : List.of(changes(cell(longName, 1, 1, fields.toString())),
+                changes(Collections.nCopies(112, cell(longName, 1, 1, "{}")).toArray(String[]::new)),
+                changes(cell("EURUSD", 1, 1, "{\"" + longName + "\":1,\"" + longName + "\":1}")), longName)) {
+            CellReader each = new CellReader(PairRegistry.DEFAULT, "changes", "basedOnRevision");
+            each.read(request.getBytes(StandardCharsets.UTF_8));
+            assertFalse(each.problems().isEmpty());
+            assertTrue(each.problems().size() <= CellReader.MAX_PROBLEMS);
+            int answer = new ObjectMapper().writeValueAsString(each.problems()).length();
+            assertTrue(answer < 200_000, "answer of " + answer);
+        }
+    }
+
+    @Test
+    void aMistakeAfterTheLastOneListedStillCounts() {
+        StringBuilder unknown = new StringBuilder(CONFIG.substring(0, CONFIG.length() - 1));
+        for (int i = 0; i < CellReader.MAX_PROBLEMS - 1; i++) {
+            unknown.append(",\"").append(i).append("\":1");
+        }
+        // The list becomes full in the middle of the second cell.
+        assertEquals(CellReader.MAX_PROBLEMS, problems(changes(cell("EURUSD", 1, 1, unknown + "}"),
+                cell("EURXXX", 9, 1, "{}"), cell("EURXXX", 9, 1, CONFIG))).size());
     }
 
     private List<Problem> problems(String text) {

@@ -9,10 +9,12 @@ import org.starquake.refdata.PairRegistry;
 
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -88,8 +90,8 @@ final class ConfigFiles {
     }
 
     /**
-     * Saves everything, and adds to the audit what is different. When this returns, both are on disk. When it throws,
-     * neither has changed.
+     * Saves everything, and adds to the audit what is different. When this returns, both are on disk, as far as the
+     * system can promise that. When it throws, neither has changed.
      */
     void save(TierConfig[] before, TierConfig[] after, long timeMillis) throws IOException {
         // A crash while writing must not damage the good file, so the new one is complete before it takes its place.
@@ -99,14 +101,31 @@ final class ConfigFiles {
         }
         try (RandomAccessFile file = new RandomAccessFile(audit.toFile(), "rw")) {
             long end = file.length();
-            file.seek(end);
             try {
+                if (end > 0) {
+                    file.seek(end - 1);
+                    if (file.read() != '\n') {
+                        // A crash cut the last line short. It must not spoil the next one too.
+                        file.write('\n');
+                    }
+                }
                 write(file, auditText(before, after, timeMillis));
                 Files.move(unfinished, state, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (IOException e) {
                 file.setLength(end);
                 throw e;
             }
+        }
+        syncDirectory();
+    }
+
+    /** Without this, a power cut could still bring back the file that was replaced. */
+    private void syncDirectory() {
+        try (FileChannel directory = FileChannel.open(state.toAbsolutePath().getParent(), StandardOpenOption.READ)) {
+            directory.force(true);
+        } catch (IOException e) {
+            // Not every system can do this. The new file is in place either way, so the change has been made.
+            System.err.println("Could not sync the state directory: " + e);
         }
     }
 

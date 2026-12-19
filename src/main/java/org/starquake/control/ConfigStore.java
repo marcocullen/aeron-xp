@@ -50,12 +50,16 @@ final class ConfigStore {
         for (TierConfig saved : files.load()) {
             loaded[index(saved.pairId, saved.tierId)] = saved;
         }
-        // The rest is House, which is not saved, and the pairs that are new since then.
         long revision = nextRevision(loaded);
         for (int pairId = 1; pairId <= pairs.maxPairId(); pairId++) {
             for (ClientTier tier : ClientTier.values()) {
                 int index = index(pairId, tier.id);
-                if (loaded[index] == null) {
+                if (loaded[index] != null) {
+                    // The file may have been repaired or restored. An instance that is still running would ignore the
+                    // values in it if they came with a revision that it has already had.
+                    loaded[index].revision = revision;
+                } else {
+                    // House, which is not saved, or a pair that is new since then.
                     loaded[index] = StartingConfigs.of(pairs, pairId, tier, revision);
                 }
             }
