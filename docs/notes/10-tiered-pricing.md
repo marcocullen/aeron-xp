@@ -97,7 +97,6 @@ With a tick every 37 µs for 20 seconds, each tier got its own rate to within 1%
 
 ## Known gaps
 
-- `run.sh` and the compose files still start the engine with the old arguments, so it stops at once. Feature 22 fixes that.
 - `interval` is only as exact as the thread's idle strategy. Outside low latency mode it may sleep for up to a millisecond. The beat
   does not move, but a single price can be that late.
 - A breakout that comes before the floor waits for the next quote or the end of the interval. The contract says so.

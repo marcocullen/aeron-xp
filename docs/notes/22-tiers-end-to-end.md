@@ -110,9 +110,10 @@ no timing record lost. Two thirds of the quotes were conflated instead of a quar
 
 ## Not measured
 
-- **`LOW_LATENCY=1` at this rate, and tick-to-quote beside the table in [note 16](16-low-latency-mode.md).** That is left for a Linux
-  machine with pinned threads. On this one the mode can even be worse: threads that spin compete for the cores with a client, two
-  services, and the config and observer threads.
+- **How fast it is with `LOW_LATENCY=1`, and tick-to-quote beside the table in [note 16](16-low-latency-mode.md).** In one minute with six
+  spinning threads it kept 200,000 ticks a second and lost nothing. More says little here: on this machine the mode can even be
+  worse, as threads that spin compete for the cores with a client, two services, and the config and observer threads. It is left for
+  a Linux machine.
 - **The cause of the tail.** In a typical second 0.1% of quotes took more than 0.3 ms from the feed handler to the engine, and in
   the worst one more than 8 ms. Threads that sleep and are not pinned would explain it, but we have not shown that they do.
 
