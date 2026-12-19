@@ -237,6 +237,28 @@ class PricingAgentTest {
         assertEquals(List.of(0, 1), feeds);
     }
 
+    /**
+     * Known defect, not wanted behaviour: change this test when it is fixed. A source is known by its subscription and
+     * LP, and the feed id in the message is not read. So two feed handlers on one subscription share a source.
+     */
+    @Test
+    void knownDefectTwoFeedsOnOneSubscriptionReplaceEachOther() {
+        LadderQuote fromFeedOne = quote(1, 1, band(1, 100, 110));
+        fromFeedOne.feedId = 1;
+        LadderQuote fromFeedTwo = quote(1, 1, band(1, 90, 120));
+        fromFeedTwo.feedId = 2;
+        LadderQuote withdrawnByFeedTwo = quote(1, 1);
+        withdrawnByFeedTwo.feedId = 2;
+
+        for (LadderQuote quote : List.of(fromFeedOne, fromFeedTwo, withdrawnByFeedTwo)) {
+            send(feedA, quote);
+            runUntilIdle();
+        }
+
+        // Feed one's 100/110 never went away, so all three should be 1:100/110, or not sent again.
+        assertEquals(List.of("1:100/110", "1:90/120", "1:none"), sent);
+    }
+
     @Test
     void aggregatesOnlyThePairBeingPriced() {
         List<Integer> slots = new ArrayList<>();
