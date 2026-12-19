@@ -1,5 +1,6 @@
 package org.starquake.vendor;
 
+import com.sun.management.ThreadMXBean;
 import io.aeron.Aeron;
 import io.aeron.CommonContext;
 import io.aeron.Publication;
@@ -16,18 +17,25 @@ import org.junit.jupiter.api.Timeout;
 import org.starquake.vendor.sbe.MessageHeaderDecoder;
 import org.starquake.vendor.sbe.VendorTickDecoder;
 
+import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.stream.LongStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@Timeout(10)
+@Timeout(60)
 class VendorSimAgentTest {
-    private static final List<SimPair> PAIRS = List.of(
-            new SimPair("EURUSD", -5, 108_500, 2),
-            new SimPair("USDJPY", -3, 150_000, 3));
-    private static final List<String> LPS = List.of("LPAA", "LPBB");
+    private static final long RATE = 200_000;
+    private static final long MILLI = TimeUnit.MILLISECONDS.toNanos(1);
 
     private final CountersManager counters = new CountersManager(
             new UnsafeBuffer(ByteBuffer.allocateDirect(16 * 1024)),
@@ -55,57 +63,222 @@ class VendorSimAgentTest {
     }
 
     @Test
-    void streamsEveryLpForEveryPairWithContiguousSequences() {
-        try (Subscription subscription = aeron.addSubscription("aeron:ipc", 1);
-             Publication publication = aeron.addPublication("aeron:ipc", 1)) {
-            VendorSimAgent agent = agent(publication, 1_000);
-            while (!publication.isConnected()) {
+    void theSameSeedAndClockGiveTheSameTicks() {
+        List<Tick> first = ticksOf(RATE, 50);
+        now = 0;
+
+        assertEquals(first, ticksOf(RATE, 50));
+        assertTrue(first.size() > 9_000);
+        assertEquals(LongStream.range(0, first.size()).boxed().toList(), first.stream().map(Tick::sequence).toList());
+    }
+
+    @Test
+    void aBusierFeedIsNotAWilderMarket() {
+        Map<String, Tick> busy = latestBySource(ticksOf(RATE, 2_000));
+        now = 0;
+        Map<String, Tick> slow = latestBySource(ticksOf(RATE / 20, 2_000));
+
+        for (String lp : SimMarket.LP_CODES) {
+            Tick expected = busy.get("EURUSD" + lp);
+            // The slow one is up to some milliseconds old.
+            assertEquals(expected.bid(), slow.get("EURUSD" + lp).bid(), 2);
+            assertEquals(expected.ask(), slow.get("EURUSD" + lp).ask(), 2);
+        }
+    }
+
+    /** What an aggregator would see: the best of the newest price of each LP, looked at every millisecond. */
+    @Test
+    void theBestPricesOfTheLpsRarelyCrossButDiffer() {
+        Map<String, Map<String, Tick>> books = new HashMap<>();
+        Map<String, Integer> crossed = new HashMap<>();
+        Set<String> bestBidders = new HashSet<>();
+        int millis = 60_000;
+        int looks = 0;
+        int different = 0;
+        try (Feed feed = new Feed(RATE)) {
+            for (int i = 0; i < millis; i++) {
+                feed.nextMilli(tick -> books.computeIfAbsent(tick.symbol(), s -> new HashMap<>()).put(tick.lp(), tick));
+                for (Map.Entry<String, Map<String, Tick>> book : books.entrySet()) {
+                    Tick bestBid = null;
+                    Tick bestAsk = null;
+                    boolean same = true;
+                    for (Tick tick : book.getValue().values()) {
+                        same &= bestBid == null || tick.bid() == bestBid.bid() && tick.ask() == bestAsk.ask();
+                        bestBid = bestBid == null || tick.bid() > bestBid.bid() ? tick : bestBid;
+                        bestAsk = bestAsk == null || tick.ask() < bestAsk.ask() ? tick : bestAsk;
+                    }
+                    looks++;
+                    different += same ? 0 : 1;
+                    crossed.merge(book.getKey(), bestBid.bid() > bestAsk.ask() ? 1 : 0, Integer::sum);
+                    if (book.getKey().equals("EURUSD")) {
+                        bestBidders.add(bestBid.lp());
+                    }
+                }
+            }
+        }
+
+        assertEquals(SimMarket.PAIRS.size(), books.size());
+        crossed.forEach((symbol, times) -> assertTrue(times < millis / 100, symbol + " crossed for " + times + " ms"));
+        assertTrue(crossed.values().stream().anyMatch(times -> times > 0), "a jump reaches the LPs one by one");
+        assertTrue(different > 0.99 * looks, "different in " + different + " of " + looks);
+        assertTrue(bestBidders.size() > 1, "only ever " + bestBidders);
+    }
+
+    @Test
+    void aLongStallIsNotCaughtUpWith() {
+        Publication publication = aeron.addPublication("aeron:ipc", 2);
+        VendorSimAgent agent = agent(publication, RATE);
+        now += TimeUnit.DAYS.toNanos(30);
+
+        int ticks = runUntilIdle(agent);
+        // A burst may be at the end of the time allowed, or not yet in it.
+        assertEquals(RATE * VendorSimAgent.MAX_STALL_NANOS / TimeUnit.SECONDS.toNanos(1), ticks, 1);
+
+        // It goes on as if nothing had happened.
+        ticks = 0;
+        for (int i = 0; i < 1_000; i++) {
+            now += MILLI;
+            ticks += runUntilIdle(agent);
+        }
+        assertEquals(RATE, ticks, 1);
+    }
+
+    @Test
+    void sendsOneTickPerDutyCycleAndNoFasterThanTheRate() {
+        VendorSimAgent agent = agent(aeron.addPublication("aeron:ipc", 2), 1_000);
+        assertEquals(0, agent.doWork(), "nothing is due yet");
+
+        now += 20 * MILLI;
+        for (int i = 0; i < 20; i++) {
+            assertEquals(1, agent.doWork());
+        }
+        assertEquals(0, agent.doWork(), "the next tick is not due yet");
+    }
+
+    @Test
+    void aDroppedTickStillUsesItsSequenceNumber() {
+        Publication publication = aeron.addPublication("aeron:ipc", 2);
+        VendorSimAgent agent = agent(publication, 1_000);
+        now += 20 * MILLI;
+        runUntilIdle(agent);
+        assertEquals(0, sent.get());
+        assertEquals(20, dropped.get());
+
+        try (Subscription subscription = aeron.addSubscription("aeron:ipc", 2)) {
+            while (!publication.isConnected() || !subscription.isConnected()) {
                 Thread.onSpinWait();
             }
+            now += 20 * MILLI;
+            runUntilIdle(agent);
+            List<Tick> received = new ArrayList<>();
+            poll(subscription, 20, received::add);
 
-            for (int i = 0; i < 4; i++) {
-                agent.doWork();
-                now += 1_000_000;
-            }
-
-            MessageHeaderDecoder header = new MessageHeaderDecoder();
-            VendorTickDecoder tick = new VendorTickDecoder();
-            List<String> received = new ArrayList<>();
-            while (received.size() < 4) {
-                subscription.poll((buffer, offset, length, h) -> {
-                    tick.wrapAndApplyHeader(buffer, offset, header);
-                    received.add(tick.sequence() + " " + tick.symbol() + " " + tick.lpCode());
-                }, 10);
-            }
-
-            assertEquals(List.of("0 EURUSD LPAA", "1 EURUSD LPBB", "2 USDJPY LPAA", "3 USDJPY LPBB"), received);
-            assertEquals(4, sent.get());
+            assertEquals(20, received.getFirst().sequence());
+            assertEquals(20, sent.get());
         }
     }
 
     @Test
-    void sendsNoFasterThanTheConfiguredRate() {
-        try (Publication publication = aeron.addPublication("aeron:ipc", 2)) {
-            VendorSimAgent agent = agent(publication, 1_000);
+    void allocatesNothingOnceWarm() {
+        ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+        try (Subscription subscription = aeron.addSubscription("aeron:ipc", 2);
+             Publication publication = aeron.addPublication("aeron:ipc", 2)) {
+            while (!publication.isConnected() || !subscription.isConnected()) {
+                Thread.onSpinWait();
+            }
+            VendorSimAgent agent = agent(publication, RATE);
+            runAndDiscard(agent, subscription, 1_000);
+            long sentBefore = sent.get();
+            long before = threads.getCurrentThreadAllocatedBytes();
+            runAndDiscard(agent, subscription, 1_000);
+            long allocated = threads.getCurrentThreadAllocatedBytes() - before;
 
-            assertEquals(1, agent.doWork());
-            assertEquals(0, agent.doWork(), "the next tick is not due yet");
-            now += 1_000_000;
-            assertEquals(1, agent.doWork());
+            long ticks = sent.get() - sentBefore;
+            assertEquals(RATE, ticks, 1);
+            assertEquals(0, dropped.get());
+            assertTrue(allocated < ticks, "allocated " + allocated + " bytes");
         }
     }
 
-    @Test
-    void countsAndDropsWhenNothingIsListening() {
-        try (Publication publication = aeron.addPublication("aeron:ipc", 3)) {
-            agent(publication, 1_000).doWork();
-
-            assertEquals(0, sent.get());
-            assertEquals(1, dropped.get());
+    private void runAndDiscard(VendorSimAgent agent, Subscription subscription, int millis) {
+        for (int i = 0; i < millis; i++) {
+            now += MILLI;
+            for (int left = runUntilIdle(agent); left > 0; ) {
+                left -= subscription.poll((buffer, offset, length, header) -> { }, 100);
+            }
         }
     }
 
-    private VendorSimAgent agent(Publication publication, long messagesPerSecond) {
-        return new VendorSimAgent(publication, PAIRS, LPS, 1L, () -> now, messagesPerSecond, sent, dropped);
+    private static int runUntilIdle(VendorSimAgent agent) {
+        int ticks = 0;
+        while (agent.doWork() > 0) {
+            ticks++;
+        }
+        return ticks;
+    }
+
+    private VendorSimAgent agent(Publication publication, long ticksPerSecond) {
+        return new VendorSimAgent(publication, 1L, () -> now, ticksPerSecond, sent, dropped);
+    }
+
+    private List<Tick> ticksOf(long ticksPerSecond, int millis) {
+        List<Tick> ticks = new ArrayList<>();
+        try (Feed feed = new Feed(ticksPerSecond)) {
+            for (int i = 0; i < millis; i++) {
+                feed.nextMilli(ticks::add);
+            }
+        }
+        return ticks;
+    }
+
+    private static Map<String, Tick> latestBySource(List<Tick> ticks) {
+        Map<String, Tick> latest = new HashMap<>();
+        ticks.forEach(tick -> latest.put(tick.symbol() + tick.lp(), tick));
+        return latest;
+    }
+
+    private static void poll(Subscription subscription, int count, Consumer<Tick> onTick) {
+        MessageHeaderDecoder header = new MessageHeaderDecoder();
+        VendorTickDecoder tick = new VendorTickDecoder();
+        for (int left = count; left > 0; ) {
+            left -= subscription.poll((buffer, offset, length, h) -> {
+                tick.wrapAndApplyHeader(buffer, offset, header);
+                long sequence = tick.sequence();
+                long sentAt = tick.sendTimeNanos();
+                String symbol = tick.symbol();
+                String lp = tick.lpCode();
+                VendorTickDecoder.BandsDecoder band = tick.bands().next();
+                onTick.accept(new Tick(sequence, sentAt, symbol, lp, band.bidMantissa(), band.askMantissa()));
+            }, 100);
+        }
+    }
+
+    /** The smallest band only. */
+    private record Tick(long sequence, long sentAt, String symbol, String lp, long bid, long ask) {
+    }
+
+    /** An agent and its one listener. */
+    private final class Feed implements AutoCloseable {
+        private final Publication publication = aeron.addPublication("aeron:ipc", 1);
+        private final Subscription subscription = aeron.addSubscription("aeron:ipc", 1);
+        private final VendorSimAgent agent;
+
+        Feed(long ticksPerSecond) {
+            while (!publication.isConnected() || !subscription.isConnected()) {
+                Thread.onSpinWait();
+            }
+            agent = agent(publication, ticksPerSecond);
+        }
+
+        void nextMilli(Consumer<Tick> onTick) {
+            now += MILLI;
+            poll(subscription, runUntilIdle(agent), onTick);
+        }
+
+        @Override
+        public void close() {
+            subscription.close();
+            publication.close();
+        }
     }
 }
