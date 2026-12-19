@@ -15,12 +15,10 @@ import org.starquake.codec.LadderQuote;
 import org.starquake.codec.VendorQuoteCodec;
 import org.starquake.refdata.LpRegistry;
 import org.starquake.refdata.PairRegistry;
-import org.starquake.vendor.SimPair;
 import org.starquake.vendor.VendorSimAgent;
 
 import java.nio.ByteBuffer;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -38,11 +36,6 @@ class FeedHandlerUdpTest {
     @Test
     void translatesEveryLpForEveryPairWithoutLoss() {
         FeedCounters counters = new FeedCounters(manager);
-        List<SimPair> pairs = List.of(
-                new SimPair("EURUSD", -5, 108_500, 2),
-                new SimPair("GBPUSD", -5, 127_000, 4),
-                new SimPair("USDJPY", -3, 150_000, 3),
-                new SimPair("AUDUSD", -5, 66_000, 3));
 
         try (MediaDriver driver = MediaDriver.launch(new MediaDriver.Context()
                 .aeronDirectoryName(CommonContext.generateRandomDirName())
@@ -56,19 +49,23 @@ class FeedHandlerUdpTest {
             while (!vendorOut.isConnected() || !internalOut.isConnected() || !internal.isConnected()) {
                 Thread.onSpinWait();
             }
-            VendorSimAgent sim = new VendorSimAgent(vendorOut, pairs, List.of("LPAA", "LPBB", "LPCC"), 1L,
-                    () -> now, 1_000, manager.newCounter("sent"), manager.newCounter("dropped"));
+            VendorSimAgent sim = new VendorSimAgent(vendorOut, 1L, () -> now, 100_000,
+                    manager.newCounter("sent"), manager.newCounter("dropped"));
             FeedHandlerAgent feed = new FeedHandlerAgent(1, in, internalOut,
                     PairRegistry.DEFAULT, LpRegistry.DEFAULT, () -> now, counters);
 
             VendorQuoteCodec codec = new VendorQuoteCodec();
             LadderQuote quote = new LadderQuote();
             Set<String> seen = new HashSet<>();
-            int ticks = 24;
-            for (int i = 0; i < ticks; i++) {
-                sim.doWork();
+            int sources = PairRegistry.DEFAULT.maxPairId() * LpRegistry.DEFAULT.maxLpId();
+            long ticks = 0;
+            // The quietest source ticks about every 10 ms.
+            for (int milli = 0; milli < 100; milli++) {
                 now += 1_000_000;
-                while (counters.received.get() <= i) {
+                while (sim.doWork() > 0) {
+                    ticks++;
+                }
+                while (counters.received.get() < ticks) {
                     feed.doWork();
                 }
             }
@@ -80,7 +77,7 @@ class FeedHandlerUdpTest {
                 Thread.onSpinWait();
             }
 
-            assertEquals(12, seen.size());
+            assertEquals(sources, seen.size());
             assertEquals(ticks, counters.published.get());
             assertEquals(0, counters.ticksMissed.get());
         }
