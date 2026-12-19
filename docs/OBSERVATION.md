@@ -70,6 +70,6 @@ The message is [`dashboard/sample-snapshot.json`](../dashboard/sample-snapshot.j
 
 | | Native | Docker |
 |---|---|---|
-| Engine → clients, stream 2101 | `aeron:udp?control=localhost:40004\|control-mode=dynamic` | control `10.77.2.20:40004` |
+| Engine → clients, stream 2101 | `aeron:udp?control=localhost:40004\|control-mode=dynamic` | control `10.77.3.20:40004` |
 | → observation service, stream 3001 | `aeron:udp?endpoint=localhost:40010` | `10.77.2.30:40010` |
 | Dashboard HTTP | `localhost:8080` | published from the service's container |

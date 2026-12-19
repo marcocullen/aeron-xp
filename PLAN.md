@@ -3,9 +3,9 @@
 Features of the FX pricing engine, one branch and PR each (`feature/NN-name`, titled "Feature N: ..."). **"Feature N" is always our own number.** GitHub numbers its PRs separately, so those are written "GitHub #N". Features 0 to 6 were built on `slice/NN-name` branches, with PRs titled "PRn". Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/TOPOLOGY.md](docs/TOPOLOGY.md).
 
 ## Order
-Feature numbers are names, not an order. Done: 0 to 6, 8, 17. Then:
+Feature numbers are names, not an order. Done: 0 to 6, 8, 9, 13, 14, 15, 17. Then:
 
-**13 → 9 → 14 → 15 → 16 → 7 → 10 → 11 → 12**
+**16 → 7 → 10 → 11 → 12**
 
 | Epic | Features |
 |---|---|
@@ -73,7 +73,7 @@ Status: done (GitHub #10)
 - `FeedHandlerMain` stops importing `VendorSimMain`.
 
 ## Feature 9: Runnable engine
-Status: pending, after Feature 13
+Status: done (GitHub #13)
 - `ClientQuote` message, `ClientTier` enum, pass-through `Pricer`, `PricingMain`.
 - A crossed price is never sent to a client.
 
@@ -107,24 +107,25 @@ A live histogram per stage for the feed handler and the engine, without slowing 
 The contracts between the pieces are in [docs/OBSERVATION.md](docs/OBSERVATION.md).
 
 ## Feature 13: Observation core, on the feed handler
-Status: pending, after Feature 17
+Status: done (GitHub #14)
 - `observation-schema.xml`, the ring, the observer thread, the histograms. The feed handler prints live percentiles.
 - Stages: vendor send → receive, decode and map, cleanse, publish.
 - Shows p50, p99, p99.9, p99.99, p99.999 and max, with the sample count. At 20,000 ticks a second, about 100 samples lie beyond p99.99 after 50 seconds, and beyond p99.999 after 8 minutes. So the last two are shown since start only, not per second.
 - Tests: exact timings with a fake clock, a full ring never blocks, no allocation.
 
 ## Feature 14: Observe the engine
-Status: pending, after Feature 9
+Status: done (GitHub #13, #14)
 - Per quote: feed handler send → engine read, decode and store.
 - Per price: wait in `DirtyPairs`, aggregate, price, publish.
 - End to end: feed handler receive → client quote sent, and the age of the oldest quote folded into that price.
 
 ## Feature 15: Observation service
-Status: pending
-- Its own process. Shows a live histogram per stage for the last second, the last 10 seconds and since start. Terminal first; a web page later if wanted.
+Status: done (GitHub #14, #15)
+- Its own process. Shows a live histogram per stage for the last second, the last 10 seconds and since start. A web page, served by the service itself.
+- The dashboard is static files in `dashboard/public`, drawn with ECharts. `node dashboard/mock-server.mjs` feeds it made-up data and faults.
 
 ## Feature 16: Benchmark and decisions
-Status: pending
+Status: next
 - Steady and burst load, with busy-spin dedicated threads. Timed from when a tick should have been sent, so that a stall is not hidden. macOS numbers indicative only.
 - The cost of observing: on against off.
 - Use it to decide: one thread or two, the fragment limit of 32, and whether the feed handler should sit on the pricing box.
@@ -170,6 +171,8 @@ Keep spot and forward books apart, per-shard multicast groups, Linux pinning, RF
 - Composite prices are kept for fixed standard bands, set by us, so an LP cannot change which sizes we price.
 
 **Gotchas**
+- `./run.sh [ticksPerSecond]` runs everything natively and opens the dashboard on port 8080. Run only one pipeline at a time: two on the same ports feed each other and the numbers are nonsense.
+- Start the client before the vendor. Otherwise the wait for a client is counted as latency, and sets the maximum since start.
 - On an M4 Max `System.nanoTime` costs about 8 ns to read but moves in steps of about 42 ns. Shorter stages show as 0 or 42: compare averages, or use a microbenchmark.
 - Times from two processes compare only on one machine. Across hosts they need synchronised clocks.
 - In tests, wait for `Subscription.isConnected()` as well as the publication's: the publication can connect before the subscription has its image.
@@ -177,7 +180,7 @@ Keep spot and forward books apart, per-shard multicast groups, Linux pinning, RF
 - Agrona 1.23.1: `ShutdownSignalBarrier` is not `AutoCloseable`; a `sun.misc.Unsafe` warning prints on JDK 25.
 - Tests and runs need `--add-opens java.base/sun.nio.ch=ALL-UNNAMED` (set in `build.gradle`).
 - Test pattern: embedded `MediaDriver` with `CommonContext.generateRandomDirName()`, `dirDeleteOnShutdown(true)`, `aeron:ipc`.
-- `FeedHandlerMain` needs `<feedId> <vendorChannel> <vendorStreamId> <internalChannel>`; `./gradlew feedHandler` defaults to the simulator. It publishes on `aeron:udp?control=localhost:40002|control-mode=dynamic`, stream 2001.
+- `FeedHandlerMain` needs `<feedId> <vendorChannel> <vendorStreamId> <internalChannel> <observationChannel>`; `./gradlew feedHandler` defaults to the simulator. It publishes on `aeron:udp?control=localhost:40002|control-mode=dynamic`, stream 2001.
 - Background jobs in a script ignore SIGINT: stop the processes with SIGTERM.
 - `VendorSimMain` publishes on `aeron:udp?endpoint=localhost:40001`, stream 1001, and counts drops until something subscribes.
 - The Docker image works on Java 25 with `docker-compose-topology.yml`. The two older compose files, for the archive demos, are untested since the bump.

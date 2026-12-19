@@ -1,5 +1,8 @@
 # 17: The topology in Docker
 
+> Since Features 9 and 15, the engine, a client and the observation service run in it too, and the client has a network of
+> its own. The dashboard is at http://localhost:8080.
+
 ## What changed
 
 The simulated vendor and the feed handler can each run in a container, which plays the part of a host: its own IP address,
