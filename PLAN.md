@@ -5,11 +5,11 @@ Features of the FX pricing engine, one branch and PR each (`feature/NN-name`, ti
 ## Order
 Feature numbers are names, not an order. Done: 0 to 6. Then:
 
-**8 → 13 → 9 → 14 → 15 → 16 → 7 → 10 → 11 → 12**
+**8 → 17 → 13 → 9 → 14 → 15 → 16 → 7 → 10 → 11 → 12**
 
 | Epic | Features |
 |---|---|
-| Pipeline: a tick becomes a client quote | 0 to 6, 8, 9 |
+| Pipeline: a tick becomes a client quote | 0 to 6, 8, 17, 9 |
 | Observation: how long each stage takes, live | 13 to 16 |
 | Trust: never price from a bad source | 7 |
 | House pricing and operations | 10, 11, 12 |
@@ -64,6 +64,7 @@ Status: pending, after Feature 16
 - Engine, sanity: just before aggregation, `SourceSanity` leaves out a source whose mid is too far from the median of all sources, per band. Left out, not withdrawn, so it counts again once the others catch up. Before, not after, because best price would already have picked the outlier. This is the only spike check.
 - Two sources that disagree: no price. A single source: priced and counted. A crossed composite: kept, flagged and counted, so Feature 9 must never publish one.
 - Starting limits, to tune: 5 s expiry and 20 bps for every pair.
+- Network delay and loss between the containers of Feature 17.
 - Simulator: options to inject spikes, gaps and silence. Only the feed handler's reaction can be watched running until Feature 9.
 
 ## Feature 8: Identity and time on the wire
@@ -104,9 +105,10 @@ A live histogram per stage for the feed handler and the engine, without slowing 
 - Every tick is timed at first. Sample 1 in N if Feature 16 shows that it costs too much.
 
 ## Feature 13: Observation core, on the feed handler
-Status: pending, after Feature 8
+Status: pending, after Feature 17
 - `observation-schema.xml`, the ring, the observer thread, the histograms. The feed handler prints live percentiles.
 - Stages: vendor send → receive, decode and map, cleanse, publish.
+- Shows p50, p99, p99.9, p99.99, p99.999 and max, with the sample count. At 20,000 ticks a second, about 100 samples lie beyond p99.99 after 50 seconds, and beyond p99.999 after 8 minutes. So the last two are shown since start only, not per second.
 - Tests: exact timings with a fake clock, a full ring never blocks, no allocation.
 
 ## Feature 14: Observe the engine
@@ -125,6 +127,12 @@ Status: pending
 - The cost of observing: on against off.
 - Use it to decide: one thread or two, the fragment limit of 32, and whether the feed handler should sit on the pricing box.
 - Two instances sharing a driver and an endpoint: a stalled one must not silence the other.
+
+## Feature 17: Topology in Docker
+Status: pending, after Feature 8
+- The vendor simulator and the feed handler in a container each: own IP address, Media Driver and shared memory. A vendor network and an internal network, with only the feed handler on both. Later processes join as they are built.
+- Every channel comes from arguments, our internal one included, so one machine can run several feed handlers.
+- For the shape of the topology, not for latency: on a Mac, containers run in a virtual machine, and the tail percentiles would measure its scheduling.
 
 ## Backlog
 Keep spot and forward books apart, per-shard multicast groups, Linux pinning, Docker multi-host, RFQ service, remove the old archive demos from the jar and rewrite the README.
