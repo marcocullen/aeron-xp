@@ -1,8 +1,9 @@
 package org.starquake.rfq;
 
 /**
- * More about a {@link RfqStatus#NO_MATCH}: the first filter that left nothing. The filters are the first five after
- * {@link #NONE}, in the order they are applied. With a {@link RfqStatus#BAD_REQUEST} it is the field that is wrong. The ids go
+ * More about a {@link RfqStatus#NO_MATCH}: the first filter that left nothing. The filters are {@link #AMOUNT} to
+ * {@link #SPREAD}, in the order they are applied. {@link #PAIR} is never one: without a price for the pairs asked for, it is
+ * a {@link RfqStatus#NO_PRICE}. With a {@link RfqStatus#BAD_REQUEST} it is the field that is wrong. The ids go
  * on the wire, so never reuse or change one.
  */
 public enum RfqReason {

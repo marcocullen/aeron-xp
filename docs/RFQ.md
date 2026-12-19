@@ -51,7 +51,7 @@ replaces the general one completely.
 | `maxRequestsPerSecond` | For the client, not per pair | 1 to 10,000 |
 
 `bid = tier bid - markup + skew`, `ask = tier ask + markup + skew`, then the minimum spread. All in ticks, so nothing needs rounding except the widening. No
-price if the bid is not positive.
+price if the bid is not positive. A discount that takes bid and ask past each other leaves the minimum spread around the same middle, so a price is never crossed.
 
 The way there is that of the tier settings, see [CONTROL.md](CONTROL.md) sections 2 and 3:
 
@@ -105,12 +105,22 @@ A candidate is one size band of one pair, from the client's tier, **with the cli
 A price that cannot be used is not a candidate at all: switched off for the client, either for all pairs or for this one, not positive after the overlay, withdrawn, or not heard for 2.5 s. If
 that leaves nothing for the pairs asked for, the answer is `NO_PRICE`. Only then do the filters count, so `NO_MATCH` means that there was a price.
 
+Each filter is applied to all that the one before it left. The reason is the first that left nothing: amount, client, age, then spread. It is never the pair: without a price
+for the pairs asked for, the answer is `NO_PRICE`.
+
+The limits: an age or a spread that is exactly the one asked for passes. A quote not heard for exactly 2.5 s does not.
+
+Quotes come from the network, so a band is left out when they are stored if its size or its bid is not positive, its ask is not above its bid, or its ask is above 2^60 units, which is over 11 billion.
+The engine sends none of these. Widening them would invent a price. If no band is left, the price is removed.
+
 The rest are ranked. The first difference decides, so the same quotes and request always give the same answer:
 
 1. **Lowest cost for the side asked**, in bps. Without another reference the cost is half the spread over the quote's own mid, which
    is comparable between pairs. It is the same for both sides; the side is kept for the page and for dealing later.
 2. The smaller band.
 3. The lower pair id.
+
+If a quote names a size twice, which the engine does not, the one it names first.
 
 Compare by multiplying, in 128 bits where needed as `TierThrottle.hasBrokenOut` does. No floating point.
 
@@ -127,7 +137,7 @@ Every request that can be read gets exactly one answer. One that cannot be read 
 | Status | When |
 |---|---|
 | `QUOTED` | At least one match, best first |
-| `NO_MATCH` | Prices exist, but none passes. With the first filter that left nothing: pair, amount, client, age or spread |
+| `NO_MATCH` | Prices exist, but none passes. With the first filter that left nothing: amount, client, age or spread |
 | `NO_PRICE` | There is no usable price for what was asked: the tier or client is off, the price was withdrawn, or the engine is silent |
 | `BAD_REQUEST` | A field is unknown or out of range. With the field |
 | `UNKNOWN_CLIENT` | No record of this client, though the list is complete |
