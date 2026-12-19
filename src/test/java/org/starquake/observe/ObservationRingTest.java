@@ -26,12 +26,22 @@ class ObservationRingTest {
     @Test
     void timesEveryStageOfTheEngine() {
         ring.onQuoteStored(1_000, 1_300, 1_302);
-        ring.onPriceSent(900, 400, 1_302, 1_310, 1_326, 1_358, 1_422);
+        ring.onBookBuilt(1_302, 1_310, 1_326);
+        ring.onPriceSent(900, 400, EngineObserver.NOT_HELD, 1_326, 1_358, 1_422);
 
-        assertEquals(2, ring.drain(10));
+        assertEquals(3, ring.drain(10));
         assertEquals(Map.of(Stage.ENGINE_HOP, 300L, Stage.STORE, 2L,
                 Stage.DIRTY_WAIT, 8L, Stage.AGGREGATE, 16L, Stage.PRICE, 32L, Stage.CLIENT_PUBLISH, 64L,
                 Stage.TICK_TO_QUOTE, 522L, Stage.QUOTE_AGE, 1_022L), recorded);
+    }
+
+    @Test
+    void aHeldPriceCountsAsHeldAndNotAsSlow() {
+        ring.onPriceSent(900, 400, 1_000, 6_000, 6_032, 6_096);
+
+        assertEquals(1, ring.drain(10));
+        assertEquals(Map.of(Stage.THROTTLE_HOLD, 5_000L, Stage.PRICE, 32L, Stage.CLIENT_PUBLISH, 64L,
+                Stage.QUOTE_AGE, 5_696L), recorded);
     }
 
     @Test
@@ -71,7 +81,8 @@ class ObservationRingTest {
         for (int i = 0; i < times; i++) {
             ring.onQuoteSent(1, 2, 3, 4, 5);
             ring.onQuoteStored(1, 2, 3);
-            ring.onPriceSent(1, 2, 3, 4, 5, 6, 7);
+            ring.onBookBuilt(1, 2, 3);
+            ring.onPriceSent(1, 2, 3, 4, 5, 6);
             if (i % 50 == 0) {
                 ring.drain(1_000);
             }

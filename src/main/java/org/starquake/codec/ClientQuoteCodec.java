@@ -44,7 +44,10 @@ public final class ClientQuoteCodec {
                 .sequence(quote.sequence)
                 .sendTimeNanos(quote.sendTimeNanos)
                 .newestReceiveTimeNanos(quote.newestReceiveTimeNanos)
-                .pairId(quote.pairId);
+                .pairId(quote.pairId)
+                .configRevision(quote.configRevision)
+                .tierId((short) quote.tierId)
+                .sendReason((short) quote.sendReason);
 
         ClientQuoteEncoder.BandsEncoder bands = encoder.bandsCount(quote.bandCount);
         for (int i = 0; i < quote.bandCount; i++) {
@@ -73,6 +76,9 @@ public final class ClientQuoteCodec {
         into.sendTimeNanos = decoder.sendTimeNanos();
         into.newestReceiveTimeNanos = decoder.newestReceiveTimeNanos();
         into.pairId = decoder.pairId();
+        into.configRevision = decoder.configRevision();
+        into.tierId = decoder.tierId();
+        into.sendReason = decoder.sendReason();
 
         ClientQuoteDecoder.BandsDecoder bands = decoder.bands();
         into.bandCount = bands.count();

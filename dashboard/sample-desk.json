@@ -1,0 +1,465 @@
+{
+ "time": 1797678001000,
+ "bandVolumes": [1000000, 5000000, 10000000, 25000000],
+ "tiers": [
+  {
+   "id": 1,
+   "label": "Platinum"
+  },
+  {
+   "id": 2,
+   "label": "Gold"
+  },
+  {
+   "id": 3,
+   "label": "Silver"
+  },
+  {
+   "id": 4,
+   "label": "Bronze"
+  }
+ ],
+ "limits": {
+  "markupTicks": [0, 200],
+  "minSpreadTicks": [0, 5000],
+  "maxSpreadTicks": [1, 5000],
+  "skewTicks": [-100, 100],
+  "intervalMicros": [0, 60000000],
+  "breakoutMilliBps": [0, 100000],
+  "breakoutFloorMicros": [0, 60000000],
+  "maxVolume": [1000000, 1000000000]
+ },
+ "pairs": [
+  {
+   "id": 1,
+   "symbol": "EURUSD",
+   "tickUnits": 1000,
+   "market": {
+    "quote": [
+     [108499000, 108501000],
+     [108498000, 108502000],
+     [108496000, 108504000],
+     [108492000, 108508000]
+    ],
+    "ageMillis": 120
+   },
+   "tiers": [
+    {
+     "tier": 1,
+     "config": {
+      "revision": 1797678000000,
+      "enabled": true,
+      "markupTicks": [0, 1, 2, 4],
+      "minSpreadTicks": 2,
+      "maxSpreadTicks": 500,
+      "skewTicks": 0,
+      "intervalMicros": 5000,
+      "breakoutMilliBps": 50,
+      "breakoutFloorMicros": 1000,
+      "maxVolume": 25000000
+     },
+     "liveRevision": 1797678000000,
+     "quote": [
+      [108499000, 108501000],
+      [108497000, 108503000],
+      [108494000, 108506000],
+      [108488000, 108512000]
+     ],
+     "ageMillis": 3,
+     "quotesPerSecond": 200.0,
+     "breakoutsPerSecond": 1.5
+    },
+    {
+     "tier": 2,
+     "config": {
+      "revision": 1797678000000,
+      "enabled": true,
+      "markupTicks": [2, 3, 5, 8],
+      "minSpreadTicks": 5,
+      "maxSpreadTicks": 500,
+      "skewTicks": 0,
+      "intervalMicros": 10000,
+      "breakoutMilliBps": 100,
+      "breakoutFloorMicros": 2000,
+      "maxVolume": 25000000
+     },
+     "liveRevision": 1797678000000,
+     "quote": [
+      [108497000, 108503000],
+      [108495000, 108505000],
+      [108491000, 108509000],
+      [108484000, 108516000]
+     ],
+     "ageMillis": 3,
+     "quotesPerSecond": 100.0,
+     "breakoutsPerSecond": 1.5
+    },
+    {
+     "tier": 3,
+     "config": {
+      "revision": 1797678000000,
+      "enabled": true,
+      "markupTicks": [6, 8, 11, 16],
+      "minSpreadTicks": 10,
+      "maxSpreadTicks": 500,
+      "skewTicks": 0,
+      "intervalMicros": 25000,
+      "breakoutMilliBps": 200,
+      "breakoutFloorMicros": 5000,
+      "maxVolume": 25000000
+     },
+     "liveRevision": 1797678000000,
+     "quote": [
+      [108493000, 108507000],
+      [108490000, 108510000],
+      [108485000, 108515000],
+      [108476000, 108524000]
+     ],
+     "ageMillis": 3,
+     "quotesPerSecond": 40.0,
+     "breakoutsPerSecond": 1.5
+    },
+    {
+     "tier": 4,
+     "config": {
+      "revision": 1797678000000,
+      "enabled": true,
+      "markupTicks": [15, 19, 25, 35],
+      "minSpreadTicks": 25,
+      "maxSpreadTicks": 500,
+      "skewTicks": 0,
+      "intervalMicros": 100000,
+      "breakoutMilliBps": 500,
+      "breakoutFloorMicros": 20000,
+      "maxVolume": 25000000
+     },
+     "liveRevision": 1797678000000,
+     "quote": [
+      [108484000, 108516000],
+      [108479000, 108521000],
+      [108471000, 108529000],
+      [108457000, 108543000]
+     ],
+     "ageMillis": 3,
+     "quotesPerSecond": 10.0,
+     "breakoutsPerSecond": 1.5
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "symbol": "GBPUSD",
+   "tickUnits": 1000,
+   "market": {
+    "quote": [
+     [126998000, 127002000],
+     [126996000, 127004000],
+     [126993000, 127007000],
+     [126988000, 127012000]
+    ],
+    "ageMillis": 120
+   },
+   "tiers": [
+    {
+     "tier": 1,
+     "config": {
+      "revision": 1797678000000,
+      "enabled": true,
+      "markupTicks": [0, 1, 2, 4],
+      "minSpreadTicks": 2,
+      "maxSpreadTicks": 500,
+      "skewTicks": 0,
+      "intervalMicros": 5000,
+      "breakoutMilliBps": 50,
+      "breakoutFloorMicros": 1000,
+      "maxVolume": 25000000
+     },
+     "liveRevision": 1797678000000,
+     "quote": [
+      [126998000, 127002000],
+      [126995000, 127005000],
+      [126991000, 127009000],
+      [126984000, 127016000]
+     ],
+     "ageMillis": 3,
+     "quotesPerSecond": 200.0,
+     "breakoutsPerSecond": 1.5
+    },
+    {
+     "tier": 2,
+     "config": {
+      "revision": 1797678000005,
+      "enabled": true,
+      "markupTicks": [2, 3, 5, 8],
+      "minSpreadTicks": 5,
+      "maxSpreadTicks": 500,
+      "skewTicks": 3,
+      "intervalMicros": 10000,
+      "breakoutMilliBps": 100,
+      "breakoutFloorMicros": 2000,
+      "maxVolume": 25000000
+     },
+     "liveRevision": 1797678000000,
+     "quote": [
+      [126996000, 127004000],
+      [126993000, 127007000],
+      [126988000, 127012000],
+      [126980000, 127020000]
+     ],
+     "ageMillis": 3,
+     "quotesPerSecond": 100.0,
+     "breakoutsPerSecond": 1.5
+    },
+    {
+     "tier": 3,
+     "config": {
+      "revision": 1797678000000,
+      "enabled": true,
+      "markupTicks": [6, 8, 11, 16],
+      "minSpreadTicks": 10,
+      "maxSpreadTicks": 500,
+      "skewTicks": 0,
+      "intervalMicros": 25000,
+      "breakoutMilliBps": 200,
+      "breakoutFloorMicros": 5000,
+      "maxVolume": 25000000
+     },
+     "liveRevision": 1797678000000,
+     "quote": [
+      [126992000, 127008000],
+      [126988000, 127012000],
+      [126982000, 127018000],
+      [126972000, 127028000]
+     ],
+     "ageMillis": 3,
+     "quotesPerSecond": 40.0,
+     "breakoutsPerSecond": 1.5
+    },
+    {
+     "tier": 4,
+     "config": {
+      "revision": 1797678000000,
+      "enabled": true,
+      "markupTicks": [15, 19, 25, 35],
+      "minSpreadTicks": 25,
+      "maxSpreadTicks": 500,
+      "skewTicks": 0,
+      "intervalMicros": 100000,
+      "breakoutMilliBps": 500,
+      "breakoutFloorMicros": 20000,
+      "maxVolume": 25000000
+     },
+     "liveRevision": 1797678000000,
+     "quote": [
+      [126983000, 127017000],
+      [126977000, 127023000],
+      [126968000, 127032000],
+      [126953000, 127047000]
+     ],
+     "ageMillis": 3,
+     "quotesPerSecond": 10.0,
+     "breakoutsPerSecond": 1.5
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "symbol": "USDJPY",
+   "tickUnits": 100000,
+   "market": {
+    "quote": [
+     [14999800000, 15000200000],
+     [14999700000, 15000300000],
+     [14999500000, 15000500000],
+     [14999100000, 15000900000]
+    ],
+    "ageMillis": 120
+   },
+   "tiers": [
+    {
+     "tier": 1,
+     "config": {
+      "revision": 1797678000000,
+      "enabled": true,
+      "markupTicks": [0, 1, 2, 4],
+      "minSpreadTicks": 2,
+      "maxSpreadTicks": 500,
+      "skewTicks": 0,
+      "intervalMicros": 5000,
+      "breakoutMilliBps": 50,
+      "breakoutFloorMicros": 1000,
+      "maxVolume": 25000000
+     },
+     "liveRevision": 1797678000000,
+     "quote": [
+      [14999800000, 15000200000],
+      [14999600000, 15000400000],
+      [14999300000, 15000700000],
+      [14998700000, 15001300000]
+     ],
+     "ageMillis": 3,
+     "quotesPerSecond": 200.0,
+     "breakoutsPerSecond": 1.5
+    },
+    {
+     "tier": 2,
+     "config": {
+      "revision": 1797678000000,
+      "enabled": true,
+      "markupTicks": [2, 3, 5, 8],
+      "minSpreadTicks": 5,
+      "maxSpreadTicks": 500,
+      "skewTicks": 0,
+      "intervalMicros": 10000,
+      "breakoutMilliBps": 100,
+      "breakoutFloorMicros": 2000,
+      "maxVolume": 25000000
+     },
+     "liveRevision": 1797678000000,
+     "quote": [
+      [14999600000, 15000400000],
+      [14999400000, 15000600000],
+      [14999000000, 15001000000],
+      [14998300000, 15001700000]
+     ],
+     "ageMillis": 3,
+     "quotesPerSecond": 100.0,
+     "breakoutsPerSecond": 1.5
+    },
+    {
+     "tier": 3,
+     "config": {
+      "revision": 1797678000000,
+      "enabled": true,
+      "markupTicks": [6, 8, 11, 16],
+      "minSpreadTicks": 10,
+      "maxSpreadTicks": 500,
+      "skewTicks": 0,
+      "intervalMicros": 25000,
+      "breakoutMilliBps": 200,
+      "breakoutFloorMicros": 5000,
+      "maxVolume": 25000000
+     },
+     "liveRevision": 1797678000000,
+     "quote": [
+      [14999200000, 15000800000],
+      [14998900000, 15001100000],
+      [14998400000, 15001600000],
+      [14997500000, 15002500000]
+     ],
+     "ageMillis": 3,
+     "quotesPerSecond": 40.0,
+     "breakoutsPerSecond": 1.5
+    },
+    {
+     "tier": 4,
+     "config": {
+      "revision": 1797678000000,
+      "enabled": false,
+      "markupTicks": [15, 19, 25, 35],
+      "minSpreadTicks": 25,
+      "maxSpreadTicks": 500,
+      "skewTicks": 0,
+      "intervalMicros": 100000,
+      "breakoutMilliBps": 500,
+      "breakoutFloorMicros": 20000,
+      "maxVolume": 25000000
+     },
+     "liveRevision": 1797678000000,
+     "quote": null,
+     "ageMillis": 3,
+     "quotesPerSecond": 1.0,
+     "breakoutsPerSecond": 0.0
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "symbol": "AUDUSD",
+   "tickUnits": 1000,
+   "market": null,
+   "tiers": [
+    {
+     "tier": 1,
+     "config": {
+      "revision": 1797678000000,
+      "enabled": true,
+      "markupTicks": [0, 1, 2, 4],
+      "minSpreadTicks": 2,
+      "maxSpreadTicks": 500,
+      "skewTicks": 0,
+      "intervalMicros": 5000,
+      "breakoutMilliBps": 50,
+      "breakoutFloorMicros": 1000,
+      "maxVolume": 25000000
+     },
+     "liveRevision": null,
+     "quote": null,
+     "ageMillis": null,
+     "quotesPerSecond": 0.0,
+     "breakoutsPerSecond": 0.0
+    },
+    {
+     "tier": 2,
+     "config": {
+      "revision": 1797678000000,
+      "enabled": true,
+      "markupTicks": [2, 3, 5, 8],
+      "minSpreadTicks": 5,
+      "maxSpreadTicks": 500,
+      "skewTicks": 0,
+      "intervalMicros": 10000,
+      "breakoutMilliBps": 100,
+      "breakoutFloorMicros": 2000,
+      "maxVolume": 25000000
+     },
+     "liveRevision": null,
+     "quote": null,
+     "ageMillis": null,
+     "quotesPerSecond": 0.0,
+     "breakoutsPerSecond": 0.0
+    },
+    {
+     "tier": 3,
+     "config": {
+      "revision": 1797678000000,
+      "enabled": true,
+      "markupTicks": [6, 8, 11, 16],
+      "minSpreadTicks": 10,
+      "maxSpreadTicks": 500,
+      "skewTicks": 0,
+      "intervalMicros": 25000,
+      "breakoutMilliBps": 200,
+      "breakoutFloorMicros": 5000,
+      "maxVolume": 25000000
+     },
+     "liveRevision": null,
+     "quote": null,
+     "ageMillis": null,
+     "quotesPerSecond": 0.0,
+     "breakoutsPerSecond": 0.0
+    },
+    {
+     "tier": 4,
+     "config": {
+      "revision": 1797678000000,
+      "enabled": true,
+      "markupTicks": [15, 19, 25, 35],
+      "minSpreadTicks": 25,
+      "maxSpreadTicks": 500,
+      "skewTicks": 0,
+      "intervalMicros": 100000,
+      "breakoutMilliBps": 500,
+      "breakoutFloorMicros": 20000,
+      "maxVolume": 25000000
+     },
+     "liveRevision": null,
+     "quote": null,
+     "ageMillis": null,
+     "quotesPerSecond": 0.0,
+     "breakoutsPerSecond": 0.0
+    }
+   ]
+  }
+ ]
+}

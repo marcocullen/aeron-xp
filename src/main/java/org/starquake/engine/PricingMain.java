@@ -9,10 +9,13 @@ import org.agrona.concurrent.ShutdownSignalBarrier;
 import org.agrona.concurrent.SystemNanoClock;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.agrona.concurrent.status.CountersManager;
+import org.agrona.concurrent.status.CountersReader;
 import org.starquake.feed.FeedHandlerMain;
 import org.starquake.observe.Observations;
 import org.starquake.observe.ProcessKind;
+import org.starquake.refdata.ClientTier;
 import org.starquake.refdata.LpRegistry;
+import org.starquake.refdata.StandardBands;
 import org.starquake.runtime.LowLatency;
 
 import java.nio.ByteBuffer;
@@ -30,9 +33,11 @@ import java.util.concurrent.TimeUnit;
  * observation channel is the address of the observation service, which need not be running.
  */
 public final class PricingMain {
-    public static final int CLIENT_STREAM_ID = 2101;
+    /** Until prices are made per tier, everyone gets the first tier's stream. */
+    public static final int CLIENT_STREAM_ID = ClientTier.PLATINUM.streamId;
 
-    private static final long[] BANDS = {1_000_000, 5_000_000, 10_000_000, 25_000_000};
+    // Agrona needs 512 bytes of metadata and 128 of values for each.
+    private static final int MAX_COUNTERS = 256;
 
     private PricingMain() {
     }
@@ -51,8 +56,8 @@ public final class PricingMain {
 
         ShardConfig shard = new ShardConfig(instanceId, pairIds);
         CountersManager countersManager = new CountersManager(
-                new UnsafeBuffer(ByteBuffer.allocateDirect(16 * 1024)),
-                new UnsafeBuffer(ByteBuffer.allocateDirect(4 * 1024)));
+                new UnsafeBuffer(ByteBuffer.allocateDirect(MAX_COUNTERS * CountersReader.METADATA_LENGTH)),
+                new UnsafeBuffer(ByteBuffer.allocateDirect(MAX_COUNTERS * CountersReader.COUNTER_LENGTH)));
         PricingCounters counters = new PricingCounters(countersManager);
 
         ShutdownSignalBarrier barrier = new ShutdownSignalBarrier();
@@ -63,8 +68,8 @@ public final class PricingMain {
              Observations observations = Observations.launch(aeron, "engine-" + instanceId, ProcessKind.ENGINE,
                      observationChannel, countersManager);
              AgentRunner runner = new AgentRunner(LowLatency.criticalThreadIdleStrategy(), Throwable::printStackTrace, null,
-                     new PricingAgent(shard, LpRegistry.DEFAULT.maxLpId(), BANDS,
-                             new PricingSteps(new BestPriceAggregator(BANDS.length), new PassThroughPricer(),
+                     new PricingAgent(shard, LpRegistry.DEFAULT.maxLpId(), StandardBands.volumes(),
+                             new PricingSteps(new BestPriceAggregator(StandardBands.COUNT), new PassThroughPricer(),
                                      new AeronQuotePublisher(publication, SystemNanoClock.INSTANCE, counters)),
                              SystemNanoClock.INSTANCE, observations.engine(), counters, subscription));
              // Counters can be read from any thread, so reporting stays off the hot one.

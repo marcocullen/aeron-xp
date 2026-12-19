@@ -8,7 +8,7 @@ import java.util.List;
 public final class LpRegistry {
     public static final int UNKNOWN = -1;
     public static final int CODE_LENGTH = 4;
-    public static final LpRegistry DEFAULT = new LpRegistry(List.of("LPAA", "LPBB", "LPCC"));
+    public static final LpRegistry DEFAULT = new LpRegistry(List.of("LPAA", "LPBB", "LPCC", "LPDD", "LPEE"));
 
     private final Int2IntHashMap ids = new Int2IntHashMap(UNKNOWN);
     private final int maxLpId;

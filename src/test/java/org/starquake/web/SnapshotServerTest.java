@@ -1,5 +1,6 @@
-package org.starquake.observe;
+package org.starquake.web;
 
+import com.sun.net.httpserver.HttpHandler;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,22 +22,25 @@ import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Timeout(20)
-class ObservationHttpServerTest {
+class SnapshotServerTest {
     @TempDir
     private Path files;
 
     private final LatestSnapshot snapshots = new LatestSnapshot();
     private final HttpClient client = HttpClient.newHttpClient();
-    private ObservationHttpServer server;
+    private SnapshotServer server;
 
     @BeforeEach
     void start() throws IOException {
         Files.writeString(files.resolve("index.html"), "<p>dashboard</p>");
-        server = new ObservationHttpServer(0, files, snapshots);
+        server = server(files, SnapshotServer.Access.ANY_PAGE, Map.of());
     }
 
     @AfterEach
@@ -107,13 +111,65 @@ class ObservationHttpServerTest {
     @Test
     void worksWithoutDashboardFiles() throws Exception {
         snapshots.publish("{}");
-        try (ObservationHttpServer bare = new ObservationHttpServer(0, files.resolve("missing"), snapshots)) {
+        try (SnapshotServer bare = server(files.resolve("missing"), SnapshotServer.Access.ANY_PAGE,
+                Map.of())) {
             URI root = URI.create("http://localhost:" + bare.port());
             assertEquals(404, client.send(HttpRequest.newBuilder(root.resolve("/")).build(),
                     BodyHandlers.ofString()).statusCode());
             assertEquals("{}", client.send(HttpRequest.newBuilder(root.resolve("/snapshot")).build(),
                     BodyHandlers.ofString()).body());
         }
+    }
+
+    @Test
+    void canKeepOtherSitesOutAndServeMore() throws Exception {
+        try (SnapshotServer own = server(files, SnapshotServer.Access.OWN_PAGES,
+                Map.of("/more", exchange -> SnapshotServer.reply(exchange, 201, "text/plain", "more")))) {
+            HttpResponse<String> more = client.send(HttpRequest.newBuilder(
+                    URI.create("http://localhost:" + own.port() + "/more")).build(), BodyHandlers.ofString());
+            assertEquals(201, more.statusCode());
+            assertEquals("more", more.body());
+            assertEquals("", header(more, "Access-Control-Allow-Origin"));
+        }
+    }
+
+    @Test
+    void leadsTheRootToItsHomePage() throws Exception {
+        try (SnapshotServer own = server(files, SnapshotServer.Access.OWN_PAGES, Map.of())) {
+            assertTrue(raw(own, "GET / HTTP/1.1\r\nHost: localhost\r\n").startsWith("HTTP/1.1 302"));
+            assertTrue(raw(own, "GET /index.html HTTP/1.1\r\nHost: localhost\r\n").startsWith("HTTP/1.1 200"));
+        }
+    }
+
+    /** Java's own client does not let us set these headers, so this speaks HTTP by hand. */
+    @Test
+    void ownPagesMeansThisHostAndThisOrigin() throws Exception {
+        snapshots.publish("{}");
+        try (SnapshotServer own = server(files, SnapshotServer.Access.OWN_PAGES, Map.of())) {
+            String request = "GET /snapshot HTTP/1.1\r\nHost: ";
+            for (String allowed : List.of("localhost:8081", "127.0.0.1:1", "[::1]:8081",
+                    "localhost:8081\r\nOrigin: http://localhost:8081")) {
+                assertTrue(raw(own, request + allowed + "\r\n").startsWith("HTTP/1.1 200"), allowed);
+            }
+            for (String refused : List.of("evil.example", "localhost.evil.example:8081",
+                    "localhost:8081\r\nOrigin: http://evil.example", "localhost:8081\r\nOrigin: null",
+                    "localhost:8081\r\nOrigin: http://localhost:3000")) {
+                assertTrue(raw(own, request + refused + "\r\n").startsWith("HTTP/1.1 403"), refused);
+            }
+        }
+    }
+
+    private static String raw(SnapshotServer to, String request) throws IOException {
+        try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), to.port())) {
+            socket.getOutputStream().write((request + "Connection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+            return new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private SnapshotServer server(Path staticDir, SnapshotServer.Access access, Map<String, HttpHandler> more)
+            throws IOException {
+        String home = access == SnapshotServer.Access.OWN_PAGES ? "/control/" : "/";
+        return new SnapshotServer(new InetSocketAddress(0), staticDir, snapshots, home, access, more);
     }
 
     private HttpResponse<String> get(String path) throws Exception {

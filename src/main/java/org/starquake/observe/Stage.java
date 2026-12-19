@@ -13,12 +13,14 @@ public enum Stage {
     STORE(11, "engine.store", "Decode and store"),
     DIRTY_WAIT(12, "engine.dirty-wait", "Wait for its turn"),
     AGGREGATE(13, "engine.aggregate", "Aggregate"),
+    /** Only for a price that was held back on purpose: from the first change it was held for until its turn. */
+    THROTTLE_HOLD(16, "engine.throttle-hold", "Held by the throttle"),
     PRICE(14, "engine.price", "Price"),
     CLIENT_PUBLISH(15, "engine.publish", "Publish client quote"),
 
-    /** The newest quote in a price: feed handler receive to client quote sent. */
+    /** The newest quote in a price that was not held: feed handler receive to client quote sent. */
     TICK_TO_QUOTE(20, "total.tick-to-quote", "Tick to quote"),
-    /** The same for the oldest quote waiting to be priced, so it shows what conflation hides. */
+    /** The same for the oldest quote waiting to be priced, held or not, so it shows what conflation hides. */
     QUOTE_AGE(21, "total.oldest-quote", "Oldest quote in the price");
 
     public final int id;

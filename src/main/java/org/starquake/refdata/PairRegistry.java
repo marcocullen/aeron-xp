@@ -11,16 +11,30 @@ import java.util.List;
 public final class PairRegistry {
     public static final int UNKNOWN = -1;
     public static final int SYMBOL_LENGTH = 6;
-    public static final PairRegistry DEFAULT = new PairRegistry(List.of("EURUSD", "GBPUSD", "USDJPY", "AUDUSD"));
+    public static final PairRegistry DEFAULT = new PairRegistry(List.of(
+            "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCHF", "USDCAD", "NZDUSD",
+            "EURGBP", "EURJPY", "EURCHF", "EURAUD", "EURCAD", "EURNZD",
+            "GBPJPY", "GBPCHF", "GBPAUD", "GBPCAD", "GBPNZD",
+            "AUDJPY", "AUDCHF", "AUDCAD", "AUDNZD",
+            "NZDJPY", "NZDCHF", "NZDCAD", "CADJPY", "CADCHF", "CHFJPY"));
+
+    public static final int TICKS_PER_PIP = 10;
+    /** In our price units of 1e-8: a pip is 0.0001, but 0.01 against the yen. */
+    private static final long PIP_UNITS = 10_000;
+    private static final long YEN_PIP_UNITS = 1_000_000;
 
     private final Long2LongHashMap ids = new Long2LongHashMap(UNKNOWN);
-    private final int maxPairId;
+    private final List<String> symbols;
+    private final long[] tickUnits;
 
     public PairRegistry(List<String> symbols) {
+        this.symbols = List.copyOf(symbols);
+        tickUnits = new long[symbols.size() + 1];
         for (int i = 0; i < symbols.size(); i++) {
-            ids.put(key(symbols.get(i)), i + 1);
+            String symbol = symbols.get(i);
+            ids.put(key(symbol), i + 1);
+            tickUnits[i + 1] = (symbol.endsWith("JPY") ? YEN_PIP_UNITS : PIP_UNITS) / TICKS_PER_PIP;
         }
-        maxPairId = symbols.size();
     }
 
     public int pairId(long key) {
@@ -29,7 +43,21 @@ public final class PairRegistry {
 
     /** Every id is between 1 and this, so arrays can be indexed by it. */
     public int maxPairId() {
-        return maxPairId;
+        return symbols.size();
+    }
+
+    /** @param pairId from 1 to {@link #maxPairId} */
+    public String symbol(int pairId) {
+        return symbols.get(pairId - 1);
+    }
+
+    /**
+     * The smallest step of the prices we show for a pair, a tenth of a pip, in units of 1e-8.
+     *
+     * @param pairId from 1 to {@link #maxPairId}
+     */
+    public long tickUnits(int pairId) {
+        return tickUnits[pairId];
     }
 
     /** Appends one byte to a key: start from 0 and add the symbol's bytes in order. */
