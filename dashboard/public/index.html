@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pricing pipeline</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script>
+  // Before the first paint, so that the page never flashes in the wrong theme.
+  document.documentElement.dataset.theme = localStorage.getItem('theme') ?? '';
+</script>
+<script src="vendor/echarts-5.6.0.min.js" defer></script>
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <h1>Pricing pipeline</h1>
+  <span id="status" class="status" role="status"></span>
+  <span class="spacer"></span>
+  <label>Theme
+    <select id="theme">
+      <option value="">System</option>
+      <option value="light">Light</option>
+      <option value="dark">Dark</option>
+    </select>
+  </label>
+</header>
+
+<ul id="problems" aria-live="polite"></ul>
+
+<main>
+  <section class="pipeline" aria-label="Flow through the pipeline">
+    <div class="node" id="node-vendor"></div>
+    <div class="link" id="link-vendor"></div>
+    <div class="node" id="node-feed"></div>
+    <div class="link" id="link-feed"></div>
+    <div class="node" id="node-engine"></div>
+    <div class="link" id="link-clients"></div>
+    <div class="node" id="node-clients"></div>
+  </section>
+
+  <div class="toolbar">
+    <label>Stage <select id="stage"></select></label>
+    <label>Percentiles and histogram over
+      <select id="window">
+        <option value="lastTenSeconds">the last 10 seconds</option>
+        <option value="lastSecond">the last second</option>
+      </select>
+    </label>
+  </div>
+
+  <div class="columns">
+    <section class="card">
+      <h2>Where the time goes</h2>
+      <p class="sub">Each stage, on a log scale. Pick one to see it on the right.</p>
+      <p class="legend" id="stages-legend"></p>
+      <div id="stages-chart" class="chart" role="img" aria-label="Percentiles of each stage. The table below has the same numbers."></div>
+    </section>
+
+    <section class="card">
+      <h2 id="stage-title"></h2>
+      <p class="sub" id="stage-note"></p>
+      <div class="tiles" id="tiles"></div>
+      <h3>Distribution <span id="histogram-note"></span></h3>
+      <div id="histogram" class="chart" role="img" aria-label="Latency histogram of the chosen stage"></div>
+      <h3>History <span>up to 5 minutes, a column a second. Samples in a bucket: <span id="heat-legend"></span></span></h3>
+      <div id="history" class="chart" role="img" aria-label="Latency of the chosen stage over time"></div>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>All the numbers</h2>
+    <p class="sub">A faded value has fewer than 100 samples beyond it, so a single slow tick can move it.
+      The clock moves in steps of about 42 ns: for a stage near or below that, read the mean.</p>
+    <div class="scroll"><table id="numbers"></table></div>
+    <details>
+      <summary>Every counter</summary>
+      <div class="scroll"><table id="counters"></table></div>
+    </details>
+  </section>
+</main>
+</body>
+</html>
