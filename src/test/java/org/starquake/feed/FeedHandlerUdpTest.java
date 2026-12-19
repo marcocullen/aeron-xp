@@ -10,6 +10,7 @@ import org.agrona.concurrent.UnsafeBuffer;
 import org.agrona.concurrent.status.CountersManager;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.starquake.FreePort;
 import org.starquake.codec.DecodeResult;
 import org.starquake.codec.LadderQuote;
 import org.starquake.codec.VendorQuoteCodec;
@@ -26,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /** The simulated vendor to the feed handler over real UDP. */
 @Timeout(10)
 class FeedHandlerUdpTest {
-    private static final String VENDOR_CHANNEL = "aeron:udp?endpoint=localhost:40101";
+    private static final String VENDOR_CHANNEL = "aeron:udp?endpoint=localhost:" + FreePort.udp();
 
     private final CountersManager manager = new CountersManager(
             new UnsafeBuffer(ByteBuffer.allocateDirect(16 * 1024)),
