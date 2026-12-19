@@ -8,7 +8,7 @@ It has grown into a low-latency FX pricing pipeline: 200,000 simulated ticks a s
 ./run.sh      # needs Java 25. Dashboard: http://localhost:8082, control panel: http://localhost:8081/control/
 ```
 
-New here? Open [docs/walkthrough.html](docs/walkthrough.html) in a browser: the idea, one tick followed from end to end, and a running model of the throttle. For the design, see [docs/TOPOLOGY.md](docs/TOPOLOGY.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/GLOSSARY.md](docs/GLOSSARY.md), and for the tiers and the panel [docs/CONTROL.md](docs/CONTROL.md).
+New here? Start with the **[interactive walkthrough](https://marcocullen.github.io/aeron-xp/walkthrough.html)**: the idea, one tick followed from end to end, and a running model of the throttle. From a clone, `docs/walkthrough.html` opens in a browser too, offline. For the design, see [docs/TOPOLOGY.md](docs/TOPOLOGY.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/GLOSSARY.md](docs/GLOSSARY.md), and for the tiers and the panel [docs/CONTROL.md](docs/CONTROL.md).
 
 ## Architecture Overview
 Each Aeron entity runs on a dedicated host with its own Media Driver, with the Archive service mediating communication:
