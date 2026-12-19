@@ -68,6 +68,14 @@ tasks.register('vendorSim', JavaExec) {
     jvmArgs '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED'
 }
 
+tasks.register('feedHandler', JavaExec) {
+    group = 'application'
+    description = 'Runs the feed handler: vendor ticks in, internal quotes out.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'org.starquake.feed.FeedHandlerMain'
+    jvmArgs '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED'
+}
+
 test {
     useJUnitPlatform()
     // Aeron and Agrona reach into JDK internals for off-heap memory access.
