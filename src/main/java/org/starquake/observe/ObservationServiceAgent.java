@@ -5,6 +5,7 @@ import io.aeron.Subscription;
 import org.agrona.concurrent.Agent;
 import org.agrona.concurrent.EpochClock;
 import org.agrona.concurrent.NanoClock;
+import org.starquake.web.LatestSnapshot;
 
 import java.util.concurrent.TimeUnit;
 

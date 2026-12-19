@@ -12,11 +12,13 @@ The design we are building, not only what exists today (see the roadmap). Where 
  PRICING INSTANCE, one thread per shard (PricingAgent)
    decode → shard filter → safety checks
      → conflate     LatestQuotes, DirtyPairs: every quote
-     → take a pair  [throttle here]
+     → take a pair
      → [sanity]     leave out sources far from the others
      → aggregate    Aggregator: only the pair being priced
-     → price        Pricer: the book as it is. Planned: skew, markup per tier, rounding
-     → publish      client quotes
+     → [for each tier]
+          → throttle   send now, or hold
+          → price      skew, markup, rounding
+          → publish    a stream per tier
 ```
 
 Phases in `[brackets]` are planned. A phase is a boundary in the code, not a thread. Each has one reason to change:
@@ -27,6 +29,7 @@ Phases in `[brackets]` are planned. A phase is a boundary in the code, not a thr
 | Conflate | What is the latest from each source? | One source, every tick |
 | Sanity | Is a source far from the others? | All sources of one pair, only when priced |
 | Aggregate | What do the sources say together? | All sources of one pair, only when priced |
+| Throttle | Does this tier hear about it now? | One book's mid, what the tier was last sent, our configuration |
 | Price | What do we show a client? | One book, our configuration |
 
 Everything on the latency path is a plain method call on one thread. A background thread reads counters and does
@@ -141,8 +144,13 @@ In build order. Feature numbers are names, so they do not change when the order 
 | 9 | Runnable engine, client quotes | merged |
 | 14 | Observe the engine | merged |
 | 15 | Observation service and dashboard | merged |
-| 16 | Benchmark and decisions | next |
+| 18 | Tier and control contracts | in review |
+| 19 | Busy market: 28 pairs, 200,000 ticks a second | |
+| 10 | Tiered pricing and throttle | |
+| 20 | Config path and control service | |
+| 21 | Control panel | |
+| 22 | Run it all together | |
 | 7 | Source health and cross-source sanity | |
-| 10 | House configuration and real pricing | |
+| 16 | Benchmark and decisions | low latency mode done |
 | 11 | Snapshots, failover, kill switch | |
 | 12 | Replay | |

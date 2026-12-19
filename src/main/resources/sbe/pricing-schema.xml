@@ -2,7 +2,7 @@
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="org.starquake.sbe"
                    id="1"
-                   version="2"
+                   version="3"
                    byteOrder="littleEndian">
     <types>
         <composite name="messageHeader">
@@ -61,6 +61,11 @@
         <field name="newestReceiveTimeNanos" id="3" type="int64"
                description="feed handler's monotonic clock when it read the newest tick behind this quote"/>
         <field name="pairId" id="4" type="int32"/>
+        <!-- Added in version 3, at the end of the block. -->
+        <field name="configRevision" id="9" type="int64" sinceVersion="3"
+               description="the revision of the configuration this was priced with"/>
+        <field name="tierId" id="10" type="uint8" sinceVersion="3" description="ClientTier.id"/>
+        <field name="sendReason" id="11" type="uint8" sinceVersion="3" description="SendReason.id"/>
         <group name="bands" id="5" dimensionType="groupSizeEncoding">
             <field name="volume" id="6" type="Volume"/>
             <field name="bid" id="7" type="Price"/>

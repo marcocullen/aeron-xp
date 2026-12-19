@@ -45,6 +45,8 @@ class PricingAgentTimesTest {
 
     private final List<List<Long>> stored = new ArrayList<>();
     private final List<List<Long>> prices = new ArrayList<>();
+    /** Since when the last book was due, and when its turn came. */
+    private List<Long> book;
     private final List<Long> newestOnTheWire = new ArrayList<>();
     private QuotePublisher publisher = this::accept;
     private long now;
@@ -72,9 +74,15 @@ class PricingAgentTimesTest {
             }
 
             @Override
-            public void onPriceSent(long newestReceived, long oldestReceived, long dirtySince, long taken,
-                                    long aggregated, long priced, long sent) {
-                prices.add(List.of(newestReceived, oldestReceived, dirtySince, taken, aggregated, priced, sent));
+            public void onBookBuilt(long dueSince, long taken, long aggregated) {
+                book = List.of(dueSince, taken);
+            }
+
+            @Override
+            public void onPriceSent(long newestReceived, long oldestReceived, long heldSince, long started,
+                                    long priced, long sent) {
+                assertEquals(NOT_HELD, heldSince);
+                prices.add(List.of(newestReceived, oldestReceived, book.get(0), book.get(1), started, priced, sent));
             }
         });
     }
@@ -262,8 +270,12 @@ class PricingAgentTimesTest {
         }
 
         @Override
-        public void onPriceSent(long newestReceived, long oldestReceived, long dirtySince, long taken,
-                                long aggregated, long priced, long sentAt) {
+        public void onBookBuilt(long dueSince, long taken, long aggregated) {
+        }
+
+        @Override
+        public void onPriceSent(long newestReceived, long oldestReceived, long heldSince, long started, long priced,
+                                long sentAt) {
             sent++;
         }
     }

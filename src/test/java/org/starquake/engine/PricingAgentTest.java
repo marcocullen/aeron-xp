@@ -219,7 +219,7 @@ class PricingAgentTest {
         send(feedA, quote(3, 1, band(1, 100, 110)));
         offer(feedA, 4);
         send(feedA, quote(1, 0, band(1, 100, 110)));
-        send(feedA, quote(1, 4, band(1, 100, 110)));
+        send(feedA, quote(1, LpRegistry.DEFAULT.maxLpId() + 1, band(1, 100, 110)));
         send(feedA, quote(1, 65_535, band(1, 100, 110)));
         send(feedA, forward);
         send(feedA, quote(1, 1, band(0, 100, 110)));

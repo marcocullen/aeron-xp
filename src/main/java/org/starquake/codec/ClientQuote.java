@@ -15,6 +15,12 @@ public final class ClientQuote {
     /** The feed handler's monotonic clock, when it read the newest tick behind this quote. */
     public long newestReceiveTimeNanos;
     public int pairId;
+    /** {@link org.starquake.refdata.ClientTier#id}. */
+    public int tierId;
+    /** The revision of the configuration it was priced with, so the desk can see when a change has reached clients. */
+    public long configRevision;
+    /** {@link SendReason#id}. */
+    public int sendReason;
 
     public int bandCount;
     public final long[] volumes = new long[MAX_BANDS];

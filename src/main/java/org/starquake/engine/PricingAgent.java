@@ -8,8 +8,10 @@ import org.agrona.concurrent.NanoClock;
 import org.starquake.codec.ClientQuote;
 import org.starquake.codec.DecodeResult;
 import org.starquake.codec.LadderQuote;
+import org.starquake.codec.SendReason;
 import org.starquake.codec.VendorQuoteCodec;
 import org.starquake.observe.EngineObserver;
+import org.starquake.refdata.ClientTier;
 import org.starquake.sbe.InstrumentType;
 
 /**
@@ -62,6 +64,9 @@ public final class PricingAgent implements Agent {
         this.quotes = new LatestQuotes(shard.slotCount(), subscriptions.length, maxLpId, bands);
         this.book = new CompositeBook(bands);
         this.dirty = new DirtyPairs(shard.slotCount());
+        // One price for everyone, until there are tiers.
+        this.clientQuote.tierId = ClientTier.PLATINUM.id;
+        this.clientQuote.sendReason = SendReason.INTERVAL.id;
         this.unpriced = new UnpricedTimes(shard.slotCount());
         this.subscriptions = subscriptions.clone();
         this.handlers = new FragmentHandler[subscriptions.length];
@@ -165,8 +170,10 @@ public final class PricingAgent implements Agent {
             dirty.mark(slot);
             return 0;
         }
-        observer.onPriceSent(unpriced.newestReceived(slot), unpriced.oldestReceived(slot), unpriced.dirtySince(slot),
-                taken, aggregated, priced, clock.nanoTime());
+        long sent = clock.nanoTime();
+        observer.onBookBuilt(unpriced.dirtySince(slot), taken, aggregated);
+        observer.onPriceSent(unpriced.newestReceived(slot), unpriced.oldestReceived(slot), EngineObserver.NOT_HELD,
+                aggregated, priced, sent);
         unpriced.onPriceSent(slot);
         countSent();
         return 1;

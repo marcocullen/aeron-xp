@@ -27,10 +27,12 @@ final class ObservationRing implements FeedObserver, EngineObserver {
     private static final int QUOTE_SENT = 1;
     private static final int QUOTE_STORED = 2;
     private static final int PRICE_SENT = 3;
+    private static final int BOOK_BUILT = 4;
 
     private static final int QUOTE_SENT_LENGTH = 5 * BitUtil.SIZE_OF_LONG;
     private static final int QUOTE_STORED_LENGTH = 3 * BitUtil.SIZE_OF_LONG;
-    private static final int PRICE_SENT_LENGTH = 7 * BitUtil.SIZE_OF_LONG;
+    private static final int PRICE_SENT_LENGTH = 6 * BitUtil.SIZE_OF_LONG;
+    private static final int BOOK_BUILT_LENGTH = 3 * BitUtil.SIZE_OF_LONG;
 
     private final OneToOneRingBuffer ring;
     private final AtomicBuffer buffer;
@@ -76,8 +78,21 @@ final class ObservationRing implements FeedObserver, EngineObserver {
     }
 
     @Override
-    public void onPriceSent(long newestReceived, long oldestReceived, long dirtySince, long taken, long aggregated,
-                            long priced, long sent) {
+    public void onBookBuilt(long dueSince, long taken, long aggregated) {
+        int index = ring.tryClaim(BOOK_BUILT, BOOK_BUILT_LENGTH);
+        if (index < 0) {
+            countLost();
+            return;
+        }
+        buffer.putLong(index, dueSince);
+        buffer.putLong(index + 8, taken);
+        buffer.putLong(index + 16, aggregated);
+        ring.commit(index);
+    }
+
+    @Override
+    public void onPriceSent(long newestReceived, long oldestReceived, long heldSince, long started, long priced,
+                            long sent) {
         int index = ring.tryClaim(PRICE_SENT, PRICE_SENT_LENGTH);
         if (index < 0) {
             countLost();
@@ -85,11 +100,10 @@ final class ObservationRing implements FeedObserver, EngineObserver {
         }
         buffer.putLong(index, newestReceived);
         buffer.putLong(index + 8, oldestReceived);
-        buffer.putLong(index + 16, dirtySince);
-        buffer.putLong(index + 24, taken);
-        buffer.putLong(index + 32, aggregated);
-        buffer.putLong(index + 40, priced);
-        buffer.putLong(index + 48, sent);
+        buffer.putLong(index + 16, heldSince);
+        buffer.putLong(index + 24, started);
+        buffer.putLong(index + 32, priced);
+        buffer.putLong(index + 40, sent);
         ring.commit(index);
     }
 
@@ -127,16 +141,24 @@ final class ObservationRing implements FeedObserver, EngineObserver {
                 recorder.record(Stage.STORE, from.getLong(index + 16) - read);
             }
             case PRICE_SENT -> {
-                long taken = from.getLong(index + 24);
-                long aggregated = from.getLong(index + 32);
-                long priced = from.getLong(index + 40);
-                long sent = from.getLong(index + 48);
-                recorder.record(Stage.DIRTY_WAIT, taken - from.getLong(index + 16));
-                recorder.record(Stage.AGGREGATE, aggregated - taken);
-                recorder.record(Stage.PRICE, priced - aggregated);
+                long heldSince = from.getLong(index + 16);
+                long started = from.getLong(index + 24);
+                long priced = from.getLong(index + 32);
+                long sent = from.getLong(index + 40);
+                recorder.record(Stage.PRICE, priced - started);
                 recorder.record(Stage.CLIENT_PUBLISH, sent - priced);
-                recorder.record(Stage.TICK_TO_QUOTE, sent - from.getLong(index));
+                if (heldSince == NOT_HELD) {
+                    recorder.record(Stage.TICK_TO_QUOTE, sent - from.getLong(index));
+                } else {
+                    // We chose to wait, so this would say nothing about how fast we are.
+                    recorder.record(Stage.THROTTLE_HOLD, started - heldSince);
+                }
                 recorder.record(Stage.QUOTE_AGE, sent - from.getLong(index + 8));
+            }
+            case BOOK_BUILT -> {
+                long taken = from.getLong(index + 8);
+                recorder.record(Stage.DIRTY_WAIT, taken - from.getLong(index));
+                recorder.record(Stage.AGGREGATE, from.getLong(index + 16) - taken);
             }
             default -> throw new IllegalStateException("unknown record type: " + type);
         }

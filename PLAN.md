@@ -5,14 +5,15 @@ Features of the FX pricing engine, one branch and PR each (`feature/NN-name`, ti
 ## Order
 Feature numbers are names, not an order. Done: 0 to 6, 8, 9, 13, 14, 15, 17. Then:
 
-**16 → 7 → 10 → 11 → 12**
+**18 → 19, 10, 20 and 21 side by side → 22 → 7 → rest of 16 → 11 → 12**
 
 | Epic | Features |
 |---|---|
 | Pipeline: a tick becomes a client quote | 0 to 6, 8, 17, 9 |
 | Observation: how long each stage takes, live | 13 to 16 |
 | Trust: never price from a bad source | 7 |
-| House pricing and operations | 10, 11, 12 |
+| Tiers and control: each client tier its own price, set live by the desk | 18, 19, 10, 20, 21, 22 |
+| Operations | 11, 12 |
 
 Until Feature 7, a silent source stays live and a spike reaches the price. That is fine against a simulator, not for real use.
 
@@ -77,14 +78,11 @@ Status: done (GitHub #13)
 - `ClientQuote` message, `ClientTier` enum, pass-through `Pricer`, `PricingMain`.
 - A crossed price is never sent to a client.
 
-## Feature 10: House configuration and real pricing
-Status: pending
-- `PairConfig` (bands, distance from the other sources, expiry and throttle per pair), `PairConfigStore`.
-- Registries loaded, not compiled in, with their version on the wire.
-- `Pricer`: mid → skew → per tier and band markup → round away from mid.
-- Per-pair throttle where the dirty pair is taken, so a suppressed price is never aggregated, with a timer so the last one is still sent.
-- Choose the aggregation: best price, weighted mid, median, LP pools per tier.
-- Tests: table-driven pricing, rounding, throttle.
+## Feature 10: Tiered pricing (`org.starquake.engine`)
+Status: pending, after Feature 18
+- `TierPricer`: mid → skew → markup per tier and band → round away from mid. A pure function, so an RFQ service can use it later.
+- `TierThrottle`, per pair and tier: an interval, a breakout in bps that skips it, a floor under the breakouts, and a timer so the last price is still sent.
+- One book for all tiers, then a publication per tier.
 
 ## Feature 11: Snapshots, failover, kill switch
 Status: pending
@@ -140,7 +138,31 @@ Status: done (GitHub #11)
 - Every channel comes from arguments, our internal one included, so one machine can run several feed handlers.
 - For the shape of the topology, not for latency: on a Mac, containers run in a virtual machine, and the tail percentiles would measure its scheduling.
 
+## Epic: Tiers and control
+Four client tiers, each with its own spread, skew and throttle per pair, changed live by the desk. The contracts are in [docs/CONTROL.md](docs/CONTROL.md).
+
+## Feature 18: Tier and control contracts
+Status: in review
+- `config-schema.xml`, `TierConfig`, `ProductConfigs`, `ClientTier`, `ClientQuote` version 3, 28 pairs and 5 LPs in the registries.
+- `SnapshotServer` in `org.starquake.web`, shared by the observation and the control service.
+
+## Feature 19: Busy market (`org.starquake.vendor`)
+Status: pending
+- 28 pairs at 200,000 ticks a second, crosses that agree, movement by the clock rather than per tick, jumps and bursts.
+
+## Feature 20: Config path (`org.starquake.config`, `org.starquake.control`)
+Status: pending
+- The config thread and the Agrona map in the engine. The control service: HTTP, saved state, audit file, repeats.
+
+## Feature 21: Control panel (`dashboard/public/control`)
+Status: pending
+
+## Feature 22: Run it all together
+Status: pending
+- Wiring, `run.sh` and Docker, tiers on the dashboard, measured with breakouts off and on. Target: about 10,000 client quotes a second from 200,000 ticks, before breakouts.
+
 ## Backlog
+Choose the aggregation (weighted mid, median, LP pools per tier). Registries loaded, not compiled in. A login for the control panel.
 Keep spot and forward books apart, per-shard multicast groups, Linux pinning, RFQ service, remove the old archive demos from the jar and rewrite the README.
 
 ## Notes
@@ -157,6 +179,8 @@ Keep spot and forward books apart, per-shard multicast groups, Linux pinning, RF
 - `ClientQuote` and `ClientTier` were deferred from Feature 1 to Feature 9.
 - The cleanse phase and source health were one feature. Split into Feature 6 and Feature 7: the first judges what a source says, the second notices when it says nothing.
 - Marco reads, reviews and is quizzed; Claude writes the code.
+
+- Throttling moved from where the pair is taken to after aggregation, per tier: a breakout can only be seen in the new mid. Aggregating costs about 90 ns, and is done once for all tiers.
 
 **Schemas and types**
 - Internal: `pricing-schema.xml`, package `org.starquake.sbe`, schema id 1. `VendorQuote` (template 1) is our normalised LP quote: prices `int64` in 1e-8 units, `pairId` int32, `lpId` uint16, levels group count uint8. Version 1 added identity and times; version 0 is rejected. Add fields at the end of the block with `sinceVersion`.

@@ -34,8 +34,8 @@ class ClientQuoteCodecTest {
 
     @Test
     void knowsTheEncodedLengthInAdvance() {
-        // header 8 + fixed fields 28 + group header 3 + 4 bands of 24
-        assertEquals(8 + 28 + 3 + 4 * 24, codec.encode(quote(4), buffer, 0));
+        // header 8 + fixed fields 38 + group header 3 + 4 bands of 24
+        assertEquals(8 + 38 + 3 + 4 * 24, codec.encode(quote(4), buffer, 0));
         assertEquals(codec.encode(quote(4), buffer, 0), ClientQuoteCodec.encodedLength(4));
     }
 
@@ -73,13 +73,13 @@ class ClientQuoteCodecTest {
         assertRejected(DecodeResult.TOO_MANY_LEVELS, buffer.capacity());
     }
 
-    /** The version says when the message was added, so a reader can tell that older senders never had it. */
+    /** The version says which fields the sender knew. */
     @Test
-    void theMessageIsStampedWithTheVersionThatAddedIt() {
+    void theMessageIsStampedWithTheVersionThatLastChangedIt() {
         codec.encode(quote(1), buffer, 0);
 
-        assertEquals(2, ClientQuoteDecoder.SCHEMA_VERSION);
-        assertEquals(2, buffer.getShort(6), "version in the header");
+        assertEquals(3, ClientQuoteDecoder.SCHEMA_VERSION);
+        assertEquals(3, buffer.getShort(6), "version in the header");
     }
 
     @Test
@@ -116,6 +116,9 @@ class ClientQuoteCodecTest {
         quote.sendTimeNanos = -43;
         quote.newestReceiveTimeNanos = -44;
         quote.pairId = 7;
+        quote.tierId = 3;
+        quote.configRevision = Long.MAX_VALUE;
+        quote.sendReason = SendReason.BREAKOUT.id;
         quote.bandCount = bands;
         for (int i = 0; i < bands; i++) {
             quote.volumes[i] = 1_000_000L * (i + 1);
@@ -130,6 +133,9 @@ class ClientQuoteCodecTest {
         assertEquals(expected.sendTimeNanos, actual.sendTimeNanos);
         assertEquals(expected.newestReceiveTimeNanos, actual.newestReceiveTimeNanos);
         assertEquals(expected.pairId, actual.pairId);
+        assertEquals(expected.tierId, actual.tierId);
+        assertEquals(expected.configRevision, actual.configRevision);
+        assertEquals(expected.sendReason, actual.sendReason);
         assertEquals(expected.bandCount, actual.bandCount);
         for (int i = 0; i < expected.bandCount; i++) {
             assertEquals(expected.volumes[i], actual.volumes[i], "volume " + i);

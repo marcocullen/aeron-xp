@@ -1,5 +1,6 @@
-package org.starquake.observe;
+package org.starquake.web;
 
+import com.sun.net.httpserver.HttpHandler;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,22 +22,23 @@ import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @Timeout(20)
-class ObservationHttpServerTest {
+class SnapshotServerTest {
     @TempDir
     private Path files;
 
     private final LatestSnapshot snapshots = new LatestSnapshot();
     private final HttpClient client = HttpClient.newHttpClient();
-    private ObservationHttpServer server;
+    private SnapshotServer server;
 
     @BeforeEach
     void start() throws IOException {
         Files.writeString(files.resolve("index.html"), "<p>dashboard</p>");
-        server = new ObservationHttpServer(0, files, snapshots);
+        server = server(files, SnapshotServer.Access.ANY_PAGE, Map.of());
     }
 
     @AfterEach
@@ -107,13 +109,31 @@ class ObservationHttpServerTest {
     @Test
     void worksWithoutDashboardFiles() throws Exception {
         snapshots.publish("{}");
-        try (ObservationHttpServer bare = new ObservationHttpServer(0, files.resolve("missing"), snapshots)) {
+        try (SnapshotServer bare = server(files.resolve("missing"), SnapshotServer.Access.ANY_PAGE,
+                Map.of())) {
             URI root = URI.create("http://localhost:" + bare.port());
             assertEquals(404, client.send(HttpRequest.newBuilder(root.resolve("/")).build(),
                     BodyHandlers.ofString()).statusCode());
             assertEquals("{}", client.send(HttpRequest.newBuilder(root.resolve("/snapshot")).build(),
                     BodyHandlers.ofString()).body());
         }
+    }
+
+    @Test
+    void canKeepOtherSitesOutAndServeMore() throws Exception {
+        try (SnapshotServer own = server(files, SnapshotServer.Access.OWN_PAGES,
+                Map.of("/more", exchange -> SnapshotServer.reply(exchange, 201, "text/plain", "more")))) {
+            HttpResponse<String> more = client.send(HttpRequest.newBuilder(
+                    URI.create("http://localhost:" + own.port() + "/more")).build(), BodyHandlers.ofString());
+            assertEquals(201, more.statusCode());
+            assertEquals("more", more.body());
+            assertEquals("", header(more, "Access-Control-Allow-Origin"));
+        }
+    }
+
+    private SnapshotServer server(Path staticDir, SnapshotServer.Access access, Map<String, HttpHandler> more)
+            throws IOException {
+        return new SnapshotServer(new InetSocketAddress(0), staticDir, snapshots, access, more);
     }
 
     private HttpResponse<String> get(String path) throws Exception {
