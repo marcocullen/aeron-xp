@@ -1,0 +1,75 @@
+# Observation: the contracts
+
+How the pieces of the Observation epic fit together. Each boundary below is fixed, so the pieces can be built side by side.
+
+```
+ feed handler ─┐ ring → observer thread → histograms ─┐
+               │                                      ├─ Aeron, once a second ─▶ observation service ─ HTTP ─▶ dashboard
+ engine ───────┘ ring → observer thread → histograms ─┘                            merges                     draws
+```
+
+## 1. Critical thread → observer
+
+`FeedObserver` and `EngineObserver`, in `org.starquake.observe`. The critical thread passes plain times and works nothing out.
+The observer subtracts them and records one value for each `Stage`. `NONE` switches observation off.
+
+| Stage | From | To |
+|---|---|---|
+| `VENDOR_HOP` | vendorSent | received |
+| `MAP` | received | mapped |
+| `CLEANSE` | mapped | cleansed |
+| `FEED_PUBLISH` | cleansed | sent |
+| `FEED_TOTAL` | received | sent |
+| `ENGINE_HOP` | feedSent | read |
+| `STORE` | read | stored |
+| `DIRTY_WAIT` | dirtySince | taken |
+| `AGGREGATE` | taken | aggregated |
+| `PRICE` | aggregated | priced |
+| `CLIENT_PUBLISH` | priced | sent |
+| `TICK_TO_QUOTE` | newestReceived | sent |
+| `QUOTE_AGE` | oldestReceived | sent |
+
+## 2. Starting observation in a process
+
+One call in each main, whatever the process:
+
+```java
+try (Observations observations = Observations.launch(aeron, "engine-1", ProcessKind.ENGINE, channel, countersReader)) {
+    ... observations.engine() ...   // or observations.feed()
+}
+```
+
+`countersReader` is the process's own Agrona counters. Every counter is reported by its label, so a new one needs no work.
+
+## 3. Process → observation service
+
+Aeron, stream 3001, to the service's address. Once a second: the histogram of each stage for that second, the counter totals,
+and how many records the ring lost. Both ends belong to `org.starquake.observe`, so the message layout is its own business.
+Nothing waits for the service: if it is not there, the second is dropped.
+
+## 4. Observation service → dashboard
+
+HTTP on port 8080:
+- `GET /events`: server-sent events, one `data:` message a second.
+- `GET /snapshot`: the latest one as plain JSON.
+- `GET /`: static files, if the dashboard wants to be served from here.
+- `Access-Control-Allow-Origin: *`, so a dashboard may also be served from elsewhere.
+
+The message is [`dashboard/sample-snapshot.json`](../dashboard/sample-snapshot.json):
+- All durations are nanoseconds.
+- `stages` is in pipeline order. A stage with no samples has `count` 0, and zeros.
+- `lastSecond`, `lastTenSeconds`: up to `p999` and `max`. `sinceStart` adds `p9999` and `p99999`, which need many samples.
+- `buckets` counts the last second's samples. Bucket `i` holds values up to and including `bucketUpperNanos[i]` and above
+  the bound before it. The last bucket also holds everything above its bound. The bounds never change while running.
+- `counters` are totals since the process started, so a rate is the difference between two messages. One that goes down
+  means a restart.
+- `silentMillis` is the time since the process was last heard. `lostRecords` is since it started, and must be shown when it
+  is not 0: records are lost when it is busiest, which flatters the numbers.
+
+## Addresses
+
+| | Native | Docker |
+|---|---|---|
+| Engine → clients, stream 2101 | `aeron:udp?control=localhost:40004\|control-mode=dynamic` | control `10.77.2.20:40004` |
+| → observation service, stream 3001 | `aeron:udp?endpoint=localhost:40010` | `10.77.2.30:40010` |
+| Dashboard HTTP | `localhost:8080` | published from the service's container |
