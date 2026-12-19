@@ -46,7 +46,7 @@ flowchart TD
 - **What is rejected.** Only what can never be a price: a size or price that is not positive, or a bid above its own ask.
   The check needs nothing but the quote, so it keeps no state and has nothing to configure.
 - **Why a spike is let through.** A bad tick and a real jump look the same from one source. Other sources tell them apart:
-  if one LP moves it is probably wrong, and if they all move it is the market. That check is PR7, after aggregation.
+  if one LP moves it is probably wrong, and if they all move it is the market. That check is Feature 7, just before aggregation.
 - **What we tried first.** A quote had to be within 50 bps of its source's last good mid, or be the third in a row to agree
   on a new price. On a real jump the first LPs to move were withdrawn, leaving only the old price of the slow ones, and
   then no price at all. It also shut out any LP with a wide price in a large size.
@@ -62,22 +62,22 @@ flowchart TD
 |---|---|---|
 | Cleanse in the feed handler, not the engine | Once per tick however many instances, off the pricing thread | It sees one vendor only, so it cannot compare LPs across vendors |
 | Reject withdraws the source | Never prices from a dead quote | One garbled tick removes a good source until its next quote |
-| No spike rule per source | No state, nothing to tune, a real jump is priced at once | Until PR7 a wild but possible price reaches the composite |
+| No spike rule per source | No state, nothing to tune, a real jump is priced at once | Until Feature 7 a wild but possible price reaches the composite |
 | Keep one unsent quote per source | Bounded memory, never sends an old price | Quotes reach the engine out of quote id order after a retry |
 
 ## Known gaps
 
-- A spike reaches the composite until PR7. Even then, two sources that disagree do not say which one is wrong, and a pair
+- A spike reaches the composite until Feature 7. Even then, two sources that disagree do not say which one is wrong, and a pair
   with a single source has nothing to be compared with.
 - A feed that stops sending still leaves its last prices live. So does a gap in the vendor's sequence: we know something
-  was lost, but not for which source. Both are PR7.
+  was lost, but not for which source. Both are Feature 7.
 
 ## Check your understanding
 
 1. A tick has an unknown symbol. Why is no withdrawal published, and does it matter?
 2. EURUSD really jumps 80 pips, and LPs quote one after another. What does the composite show now, and what would it have
    shown with the spike rule we removed?
-3. One LP sends a bid that is far too high. What does `BestPriceAggregator` do with it until PR7? Which would suffer less,
+3. One LP sends a bid that is far too high. What does `BestPriceAggregator` do with it until Feature 7? Which would suffer less,
    a best price or a median?
 4. A withdrawal cannot be sent, and then a good quote from the same source can. What happens to the withdrawal, and why
    is that right?

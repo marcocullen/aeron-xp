@@ -52,7 +52,7 @@ Two traps either way:
 | Vendor's network | `VendorSimMain`, its own process and Media Driver, UDP to `localhost:40001` |
 | Feed handler host | A process of its own, `FeedHandlerMain` (`./gradlew feedHandler`) |
 | Multicast | Aeron multi-destination cast over UDP (macOS multicast on loopback is awkward) |
-| Pricing boxes | Separate processes, one shard each (PR12) |
+| Pricing boxes | Separate processes, one shard each (Feature 12) |
 
 ## Inside a pricing instance
 

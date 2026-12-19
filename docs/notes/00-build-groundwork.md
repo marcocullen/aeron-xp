@@ -17,7 +17,7 @@ to read, so both sides decide for themselves how to wait.
 
 **`--add-opens java.base/sun.nio.ch=ALL-UNNAMED`** lets Aeron and Agrona reach JDK internals they use for performance.
 
-**Version pinning.** Aeron 1.46.7 requires Agrona 1.x. Recent `sbe-tool` releases require Agrona 2.x, so PR1 should use
+**Version pinning.** Aeron 1.46.7 requires Agrona 1.x. Recent `sbe-tool` releases require Agrona 2.x, so Feature 1 should use
 `sbe-tool` 1.33.2 unless we upgrade Aeron too.
 
 ## Known and left alone
