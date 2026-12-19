@@ -136,6 +136,7 @@ In build order. Feature numbers are names, so they do not change when the order 
 | 5 | Single-threaded engine, conflation before combining | merged |
 | 6 | Cleanse phase in the feed handler, withdrawals | merged |
 | 8 | Identity and time on the wire | next |
+| 17 | Topology in Docker | |
 | 13 | Observation core, on the feed handler | |
 | 9 | Runnable engine, client quotes | |
 | 14 | Observe the engine | |
