@@ -30,6 +30,7 @@ import java.util.function.Consumer;
 import java.util.stream.LongStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Timeout(60)
@@ -144,6 +145,32 @@ class VendorSimAgentTest {
     }
 
     @Test
+    void everyTickCarriesTheTimeItWasSentAlsoAfterAStall() {
+        List<Tick> ticks = new ArrayList<>();
+        try (Feed feed = new Feed(RATE)) {
+            for (long pause : new long[]{0, TimeUnit.SECONDS.toNanos(5), 0}) {
+                now += pause;
+                ticks.clear();
+                feed.nextMilli(ticks::add);
+
+                assertFalse(ticks.isEmpty());
+                ticks.forEach(tick -> assertEquals(now, tick.sentAt()));
+            }
+        }
+    }
+
+    @Test
+    void theExponentPutsThePointInTheRightPlace() {
+        Map<String, Tick> latest = latestBySource(ticksOf(RATE, 50));
+
+        for (String lp : SimMarket.LP_CODES) {
+            assertEquals(1.085, latest.get("EURUSD" + lp).price(), 0.01);
+            assertEquals(150.0, latest.get("USDJPY" + lp).price(), 1);
+            assertEquals(162.75, latest.get("EURJPY" + lp).price(), 1);
+        }
+    }
+
+    @Test
     void sendsOneTickPerDutyCycleAndNoFasterThanTheRate() {
         VendorSimAgent agent = agent(aeron.addPublication("aeron:ipc", 2), 1_000);
         assertEquals(0, agent.doWork(), "nothing is due yet");
@@ -170,11 +197,11 @@ class VendorSimAgentTest {
             }
             now += 20 * MILLI;
             runUntilIdle(agent);
+            assertEquals(20, sent.get());
             List<Tick> received = new ArrayList<>();
             poll(subscription, 20, received::add);
 
             assertEquals(20, received.getFirst().sequence());
-            assertEquals(20, sent.get());
         }
     }
 
@@ -195,7 +222,6 @@ class VendorSimAgentTest {
 
             long ticks = sent.get() - sentBefore;
             assertEquals(RATE, ticks, 1);
-            assertEquals(0, dropped.get());
             assertTrue(allocated < ticks, "allocated " + allocated + " bytes");
         }
     }
@@ -203,7 +229,7 @@ class VendorSimAgentTest {
     private void runAndDiscard(VendorSimAgent agent, Subscription subscription, int millis) {
         for (int i = 0; i < millis; i++) {
             now += MILLI;
-            for (int left = runUntilIdle(agent); left > 0; ) {
+            for (int left = runWithoutDrops(agent); left > 0; ) {
                 left -= subscription.poll((buffer, offset, length, header) -> { }, 100);
             }
         }
@@ -214,6 +240,13 @@ class VendorSimAgentTest {
         while (agent.doWork() > 0) {
             ticks++;
         }
+        return ticks;
+    }
+
+    /** For whoever goes on to wait for the ticks: one that was dropped would never come. */
+    private int runWithoutDrops(VendorSimAgent agent) {
+        int ticks = runUntilIdle(agent);
+        assertEquals(0, dropped.get(), "ticks dropped");
         return ticks;
     }
 
@@ -247,14 +280,19 @@ class VendorSimAgentTest {
                 long sentAt = tick.sendTimeNanos();
                 String symbol = tick.symbol();
                 String lp = tick.lpCode();
+                int exponent = tick.exponent();
                 VendorTickDecoder.BandsDecoder band = tick.bands().next();
-                onTick.accept(new Tick(sequence, sentAt, symbol, lp, band.bidMantissa(), band.askMantissa()));
+                onTick.accept(new Tick(sequence, sentAt, symbol, lp, exponent, band.bidMantissa(),
+                        band.askMantissa()));
             }, 100);
         }
     }
 
     /** The smallest band only. */
-    private record Tick(long sequence, long sentAt, String symbol, String lp, long bid, long ask) {
+    private record Tick(long sequence, long sentAt, String symbol, String lp, int exponent, long bid, long ask) {
+        double price() {
+            return bid * Math.pow(10, exponent);
+        }
     }
 
     /** An agent and its one listener. */
@@ -272,7 +310,7 @@ class VendorSimAgentTest {
 
         void nextMilli(Consumer<Tick> onTick) {
             now += MILLI;
-            poll(subscription, runUntilIdle(agent), onTick);
+            poll(subscription, runWithoutDrops(agent), onTick);
         }
 
         @Override

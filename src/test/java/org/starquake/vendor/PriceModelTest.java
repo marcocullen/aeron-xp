@@ -110,7 +110,7 @@ class PriceModelTest {
 
     @Test
     void lpsDifferButStayWithinHalfTheTightestSpread() {
-        long[] first = lpMids(model);
+        long[] first = offsets(model);
         for (int second = 0; second < 600; second++) {
             model.advanceTo(second * SECOND);
             for (int pair = 0; pair < SimMarket.PAIRS.size(); pair++) {
@@ -124,7 +124,24 @@ class PriceModelTest {
                 assertTrue(seen.size() > 1, "all LPs agree on " + SimMarket.PAIRS.get(pair));
             }
         }
-        assertFalse(Arrays.equals(first, lpMids(model)));
+        assertFalse(Arrays.equals(first, offsets(model)), "the offsets never change");
+    }
+
+    @Test
+    void everyLpHasASpreadOfItsOwnAndTheTightestDiffersByPair() {
+        Set<Integer> tightest = new HashSet<>();
+        for (int pair = 0; pair < SimMarket.PAIRS.size(); pair++) {
+            long stated = SimMarket.PAIRS.get(pair).halfSpread() * PriceModel.UNITS_PER_TICK;
+            Set<Long> spreads = new HashSet<>();
+            for (int lp = 0; lp < SimMarket.LP_CODES.size(); lp++) {
+                spreads.add(model.halfSpread(pair, lp));
+                if (model.halfSpread(pair, lp) == stated) {
+                    tightest.add(lp);
+                }
+            }
+            assertEquals(SimMarket.LP_CODES.size(), spreads.size());
+        }
+        assertEquals(SimMarket.LP_CODES.size(), tightest.size());
     }
 
     /** Values are kept between half and double their opening, so these are the largest products there can be. */
@@ -147,6 +164,14 @@ class PriceModelTest {
             mids[source] = model.mid(SimMarket.pairIndex(source), SimMarket.lpIndex(source));
         }
         return mids;
+    }
+
+    private static long[] offsets(PriceModel model) {
+        long[] offsets = lpMids(model);
+        for (int source = 0; source < offsets.length; source++) {
+            offsets[source] -= model.mid(SimMarket.pairIndex(source));
+        }
+        return offsets;
     }
 
     private static PriceModel model(long seed) {
