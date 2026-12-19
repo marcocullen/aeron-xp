@@ -68,9 +68,10 @@ services:
 
   vendor-a:
     <<: *host
-    command: [ "java", "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED", "-cp", "/app/application.jar",
-               "org.starquake.vendor.VendorSimMain",
-               "${TICKS_PER_SECOND:-1000}", "aeron:udp?endpoint=10.77.1.10:40001" ]
+    # Last, and a little later. A price that waits for the client to connect counts as a huge latency.
+    command: [ "sh", "-c", "sleep 5; exec java --add-opens java.base/sun.nio.ch=ALL-UNNAMED -cp /app/application.jar
+               org.starquake.vendor.VendorSimMain
+               ${TICKS_PER_SECOND:-1000} 'aeron:udp?endpoint=10.77.1.10:40001'" ]
     networks:
       vendor-net:
         ipv4_address: 10.77.1.100
