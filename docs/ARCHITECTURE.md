@@ -15,7 +15,7 @@ The design we are building, not only what exists today (see the roadmap). Where 
      → take a pair
      → [sanity]     leave out sources far from the others
      → aggregate    Aggregator: only the pair being priced
-     → [for each tier]
+     → for each tier
           → throttle   send now, or hold
           → price      skew, markup, rounding
           → publish    a stream per tier
@@ -144,12 +144,12 @@ In build order. Feature numbers are names, so they do not change when the order 
 | 9 | Runnable engine, client quotes | merged |
 | 14 | Observe the engine | merged |
 | 15 | Observation service and dashboard | merged |
-| 18 | Tier and control contracts | in review |
-| 19 | Busy market: 28 pairs, 200,000 ticks a second | |
-| 10 | Tiered pricing and throttle | |
-| 20 | Config path and control service | |
-| 21 | Control panel | |
-| 22 | Run it all together | |
+| 18 | Tier and control contracts | merged |
+| 19 | Busy market: 28 pairs, 200,000 ticks a second | merged |
+| 10 | Tiered pricing and throttle | merged |
+| 20 | Config path and control service | merged |
+| 21 | Control panel | merged |
+| 22 | Run it all together | merged |
 | 7 | Source health and cross-source sanity | |
 | 16 | Benchmark and decisions | low latency mode done |
 | 11 | Snapshots, failover, kill switch | |

@@ -3,9 +3,9 @@
 Features of the FX pricing engine, one branch and PR each (`feature/NN-name`, titled "Feature N: ..."). **"Feature N" is always our own number.** GitHub numbers its PRs separately, so those are written "GitHub #N". Features 0 to 6 were built on `slice/NN-name` branches, with PRs titled "PRn". Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/TOPOLOGY.md](docs/TOPOLOGY.md).
 
 ## Order
-Feature numbers are names, not an order. Done: 0 to 6, 8, 9, 13, 14, 15, 17. Then:
+Feature numbers are names, not an order. Done: 0 to 6, 8 to 10, 13 to 15, 17 to 22. Then:
 
-**18 → 19, 10, 20 and 21 side by side → 22 → 7 → rest of 16 → 11 → 12**
+**rest of 16, on Linux → 7 → 11 → 12**
 
 | Epic | Features |
 |---|---|
@@ -58,7 +58,7 @@ Status: done (GitHub #7)
 - The engine's `Cleanser` stub is gone. `CompositeBook.NO_SOURCE` marks a price that is missing or blended.
 
 ## Feature 7: Source health and cross-source sanity
-Status: pending, after Feature 16
+Status: pending
 - Feed handler: a sequence gap or reset, a new Aeron session or a lost vendor image withdraws every live source of that feed. We cannot tell which source a gap hit. The withdrawals go through `UnsentQuotes`, so the resend limit paces them and a newer quote replaces its own.
 - Engine, expiry: arrival time per source in `LatestQuotes`, from an injected `NanoClock` read once per cycle. After polling, each cycle checks one pair for expired sources. The limit is per pair, in `SourceLimits`.
 - Engine, dead feed: a lost image or a new session takes down all the feed's sources. Checked on the pricing thread, not in Aeron's callback.
@@ -79,7 +79,7 @@ Status: done (GitHub #13)
 - A crossed price is never sent to a client.
 
 ## Feature 10: Tiered pricing (`org.starquake.engine`)
-Status: pending, after Feature 18
+Status: done (GitHub #22)
 - `TierPricer`: mid → skew → markup per tier and band → round away from mid. A pure function, so an RFQ service can use it later.
 - `TierThrottle`, per pair and tier: an interval, a breakout in bps that skips it, a floor under the breakouts, and a timer so the last price is still sent.
 - One book for all tiers, then a publication per tier.
@@ -123,8 +123,9 @@ Status: done (GitHub #14, #15)
 - The dashboard is static files in `dashboard/public`, drawn with ECharts. `node dashboard/mock-server.mjs` feeds it made-up data and faults.
 
 ## Feature 16: Benchmark and decisions
-Status: next
+Status: next, on a Linux machine
 - Done: `LOW_LATENCY=1`, for `run.sh` and Docker, off by default. One spinning driver thread and one spinning critical thread in each process, so 6 in all. See [notes/16](docs/notes/16-low-latency-mode.md) and [notes/24](docs/notes/24-six-spinning-threads.md).
+- Open: on a Mac the low latency mode is slower than the default, and the cause is not known (notes/24). Measure it on Linux first.
 - Thread placement: 6 spinning threads want 6 cores. Pinning, hyper-threading, one driver shared by several processes.
 - The vendor on another machine, over a real network. `VENDOR_HOP` compares the clocks of two machines, so it needs time of day from synchronised clocks, or half a round trip.
 - Steady and burst load, with busy-spin threads. Timed from when a tick should have been sent, so that a stall is not hidden. macOS numbers indicative only.
@@ -142,26 +143,27 @@ Status: done (GitHub #11)
 Four client tiers, each with its own spread, skew and throttle per pair, changed live by the desk. The contracts are in [docs/CONTROL.md](docs/CONTROL.md).
 
 ## Feature 18: Tier and control contracts
-Status: in review
+Status: done (GitHub #19)
 - `config-schema.xml`, `TierConfig`, `ProductConfigs`, `ClientTier`, `ClientQuote` version 3, 28 pairs and 5 LPs in the registries.
 - `SnapshotServer` in `org.starquake.web`, shared by the observation and the control service.
 
 ## Feature 19: Busy market (`org.starquake.vendor`)
-Status: pending
+Status: done (GitHub #20)
 - 28 pairs at 200,000 ticks a second, crosses that agree, movement by the clock rather than per tick, jumps and bursts.
 
 ## Feature 20: Config path (`org.starquake.config`, `org.starquake.control`)
-Status: pending
+Status: done (GitHub #21)
 - The config thread and the Agrona map in the engine. The control service: HTTP, saved state, audit file, repeats.
 
 ## Feature 21: Control panel (`dashboard/public/control`)
-Status: pending
+Status: done (GitHub #23)
 
 ## Feature 22: Run it all together
-Status: pending
-- Wiring, `run.sh` and Docker, tiers on the dashboard, measured with breakouts off and on. Target: about 10,000 client quotes a second from 200,000 ticks, before breakouts.
+Status: done (GitHub #28)
+- Wiring, `run.sh` and Docker, tiers on the dashboard, measured with breakouts off and on. From 200,000 ticks a second: 9,797 client quotes a second with breakouts off, 10,624 with them on. See [notes/22](docs/notes/22-tiers-end-to-end.md).
 
 ## Backlog
+Before a second feed handler joins one subscription: tell feeds apart by the `feedId` in the message. Today they would replace each other's prices ([review C1](docs/reviews/2026-12-19-tier-1-review.md)).
 Choose the aggregation (weighted mid, median, LP pools per tier). Registries loaded, not compiled in. A login for the control panel.
 Keep spot and forward books apart, per-shard multicast groups, Linux pinning, RFQ service, remove the old archive demos from the jar and rewrite the README.
 
