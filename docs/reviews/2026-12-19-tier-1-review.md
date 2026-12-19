@@ -1,6 +1,22 @@
 # Tier-1 review of 2026-12-19
 
-An external-style review of the price path and of [docs/walkthrough.html](../walkthrough.html), performed by a
+> **A dated record, not a description of `main` today.** It was written against `2aaf1e0`, before tiered pricing (#22) and
+> the control panel (#23). It was checked again after those merged. Where this table and the text below disagree, the
+> table is right.
+>
+> | Finding | After #22 and #23 |
+> |---|---|
+> | A1 to A7, B1, B2, E | About `walkthrough.html`, which is not kept: it went out of date within a day. The 160 bytes of A1 are tested |
+> | A3 no config revision | Closed by #22: every client quote carries the revision it was priced with |
+> | C1 feed identity | Open. It cannot happen with one feed handler, which is all we run. **Fix before adding a second on the same subscription.** Pinned by `PricingAgentTest.knownDefectTwoFeedsOnOneSubscriptionReplaceEachOther` |
+> | C2 vendor session | Open: the session is not kept with a price, as note 08 already says. The "older quote overwrites" half is **not** a defect: a restarted feed handler numbers from 1 again, and refusing lower numbers would drop live prices. Any such check must include the session |
+> | C3 no quote expiry | Open, and the most serious. Feature 7 |
+> | C4 clocks of two machines | Partly wrong: the Docker topology runs on one machine. It matters once the processes run on several |
+> | C5, C6, C8, C10 | Open, minor |
+> | C7 no kill switch | Partly closed: the control panel can pull a tier, a pair or everything. Limits are Feature 11 |
+> | C9 too-small quote | No empty quote is sent any more, only one wasted aggregation. Marking the pair is needed: the quote may replace a price that is now gone |
+
+An external-style review of the price path and of `docs/walkthrough.html` (not kept), performed by a
 subagent in the persona of a senior algo engineer from a tier-1 bank with an electronic FX desk background. Every
 finding below was re-checked against the code on `main` @ `2aaf1e0` before being recorded; line numbers are given
 where they were verified in this session, otherwise the class and method are named.
@@ -110,16 +126,10 @@ commit-pinned code links; the variant tabs; the "where the docs disagree with th
 3. **Quote expiry / staleness (C3, Feature 7) before any production use.** Until it is closed the design verdict is
    "not shippable to a quoting desk", whatever the benchmarks say.
 
-## What this record changes
+## Tests kept
 
-- `docs/walkthrough.html`: A1–A7, B1, B2 fixed; Control-start caveat and the C1 known-gap added; glossary extended
-  with the FX domain words; footer points at the tests and this record.
-- Tests added, all passing on current `main` code, each naming the finding it proves:
-  - `VendorQuoteCodecTest.aFourBandQuoteIsOneHundredAndSixtyBytesOnTheWire` (A1)
-  - `PricingAgentTest.everyQuoteCarriesThePlaceholderRevisionUntilThereAreTiers` (A3)
-  - `LatestQuotesTest.aDifferentFeedIdOnTheSameSubscriptionIsTheSameSource` (C1)
-  - `LatestQuotesTest.theSameFeedIdOnTwoSubscriptionsStaysTwoSources` (C1)
-  - `LatestQuotesTest.anOlderQuoteOverwritesANewerOneWithoutAWord` (C2)
-  - `PricingAgentTest.aQuoteTooSmallForEveryBandStillPricesAnEmptyBook` (C9)
-- No production code is changed. The characterization tests pass on today's behaviour by design: they document the
-  findings, and should be inverted or removed when the underlying issue is fixed.
+- `VendorQuoteCodecTest.aFourBandQuoteIsOneHundredAndSixtyBytesOnTheWire` (A1)
+- `PricingAgentTest.knownDefectTwoFeedsOnOneSubscriptionReplaceEachOther` (C1): change it when the defect is fixed
+- `LatestQuotesTest.takesAQuoteWithALowerSequenceThanTheLast` (C2): behaviour to keep
+
+The tests named in the findings above were replaced by these, or dropped because the behaviour changed.

@@ -1,6 +1,7 @@
 package org.starquake.engine;
 
 import java.util.Arrays;
+import java.util.stream.IntStream;
 
 /**
  * The pairs one pricing instance owns. Each gets a dense slot index, so per-pair state lives in plain arrays. Read only
@@ -35,6 +36,26 @@ public final class ShardConfig {
             }
             slotByPairId[pairIds[slot]] = slot;
         }
+    }
+
+    /** @param pairIds a list that may hold ranges, such as {@code 1-28} or {@code 1,2,5-9} */
+    public static ShardConfig parse(int instanceId, String pairIds) {
+        return new ShardConfig(instanceId,
+                Arrays.stream(pairIds.split(",", -1)).flatMapToInt(ShardConfig::range).toArray());
+    }
+
+    private static IntStream range(String text) {
+        String[] ends = text.split("-", -1);
+        try {
+            int first = Integer.parseInt(ends[0]);
+            int last = Integer.parseInt(ends[ends.length - 1]);
+            if (ends.length <= 2 && first <= last) {
+                return IntStream.rangeClosed(first, last);
+            }
+        } catch (NumberFormatException e) {
+            // Reported below, like every other mistake.
+        }
+        throw new IllegalArgumentException("not a pair id or a range of them: '" + text + "'");
     }
 
     /** @return the pair's slot, or {@link #NOT_OWNED}. Safe for any value off the wire. */

@@ -2,6 +2,7 @@ package org.starquake.engine;
 
 import org.agrona.concurrent.status.AtomicCounter;
 import org.agrona.concurrent.status.CountersManager;
+import org.starquake.refdata.ClientTier;
 
 /**
  * What happened to the quotes that reached a pricing instance, and to the books built from them. Only the pricing thread
@@ -25,21 +26,28 @@ public final class PricingCounters {
     /** Live prices removed, by a quote with no levels or by one we rejected. */
     public final AtomicCounter withdrawn;
 
-    /** Books whose client quote was sent. */
+    /** Client quotes sent, to all tiers together. */
     public final AtomicCounter booksTaken;
-    /** Books whose client quote was not, so the pair was priced again later. Counts every attempt. */
+    /** Client quotes refused, for all tiers together. Counts every attempt. */
     public final AtomicCounter booksRefused;
 
     // Why a client quote was refused.
     public final AtomicCounter clientNotConnected;
     public final AtomicCounter clientBackPressured;
 
-    // Bands of the books taken that were no good to a client. Refused attempts are not counted: with no client there are
-    // thousands a second.
+    // Bands that were no good to any client, once per book, however many tiers it was priced for. Only for a book that
+    // at least one tier was sent: with no client there are thousands a second.
     public final AtomicCounter bandsMissing;
     public final AtomicCounter bandsCrossed;
     /** Client quotes sent with no band at all, which tell the client to stop. */
     public final AtomicCounter emptyQuotes;
+
+    // By tier id.
+    public final AtomicCounter[] sent = new AtomicCounter[ClientTier.COUNT];
+    /** A changed book that was not sent, because the tier's interval was not over. */
+    public final AtomicCounter[] held = new AtomicCounter[ClientTier.COUNT];
+    /** Sent before the interval was over, because the mid had moved far enough. Also counted as sent. */
+    public final AtomicCounter[] breakouts = new AtomicCounter[ClientTier.COUNT];
 
     public PricingCounters(CountersManager counters) {
         received = counters.newCounter("received");
@@ -59,11 +67,16 @@ public final class PricingCounters {
         bandsMissing = counters.newCounter("bandsMissing");
         bandsCrossed = counters.newCounter("bandsCrossed");
         emptyQuotes = counters.newCounter("emptyQuotes");
+        for (ClientTier tier : ClientTier.values()) {
+            sent[tier.id] = counters.newCounter("sent" + tier.label);
+            held[tier.id] = counters.newCounter("held" + tier.label);
+            breakouts[tier.id] = counters.newCounter("breakouts" + tier.label);
+        }
     }
 
     @Override
     public String toString() {
-        return "received=" + received.get() + " malformed=" + malformed.get()
+        StringBuilder text = new StringBuilder("received=" + received.get() + " malformed=" + malformed.get()
                 + " notOwned=" + notOwned.get() + " unknownLp=" + unknownLp.get()
                 + " notSpot=" + notSpot.get() + " badLevel=" + badLevel.get()
                 + " accepted=" + accepted.get()
@@ -73,6 +86,13 @@ public final class PricingCounters {
                 + " clientNotConnected=" + clientNotConnected.get()
                 + " clientBackPressured=" + clientBackPressured.get()
                 + " bandsMissing=" + bandsMissing.get() + " bandsCrossed=" + bandsCrossed.get()
-                + " emptyQuotes=" + emptyQuotes.get();
+                + " emptyQuotes=" + emptyQuotes.get());
+        for (ClientTier tier : ClientTier.values()) {
+            text.append(" | ").append(tier.label)
+                    .append(" sent=").append(sent[tier.id].get())
+                    .append(" held=").append(held[tier.id].get())
+                    .append(" breakouts=").append(breakouts[tier.id].get());
+        }
+        return text.toString();
     }
 }
