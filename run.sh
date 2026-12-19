@@ -58,6 +58,16 @@ start() {
     pids+=($!)
 }
 
+# If one process dies, say so and stop the rest, rather than show half a pipeline.
+check_alive() {
+    for pid in "${pids[@]}"; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            echo "A process has stopped. See $logs." >&2
+            exit 1
+        fi
+    done
+}
+
 # The vendor last: prices that wait for a client to arrive would show up as huge latencies.
 start observation org.starquake.observe.ObservationServiceMain "$observation" "$dashboard_port" dashboard/public
 start control org.starquake.control.ControlMain "aeron:udp?control=localhost:40020|$stream" "$house" \
@@ -70,6 +80,8 @@ start engine org.starquake.engine.PricingMain 1 "aeron:udp?control=localhost:400
 start feed-handler org.starquake.feed.FeedHandlerMain 1 'aeron:udp?endpoint=localhost:40001' 1001 \
     "aeron:udp?control=localhost:40002|$stream" "$observation"
 sleep 3
+# Another pipeline holds the UDP ports, whatever our web ports are. Find out before our vendor sends it ticks.
+check_alive
 start vendor org.starquake.vendor.VendorSimMain "$ticks"
 
 echo "Dashboard:     $dashboard"
@@ -79,12 +91,6 @@ if [[ -z ${NO_OPEN:-} ]] && command -v open >/dev/null; then
     open "$dashboard" "$panel"
 fi
 
-# If one process dies, say so and stop the rest, rather than show half a pipeline.
 while sleep 1; do
-    for pid in "${pids[@]}"; do
-        if ! kill -0 "$pid" 2>/dev/null; then
-            echo "A process has stopped. See $logs." >&2
-            exit 1
-        fi
-    done
+    check_alive
 done
