@@ -12,8 +12,13 @@ export class Stream {
     #source = null;
     #openedAt = 0;
 
-    constructor(url, onMessage, onState) {
+    /**
+     * @param onMessage   may return false for a message it has had already
+     * @param quietMillis how long without a message before we call it stalled. Several times what is normal
+     */
+    constructor(url, onMessage, onState, quietMillis = QUIET_MILLIS) {
         this.url = url;
+        this.quietMillis = quietMillis;
         this.onMessage = onMessage;
         this.onState = onState;
         this.#open();
@@ -33,9 +38,11 @@ export class Stream {
                 console.error('Unreadable message', error);
                 return;
             }
-            this.lastMessageAt = Date.now();
-            this.state = 'live';
-            this.onMessage(message);
+            // One that says nothing new, or that nobody could read, is no sign of life.
+            if (this.onMessage(message) !== false) {
+                this.lastMessageAt = Date.now();
+                this.state = 'live';
+            }
         };
         source.onerror = () => {
             this.state = this.lastMessageAt === null ? 'connecting' : 'disconnected';
@@ -46,7 +53,7 @@ export class Stream {
     #check() {
         const now = Date.now();
         const quietFor = now - Math.max(this.lastMessageAt ?? 0, this.#openedAt);
-        if (this.state === 'live' && quietFor > QUIET_MILLIS) {
+        if (this.state === 'live' && quietFor > this.quietMillis) {
             this.state = 'stalled';
         }
         const closed = this.#source.readyState === EventSource.CLOSED && now - this.#openedAt > RETRY_MILLIS;

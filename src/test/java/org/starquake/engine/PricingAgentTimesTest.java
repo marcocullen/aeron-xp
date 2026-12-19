@@ -16,26 +16,35 @@ import org.junit.jupiter.api.Timeout;
 import org.starquake.codec.ClientQuote;
 import org.starquake.codec.LadderQuote;
 import org.starquake.codec.VendorQuoteCodec;
+import org.starquake.config.TierConfig;
 import org.starquake.observe.EngineObserver;
+import org.starquake.refdata.ClientTier;
+import org.starquake.refdata.PairRegistry;
 
 import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.starquake.engine.Quotes.band;
 import static org.starquake.engine.Quotes.quote;
+import static org.starquake.observe.EngineObserver.NOT_HELD;
+import static org.starquake.refdata.ClientTier.GOLD;
+import static org.starquake.refdata.ClientTier.PLATINUM;
 
 /**
  * What the observer is told. The clock moves on by one at every read, so each time below also says how often the clock
- * was read before it: twice per quote stored, four times per price.
+ * was read before it: twice per quote stored, once to see whether a release is due, twice per book and twice per price.
  */
 @Timeout(20)
 class PricingAgentTimesTest {
     private static final long[] BANDS = {1, 5};
+    private static final long TICK = 1_000;
+    /** Each test starts here, well after the first prices were sent. */
+    private static final long START = 1_000_000;
 
     private final UnsafeBuffer buffer = new UnsafeBuffer(ByteBuffer.allocateDirect(1024));
     private final VendorQuoteCodec codec = new VendorQuoteCodec();
@@ -45,10 +54,12 @@ class PricingAgentTimesTest {
 
     private final List<List<Long>> stored = new ArrayList<>();
     private final List<List<Long>> prices = new ArrayList<>();
-    /** Since when the last book was due, and when its turn came. */
-    private List<Long> book;
+    /** For each book, since when it was due and when its turn came. */
+    private final List<List<Long>> books = new ArrayList<>();
     private final List<Long> newestOnTheWire = new ArrayList<>();
+    private final FakeConfigs configs = new FakeConfigs();
     private QuotePublisher publisher = this::accept;
+    private long publishedAt;
     private long now;
 
     private MediaDriver driver;
@@ -67,7 +78,7 @@ class PricingAgentTimesTest {
         in = aeron.addSubscription("aeron:ipc", 1);
         feed = aeron.addPublication("aeron:ipc", 1);
         awaitConnected(feed, in);
-        agent = agent(quote -> publisher.publish(quote), new EngineObserver() {
+        agent = agent(Collections.nCopies(ClientTier.COUNT, quote -> publisher.publish(quote)), new EngineObserver() {
             @Override
             public void onQuoteStored(long feedSent, long read, long storedAt) {
                 stored.add(List.of(feedSent, read, storedAt));
@@ -75,16 +86,21 @@ class PricingAgentTimesTest {
 
             @Override
             public void onBookBuilt(long dueSince, long taken, long aggregated) {
-                book = List.of(dueSince, taken);
+                books.add(List.of(dueSince, taken, aggregated));
             }
 
             @Override
             public void onPriceSent(long newestReceived, long oldestReceived, long heldSince, long started,
                                     long priced, long sent) {
-                assertEquals(NOT_HELD, heldSince);
-                prices.add(List.of(newestReceived, oldestReceived, book.get(0), book.get(1), started, priced, sent));
+                prices.add(List.of(newestReceived, oldestReceived, heldSince, started, priced, sent));
             }
         });
+        configs.change(1, PLATINUM, config -> { });
+        configs.change(2, PLATINUM, config -> { });
+        settle();
+        // No quote caused those.
+        assertEquals(List.of(), books);
+        assertEquals(List.of(), prices);
     }
 
     @AfterEach
@@ -98,8 +114,9 @@ class PricingAgentTimesTest {
         send(received(1_000, quote(1, 1, band(1, 100, 110))));
         agent.doWork();
 
-        assertEquals(List.of(List.of(1_007L, 1L, 2L)), stored);
-        assertEquals(List.of(List.of(1_000L, 1_000L, 2L, 3L, 4L, 5L, 6L)), prices);
+        assertEquals(List.of(List.of(1_007L, at(1), at(2))), stored);
+        assertEquals(List.of(List.of(at(2), at(4), at(5))), books);
+        assertEquals(List.of(List.of(1_000L, 1_000L, NOT_HELD, at(5), at(6), at(7))), prices);
         assertEquals(List.of(1_000L), newestOnTheWire);
     }
 
@@ -112,7 +129,8 @@ class PricingAgentTimesTest {
         agent.doWork();
 
         assertEquals(3, stored.size());
-        assertEquals(List.of(List.of(1_030L, 1_005L, 2L, 7L, 8L, 9L, 10L)), prices);
+        assertEquals(List.of(List.of(at(2), at(8), at(9))), books);
+        assertEquals(List.of(List.of(1_030L, 1_005L, NOT_HELD, at(9), at(10), at(11))), prices);
         assertEquals(List.of(1_030L), newestOnTheWire);
     }
 
@@ -123,22 +141,29 @@ class PricingAgentTimesTest {
         send(received(2_000, quote(1, 1, band(1, 101, 111))));
         agent.doWork();
 
-        assertEquals(List.of(2_000L, 2_000L, 8L, 9L, 10L, 11L, 12L), prices.getLast());
+        assertEquals(List.of(at(9), at(11), at(12)), books.getLast());
+        assertEquals(List.of(2_000L, 2_000L, NOT_HELD, at(12), at(13), at(14)), prices.getLast());
     }
 
     @Test
     void aRefusedAttemptIsNotReportedAndItsWaitCarriesOver() {
         publisher = quote -> false;
         send(received(1_000, quote(1, 1, band(1, 100, 110))));
-        agent.doWork(); // reads the clock 5 times: nothing was sent, so there is no sent time
-        agent.doWork(); // and 3 more
+        agent.doWork();
+        now += TierThrottle.RETRY_NANOS;
+        agent.doWork();
+        assertEquals(2, counters.booksRefused.get());
+        assertEquals(List.of(), books);
         assertEquals(List.of(), prices);
 
         publisher = this::accept;
         send(received(2_000, quote(1, 1, band(1, 101, 111))));
+        now += TierThrottle.RETRY_NANOS;
         agent.doWork();
 
-        assertEquals(List.of(List.of(2_000L, 1_000L, 2L, 11L, 12L, 13L, 14L)), prices);
+        assertEquals(1, books.size());
+        assertEquals(at(2), books.getFirst().getFirst());
+        assertEquals(List.of(2_000L, 1_000L, NOT_HELD), prices.getFirst().subList(0, 3));
         assertEquals(List.of(2_000L), newestOnTheWire);
     }
 
@@ -154,19 +179,21 @@ class PricingAgentTimesTest {
         send(received(2_000, quote(1, 1, band(1, 101, 111))));
         agent.doWork();
 
-        assertEquals(List.of(2_000L, 1_000L, 2L), prices.getFirst().subList(0, 3));
+        assertEquals(at(2), books.getFirst().getFirst());
+        assertEquals(List.of(2_000L, 1_000L), prices.getFirst().subList(0, 2));
     }
 
     @Test
     void aPairGoingEmptyIsTimedLikeAnyOtherChange() {
         send(received(1_000, quote(1, 1, band(1, 100, 110))));
         agent.doWork();
+        long empty = counters.emptyQuotes.get();
         send(received(2_000, quote(1, 1)));
         agent.doWork();
 
-        assertEquals(List.of(2_007L, 7L, 8L), stored.getLast());
-        assertEquals(List.of(2_000L, 2_000L, 8L, 9L, 10L, 11L, 12L), prices.getLast());
-        assertEquals(1, counters.emptyQuotes.get());
+        assertEquals(List.of(2_007L, at(8), at(9)), stored.getLast());
+        assertEquals(List.of(2_000L, 2_000L, NOT_HELD, at(12), at(13), at(14)), prices.getLast());
+        assertEquals(empty + 1, counters.emptyQuotes.get());
     }
 
     @Test
@@ -188,54 +215,199 @@ class PricingAgentTimesTest {
         agent.doWork();
         agent.doWork();
 
-        assertEquals(List.of(1_000L, 1_000L, 2L), prices.get(0).subList(0, 3));
-        assertEquals(List.of(2_000L, 2_000L, 4L), prices.get(1).subList(0, 3));
+        assertEquals(List.of(at(2), at(4)), books.stream().map(List::getFirst).toList());
+        assertEquals(List.of(1_000L, 1_000L), prices.get(0).subList(0, 2));
+        assertEquals(List.of(2_000L, 2_000L), prices.get(1).subList(0, 2));
     }
 
-    /** From the quote in the log to the client quote in the log, observed, with nothing left out. */
     @Test
-    void allocatesNothingOnceWarm() {
-        try (Subscription client = aeron.addSubscription("aeron:ipc", 2);
-             Publication out = aeron.addPublication("aeron:ipc", 2)) {
-            awaitConnected(out, client);
-            CountingObserver observer = new CountingObserver();
-            PricingAgent observed = agent(new AeronQuotePublisher(out, () -> ++now, counters), observer);
-            LadderQuote quote = quote(1, 1, band(1, 100, 110), band(5, 99, 111));
-            LadderQuote withdrawal = quote(1, 1);
-            ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
-            int iterations = 25_000;
+    void aHeldPriceSaysSinceWhenAndItsBookWasDueWhenTheIntervalEnded() {
+        configs.change(1, PLATINUM, config -> config.intervalMicros = 5_000);
+        settle();
+        // It was decided one read of the clock before it was published.
+        long intervalEnds = publishedAt - 1 + 5_000_000;
 
-            priceMany(observed, client, quote, withdrawal, iterations);
-            long before = threads.getCurrentThreadAllocatedBytes();
-            priceMany(observed, client, quote, withdrawal, iterations);
-            long allocated = threads.getCurrentThreadAllocatedBytes() - before;
+        // A price at the end of the interval, then two changes that must wait for the next one.
+        now = intervalEnds;
+        send(received(1_000, quote(1, 1, band(1, 100, 110))));
+        agent.doWork();
+        assertEquals(List.of(1_000L, 1_000L, NOT_HELD), prices.getLast().subList(0, 3));
+        send(received(2_000, quote(1, 1, band(1, 101, 111))));
+        agent.doWork();
+        long heldSince = books.getLast().getLast();
+        send(received(3_000, quote(1, 1, band(1, 102, 112))));
+        agent.doWork();
+        assertEquals(1, prices.size());
+        assertEquals(3, books.size(), "a book is reported even if every tier holds");
 
-            assertTrue(allocated < iterations, "allocated " + allocated + " bytes");
-            assertEquals(4L * iterations, observer.stored);
-            assertEquals(4L * iterations, observer.sent);
-        }
+        now = intervalEnds + 5_000_000 + 40;
+        agent.doWork();
+
+        assertEquals(List.of(3_000L, 2_000L, heldSince), prices.getLast().subList(0, 3));
+        assertEquals(List.of(intervalEnds + 5_000_000, now - 3), books.getLast().subList(0, 2));
     }
 
-    private void priceMany(PricingAgent observed, Subscription client, LadderQuote quote, LadderQuote withdrawal,
-                           int times) {
-        for (int i = 0; i < times; i++) {
-            send(quote);
+    @Test
+    void oneBookForAllTiersAndEachTierHasItsOwnTimes() {
+        configs.change(1, GOLD, config -> config.intervalMicros = 5_000);
+        settle();
+        send(received(1_000, quote(1, 1, band(1, 100, 110))));
+        agent.doWork();
+        assertEquals(1, books.size());
+        assertEquals(1, prices.size());
+        long heldSince = books.getFirst().getLast();
+
+        now += 5_000_000;
+        send(received(2_000, quote(1, 1, band(1, 101, 111))));
+        agent.doWork();
+
+        assertEquals(2, books.size());
+        long aggregated = books.getLast().getLast();
+        assertEquals(List.of(List.of(2_000L, 2_000L, NOT_HELD, aggregated, aggregated + 1, aggregated + 2),
+                List.of(2_000L, 1_000L, heldSince, aggregated + 2, aggregated + 3, aggregated + 4)),
+                prices.subList(1, 3));
+    }
+
+    @Test
+    void aBookIsReportedOnceEvenIfOneTierIsRefusedAndThatTierKeepsItsTimes() {
+        configs.change(1, GOLD, config -> { });
+        settle();
+        publisher = quote -> quote.tierId == PLATINUM.id;
+        send(received(1_000, quote(1, 1, band(1, 100, 110))));
+        agent.doWork();
+        assertEquals(1, books.size());
+        assertEquals(1, prices.size());
+        long retryAt = books.getFirst().getLast() + TierThrottle.RETRY_NANOS;
+
+        publisher = this::accept;
+        now = retryAt + 10;
+        agent.doWork();
+
+        assertEquals(List.of(1_000L, 1_000L, NOT_HELD), prices.getLast().subList(0, 3));
+        assertEquals(2, prices.size());
+        // The second book was not late for the quote but for the retry.
+        assertEquals(retryAt, books.getLast().getFirst());
+        assertEquals(2, books.size());
+    }
+
+    @Test
+    void pricesNoQuoteCausedAreNotReportedButEndTheWaitOfTheQuotesInThem() {
+        configs.change(1, PLATINUM, config -> config.intervalMicros = 5_000);
+        settle();
+        send(received(1_000, quote(1, 1, band(1, 100, 110))));
+        agent.doWork();
+        configs.change(1, PLATINUM, config -> config.skewTicks = 1);
+        settle();
+        assertEquals(1, books.size());
+        // A refresh.
+        now += TierThrottle.REFRESH_NANOS;
+        newestOnTheWire.clear();
+        agent.doWork();
+        agent.doWork();
+        assertEquals(1, books.size());
+        assertEquals(List.of(), prices);
+        assertTrue(newestOnTheWire.contains(1_000L), "the newest quote we have, however old");
+
+        now += 5_000_000;
+        send(received(9_000, quote(1, 1, band(1, 101, 111))));
+        agent.doWork();
+        assertEquals(List.of(9_000L, 9_000L, NOT_HELD), prices.getLast().subList(0, 3));
+    }
+
+    /** From the quote in the log to the client quotes in five logs, observed, with nothing left out. */
+    @Test
+    void allocatesNothingOnceWarmWithAllTiers() {
+        List<Subscription> clients = new ArrayList<>();
+        List<QuotePublisher> publishers = new ArrayList<>();
+        for (ClientTier tier : ClientTier.values()) {
+            Subscription client = aeron.addSubscription("aeron:ipc", tier.streamId);
+            Publication out = aeron.addPublication("aeron:ipc", tier.streamId);
+            awaitConnected(out, client);
+            clients.add(client);
+            publishers.add(new AeronQuotePublisher(out, () -> ++now, counters));
+        }
+        CountingObserver observer = new CountingObserver();
+        PricingAgent observed = agent(publishers, observer);
+        TierConfig[] all = new TierConfig[ClientTier.COUNT];
+        for (ClientTier tier : ClientTier.values()) {
+            all[tier.id] = configs.change(1, tier, config -> {
+                config.intervalMicros = 50 * tier.id;
+                config.breakoutMilliBps = 100;
+                config.breakoutFloorMicros = 10 * tier.id;
+            });
+        }
+        ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+        int rounds = 25_000;
+
+        priceMany(observed, clients, all, rounds);
+        long before = threads.getCurrentThreadAllocatedBytes();
+        priceMany(observed, clients, all, rounds);
+        long allocated = threads.getCurrentThreadAllocatedBytes() - before;
+
+        assertTrue(allocated < rounds, "allocated " + allocated + " bytes");
+        assertEquals(2 * (2 * rounds + rounds / 10), observer.stored);
+        for (ClientTier tier : ClientTier.values()) {
+            assertTrue(counters.sent[tier.id].get() > rounds / 10, tier.label);
+        }
+        // So every way through was taken.
+        assertTrue(counters.held[GOLD.id].get() > rounds / 10);
+        assertTrue(counters.breakouts[GOLD.id].get() > rounds / 10);
+    }
+
+    private final LadderQuote steady = quote(1, 1, band(1, 1_000, 1_010), band(5, 999, 1_011));
+    private final LadderQuote moved = quote(1, 1, band(1, 1_100, 1_110), band(5, 1_099, 1_111));
+    private final LadderQuote withdrawal = quote(1, 1);
+
+    private void priceMany(PricingAgent observed, List<Subscription> clients, TierConfig[] all, int rounds) {
+        for (int i = 0; i < rounds; i++) {
+            send(steady);
             observed.doWork();
-            send(withdrawal);
+            now += 40_000;
+            send(moved);
             observed.doWork();
-            while (client.poll((buffer, offset, length, header) -> { }, 10) > 0) {
-                Thread.onSpinWait();
+            if (i % 10 == 0) {
+                send(withdrawal);
+                observed.doWork();
+            }
+            now += 10_000;
+            observed.doWork();
+            if (i % 100 == 0) {
+                configs.repeat(all[i / 100 % all.length]);
+            }
+            for (int client = 0; client < clients.size(); client++) {
+                while (clients.get(client).poll((buffer, offset, length, header) -> { }, 10) > 0) {
+                    Thread.onSpinWait();
+                }
             }
         }
     }
 
-    private PricingAgent agent(QuotePublisher to, EngineObserver observer) {
-        return new PricingAgent(new ShardConfig(1, 1, 2), 3, BANDS,
-                new PricingSteps(new BestPriceAggregator(BANDS.length), new PassThroughPricer(), to),
+    private PricingAgent agent(List<QuotePublisher> to, EngineObserver observer) {
+        return new PricingAgent(new ShardConfig(1, 1, 2), PairRegistry.DEFAULT, 3, BANDS,
+                new PricingSteps(new BestPriceAggregator(BANDS.length), configs, to),
                 () -> ++now, observer, counters, in);
     }
 
+    /** Sends what the configuration asks for, then starts the clock of the test. */
+    private void settle() {
+        agent.doWork();
+        agent.doWork();
+        newestOnTheWire.clear();
+        now = Math.max(now, START);
+    }
+
+    /** The time once the clock has been read this often since the start of the test. */
+    private static long at(int reads) {
+        return START + reads;
+    }
+
+    /** Prices in ticks. */
+    private static long[] band(long volume, long bid, long ask) {
+        return Quotes.band(volume, bid * TICK, ask * TICK);
+    }
+
     private boolean accept(ClientQuote quote) {
+        publishedAt = now;
         newestOnTheWire.add(quote.newestReceiveTimeNanos);
         return true;
     }

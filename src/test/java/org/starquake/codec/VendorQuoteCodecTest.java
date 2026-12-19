@@ -131,6 +131,13 @@ class VendorQuoteCodecTest {
         assertEquals(codec.encode(quote(3), buffer, 0), VendorQuoteCodec.encodedLength(3));
     }
 
+    /** Header 8, block 53, group header 3, and 4 levels of 24. */
+    @Test
+    void aFourBandQuoteIsOneHundredAndSixtyBytesOnTheWire() {
+        assertEquals(8 + 53 + 3 + 4 * 24, VendorQuoteCodec.encodedLength(4));
+        assertEquals(160, codec.encode(quote(4), buffer, 0));
+    }
+
     private void assertRejected(DecodeResult expected, int length) {
         LadderQuote target = quote(2);
         assertEquals(expected, codec.decode(buffer, 0, length, target), "length " + length);

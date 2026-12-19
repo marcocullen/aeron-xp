@@ -1,19 +1,8 @@
 import { HistoryChart, Histogram, Sparkline, StagesChart, bucketRange, readColours } from './charts.js';
 import { count, duration, rate } from './format.js';
 import { CLOCK_STEP_NANOS, MIN_SAMPLES_BEYOND, Model, enoughSamples, isTrouble, samplesBeyond, stageId } from './model.js';
+import { $, el } from './page.js';
 import { Stream } from './stream.js';
-
-const $ = (id) => document.getElementById(id);
-
-/** An element with text or children. Names come off the network, so nothing here is ever parsed as HTML. */
-function el(tag, className = '', ...children) {
-    const element = document.createElement(tag);
-    if (className) {
-        element.className = className;
-    }
-    element.append(...children);
-    return element;
-}
 
 const PERCENTILES = [['p50', 'p50', 50], ['p90', 'p90', 90], ['p99', 'p99', 99], ['p999', 'p99.9', 99.9]];
 const TAIL = [['p9999', 'p99.99', 99.99], ['p99999', 'p99.999', 99.999]];
@@ -382,12 +371,7 @@ $('window').addEventListener('change', (event) => {
     summaryWindow = event.target.value;
     draw();
 });
-$('theme').value = document.documentElement.dataset.theme;
-$('theme').addEventListener('change', (event) => {
-    document.documentElement.dataset.theme = event.target.value;
-    localStorage.setItem('theme', event.target.value);
-    recolour();
-});
+$('theme').addEventListener('change', recolour);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', recolour);
 
 function recolour() {
