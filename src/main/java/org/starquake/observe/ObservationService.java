@@ -25,7 +25,7 @@ final class ObservationService implements AutoCloseable {
         LatestSnapshot snapshots = new LatestSnapshot();
         subscription = aeron.addSubscription(channel, Observations.STREAM_ID);
         // After the subscription: if the port is taken this throws, and closing Aeron cleans up the rest.
-        http = new SnapshotServer(new InetSocketAddress(httpPort), staticDir, snapshots,
+        http = new SnapshotServer(new InetSocketAddress(httpPort), staticDir, snapshots, "/",
                 SnapshotServer.Access.ANY_PAGE, Map.of());
         runner = new AgentRunner(new BackoffIdleStrategy(), Throwable::printStackTrace, null,
                 new ObservationServiceAgent(subscription, snapshots, SystemNanoClock.INSTANCE,

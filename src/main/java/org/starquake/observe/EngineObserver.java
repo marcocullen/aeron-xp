@@ -32,8 +32,8 @@ public interface EngineObserver {
     void onQuoteStored(long feedSent, long read, long stored);
 
     /**
-     * Once for each book, however many tiers are then priced from it. Not for one whose every price was refused: its wait
-     * carries over to the next.
+     * Once for each book that quotes caused, however many tiers are then priced from it. Not for one whose every price was
+     * refused: its wait carries over to the next.
      *
      * @param dueSince   when the pair first had something new to price, or when the throttle was due to let go of a price
      * @param taken      when its turn came
@@ -42,7 +42,8 @@ public interface EngineObserver {
     void onBookBuilt(long dueSince, long taken, long aggregated);
 
     /**
-     * Once for each tier, and only for a price that was sent. If an attempt is refused, the first three times carry over to
+     * Once for each tier, and only for a price that was sent because of a quote: not for one sent because the desk changed
+     * something, or as a refresh, since no tick's speed can be read from those. If an attempt is refused, the first three times carry over to
      * the next attempt, so the delay is not hidden.
      *
      * @param newestReceived when the feed handler received the newest quote folded into this price

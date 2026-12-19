@@ -12,7 +12,7 @@ public final class ClientQuote {
     public long sequence;
     /** The instance's monotonic clock. Set when sent. */
     public long sendTimeNanos;
-    /** The feed handler's monotonic clock, when it read the newest tick behind this quote. */
+    /** The feed handler's monotonic clock, when it read the newest tick we have for the pair. 0 if there has been none. */
     public long newestReceiveTimeNanos;
     public int pairId;
     /** {@link org.starquake.refdata.ClientTier#id}. */

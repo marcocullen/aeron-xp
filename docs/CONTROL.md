@@ -34,8 +34,22 @@ be built side by side.
 | `maxVolume` | Larger bands are not shown |
 
 - **No configuration, no price.** A cell nobody has configured is never sent anything.
-- `revision` goes up with each change. Whoever receives one that is not higher than what it has ignores it.
-- House is configured the same way, by the control service alone: nothing added, 250 ms, no breakout. Nobody can edit it.
+- Two limits depend on another field: `maxSpreadTicks` is at least 1 and at least `minSpreadTicks`, and `breakoutFloorMicros` is at
+  most `intervalMicros`.
+- `revision` goes up with each change: the larger of the last one plus 1 and the time of day in milliseconds. So it keeps going
+  up even if the saved state is lost. Whoever receives one that is not higher than what it has ignores it.
+- House is configured the same way, by the control service alone. Nobody can edit it.
+
+What the control service starts with when it has nothing saved. Everything is on, up to 25 million. Pairs without the dollar get
+twice the markup and minimum spread.
+
+| | `markupTicks` | `min`, `maxSpreadTicks` | `intervalMicros` | `breakoutMilliBps` | `breakoutFloorMicros` |
+|---|---|---|---|---|---|
+| Platinum | 0, 1, 2, 4 | 2, 500 | 5,000 | 50 | 1,000 |
+| Gold | 2, 3, 5, 8 | 5, 500 | 10,000 | 100 | 2,000 |
+| Silver | 6, 8, 11, 16 | 10, 500 | 25,000 | 200 | 5,000 |
+| Bronze | 15, 19, 25, 35 | 25, 500 | 100,000 | 500 | 20,000 |
+| House | 0, 0, 0, 0 | 0, 5,000 | 250,000 | 0 | 0 |
 
 ## 2. Control service → pricing instances
 
@@ -55,28 +69,38 @@ For each band of the book:
 1. No price if the book has none there, if it is crossed, or if the band is above `maxVolume`.
 2. `mid` is half way between best bid and best ask, plus the skew.
 3. `half` is the larger of market half spread plus markup, and half the minimum spread.
-4. The bid is rounded down to a tick and the ask up. No price if the spread is now above the maximum, or the bid is not positive.
+4. No price if twice `half` is above the maximum spread. This is before rounding, or a price on the limit would flicker.
+5. The bid is rounded down to a tick and the ask up. No price if the bid is not positive.
 
 The pricer depends on nothing but the book and the configuration. An RFQ service will want to price one request with it.
 
 ## 5. When a price is sent
 
-Per cell, the first that applies. Times are from the last price sent, on an injected clock.
+Only to a cell that has been configured. The first rule that applies wins.
 
 | | Send when | `sendReason` |
 |---|---|---|
-| 1 | its configuration changed. **Always sends one**, with no bands if it is off or cannot be priced, so that the desk sees the revision arrive | `CONFIG` |
-| 2 | a band the client was shown is gone | `WITHDRAWAL` |
-| 3 | the interval is over, and something changed | `INTERVAL` |
-| 4 | the mid moved at least the breakout, and the breakout floor is over | `BREAKOUT` |
-| 5 | otherwise: hold, and send by itself when the interval is over, also if no further quote comes | |
+| 1 | its configuration changed | `CONFIG` |
+| 2 | a band in the last quote sent would not be in one built now | `WITHDRAWAL` |
+| 3 | something changed, and `now` has reached `due` | `INTERVAL` |
+| 4 | something changed, the mid is at least the breakout away from that of the last quote sent, and the floor has passed since then | `BREAKOUT` |
+| 5 | nothing was sent for 1 s, and `now` has reached `due` | `REFRESH` |
+| | otherwise: hold. Rules 3 and 5 also fire by themselves, with no further quote | |
 
+- **Something changed** means that a quote for the pair was stored or withdrawn since the last send to this cell, even if the
+  price comes out the same.
+- **`due`** starts in the past. After an `INTERVAL` send it moves on by exactly one interval, so small delays do not add up. If that
+  is already past, beats were missed or it was quiet, and it becomes `now + interval`. After a send for any other reason it is
+  `now + interval`.
+- **The mid** is that of the smallest band with a price in the book, before skew, and is kept at every send, whatever its reason.
+  If either side of the comparison has no mid, there is no breakout.
+- A band that comes back is an ordinary change and waits for its turn. So a flickering band costs at most two sends an interval.
+- A quote with no bands is sent like any other: when a cell is off, or has nothing to show. With rule 5 everyone who joins late,
+  the desk included, knows within a second where each cell stands, and at which revision.
 - What is sent is built from the newest quotes at that moment, never from those that started the interval.
-- After a quiet spell the first change goes out at once. While a cell stays busy its sends keep to a fixed beat, and beats missed
-  in a stall are skipped.
-- The reference mid is that of the smallest band with a price, before skew.
-- A refused send is tried again after 1 ms. One tier's refusal delays no other tier.
-- A cell with no bands that still has none is not sent again, except for rule 1.
+- A refused send changes nothing but the time of the next attempt, 1 ms later. One tier's refusal delays no other tier.
+- The observer is not told about `CONFIG` and `REFRESH` prices: no quote caused them. Sending one still ends the wait of any
+  quote it contains.
 
 ## 6. Pricing instance → clients and desk
 
@@ -91,7 +115,8 @@ quotes together.
 ## 7. Control service → control panel
 
 HTTP on port 8081. The service serves `dashboard/public`, so the panel is at `/control/` and shares the dashboard's stylesheet;
-`/` redirects to it. Nothing sends `Access-Control-Allow-Origin`: only our own page may read or change this.
+`/` redirects to it. `SnapshotServer` with `Access.OWN_PAGES` answers only requests for this machine, from our own page or from
+no page.
 
 - `GET /events`: server-sent events, one `data:` message four times a second. `GET /snapshot`: the latest one.
 - The message is [`dashboard/sample-desk.json`](../dashboard/sample-desk.json). Prices are in units of 1e-8, so divide by
@@ -118,13 +143,26 @@ All of it is accepted, or none.
 | 409 | `{"conflicts": [{"pair": "EURUSD", "tier": 1, "revision": 1797678000003}]}` | Someone changed the cell after `basedOnRevision` |
 | 413, 415 | `{"problems": [...]}` | Too large, or not JSON |
 
-There is no login: whoever can reach the port can change prices, so it listens on loopback only, unless told otherwise.
+There is no login: whoever can reach the port can change prices. So natively it listens on `127.0.0.1`. In a container it must
+listen on `0.0.0.0`, and the port is published on the host's `127.0.0.1` only.
 
 ## Addresses
 
 | | Native | Docker |
 |---|---|---|
-| Control service → engines, stream 4001 | `aeron:udp?control=localhost:40020\|control-mode=dynamic` | control `10.77.2.40:40020` |
-| Engines → control service, House, stream 2200 | `aeron:udp?endpoint=localhost:40021` | `10.77.2.40:40021` |
-| Engine → clients, streams 2101 to 2104 | `aeron:udp?control=localhost:40004\|control-mode=dynamic` | control `10.77.3.20:40004` |
-| Control panel HTTP | `localhost:8081` | published from the service's container |
+| Control service sends config, stream 4001 | `aeron:udp?control=localhost:40020\|control-mode=dynamic` | `aeron:udp?control=10.77.2.40:40020\|control-mode=dynamic` |
+| Engine reads config | `aeron:udp?endpoint=localhost:0\|control=localhost:40020\|control-mode=dynamic` | `aeron:udp?endpoint=10.77.2.20:40022\|control=10.77.2.40:40020\|control-mode=dynamic` |
+| Engine sends House, control service reads it, stream 2200 | `aeron:udp?endpoint=localhost:40021` | `aeron:udp?endpoint=10.77.2.40:40021` |
+| Engine sends tiers, streams 2101 to 2104 | `aeron:udp?control=localhost:40004\|control-mode=dynamic` | `aeron:udp?control=10.77.3.20:40004\|control-mode=dynamic` |
+| Control service reads tiers | `aeron:udp?endpoint=localhost:0\|control=localhost:40004\|control-mode=dynamic` | `aeron:udp?endpoint=10.77.3.40:40005\|control=10.77.3.20:40004\|control-mode=dynamic` |
+| Control panel HTTP | `127.0.0.1:8081` | `0.0.0.0:8081`, published on `127.0.0.1:8081` |
+
+In Docker the control service is `10.77.2.40` on the internal network and `10.77.3.40` on the client network, and also joins the
+network that publishes ports.
+
+```
+ControlMain <configChannel> <houseChannel> <clientChannel> <listenAddress> <httpPort> <staticDir> <stateDir>
+PricingMain <instanceId> <clientChannel> <pairIds> <internalChannel> <observationChannel> <configChannel> <houseChannel>
+```
+
+`pairIds` is a list that may hold ranges, such as `1-28` or `1,2,5-9`.

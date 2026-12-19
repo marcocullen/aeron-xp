@@ -22,9 +22,11 @@ import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Timeout(20)
 class SnapshotServerTest {
@@ -131,9 +133,43 @@ class SnapshotServerTest {
         }
     }
 
+    @Test
+    void leadsTheRootToItsHomePage() throws Exception {
+        try (SnapshotServer own = server(files, SnapshotServer.Access.OWN_PAGES, Map.of())) {
+            assertTrue(raw(own, "GET / HTTP/1.1\r\nHost: localhost\r\n").startsWith("HTTP/1.1 302"));
+            assertTrue(raw(own, "GET /index.html HTTP/1.1\r\nHost: localhost\r\n").startsWith("HTTP/1.1 200"));
+        }
+    }
+
+    /** Java's own client does not let us set these headers, so this speaks HTTP by hand. */
+    @Test
+    void ownPagesMeansThisHostAndThisOrigin() throws Exception {
+        snapshots.publish("{}");
+        try (SnapshotServer own = server(files, SnapshotServer.Access.OWN_PAGES, Map.of())) {
+            String request = "GET /snapshot HTTP/1.1\r\nHost: ";
+            for (String allowed : List.of("localhost:8081", "127.0.0.1:1", "[::1]:8081",
+                    "localhost:8081\r\nOrigin: http://localhost:8081")) {
+                assertTrue(raw(own, request + allowed + "\r\n").startsWith("HTTP/1.1 200"), allowed);
+            }
+            for (String refused : List.of("evil.example", "localhost.evil.example:8081",
+                    "localhost:8081\r\nOrigin: http://evil.example", "localhost:8081\r\nOrigin: null",
+                    "localhost:8081\r\nOrigin: http://localhost:3000")) {
+                assertTrue(raw(own, request + refused + "\r\n").startsWith("HTTP/1.1 403"), refused);
+            }
+        }
+    }
+
+    private static String raw(SnapshotServer to, String request) throws IOException {
+        try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), to.port())) {
+            socket.getOutputStream().write((request + "Connection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+            return new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
     private SnapshotServer server(Path staticDir, SnapshotServer.Access access, Map<String, HttpHandler> more)
             throws IOException {
-        return new SnapshotServer(new InetSocketAddress(0), staticDir, snapshots, access, more);
+        String home = access == SnapshotServer.Access.OWN_PAGES ? "/control/" : "/";
+        return new SnapshotServer(new InetSocketAddress(0), staticDir, snapshots, home, access, more);
     }
 
     private HttpResponse<String> get(String path) throws Exception {

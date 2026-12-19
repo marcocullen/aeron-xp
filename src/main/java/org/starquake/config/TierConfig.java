@@ -20,13 +20,13 @@ public final class TierConfig {
     /** Higher is newer. */
     public long revision;
 
-    /** Off means the tier is told to stop, then hears nothing until something here changes. */
+    /** Off means the tier is sent quotes with no bands, which tell it to stop. */
     public boolean enabled;
     /** Added to each side, per standard band. */
     public final int[] markupTicks = new int[StandardBands.COUNT];
     /** Bid to ask. Widens a price that would be tighter. */
     public int minSpreadTicks;
-    /** Bid to ask. A band that would be wider is not shown. */
+    /** Bid to ask, before rounding. A band that would be wider is not shown. */
     public int maxSpreadTicks;
     /** Added to both sides: positive moves the whole price up. */
     public int skewTicks;
