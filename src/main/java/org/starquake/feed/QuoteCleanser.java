@@ -5,7 +5,7 @@ import org.starquake.codec.LadderQuote;
 /**
  * Turns away a quote that cannot be a price at all, whatever the market is doing. It keeps no history: a price that is
  * possible but far from where it was is let through, because one source cannot tell a bad tick from a market that jumped.
- * Comparing sources can, and that belongs after aggregation, where all of them are in view.
+ * Comparing sources can, and that belongs in the engine, where all of them are in view.
  */
 final class QuoteCleanser {
     private QuoteCleanser() {
