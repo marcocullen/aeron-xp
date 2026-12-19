@@ -368,7 +368,7 @@
      "liveRevision": 1797678000000,
      "quote": null,
      "ageMillis": 3,
-     "quotesPerSecond": 0.0,
+     "quotesPerSecond": 1.0,
      "breakoutsPerSecond": 0.0
     }
    ]

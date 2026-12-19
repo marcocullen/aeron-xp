@@ -95,7 +95,8 @@ Only to a cell that has been configured. The first rule that applies wins.
 - **The mid** is that of the smallest band with a price in the book, before skew, and is kept at every send, whatever its reason.
   If either side of the comparison has no mid, there is no breakout.
 - A band that comes back is an ordinary change and waits for its turn. So a flickering band costs at most two sends an interval.
-- A quote with no bands is sent like any other: when a cell is off, or has nothing to show. With rule 5 everyone who joins late,
+- A quote with no bands tells the client to stop: the cell is off, or has nothing to show. Rules 3 and 4 do not apply when neither
+  the last quote sent nor one built now has a band, so a cell that is off is only refreshed. With rule 5 everyone who joins late,
   the desk included, knows within a second where each cell stands, and at which revision.
 - What is sent is built from the newest quotes at that moment, never from those that started the interval.
 - A refused send changes nothing but the time of the next attempt, 1 ms later. One tier's refusal delays no other tier.
