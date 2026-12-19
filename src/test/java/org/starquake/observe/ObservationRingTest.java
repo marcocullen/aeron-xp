@@ -63,6 +63,19 @@ class ObservationRingTest {
     }
 
     @Test
+    void aPauseOfHalfASecondInABusyMarketLosesNothing() {
+        ObservationRing real = new ObservationRing(Observations.RING_CAPACITY, (stage, nanos) -> { });
+        for (int tick = 0; tick < 100_000; tick++) {
+            real.onQuoteStored(1, 2, 3);
+            real.onBookBuilt(1, 2, 3);
+            if (tick % 10 == 0) {
+                real.onPriceSent(1, 2, 3, 4, 5, 6);
+            }
+        }
+        assertEquals(0, real.lost());
+    }
+
+    @Test
     void allocatesNothingForTheCriticalThreadFullOrNot() {
         ObservationRing quiet = new ObservationRing(1024, (stage, nanos) -> { });
         ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
