@@ -31,8 +31,8 @@ class VendorQuoteCodecTest {
 
     @Test
     void returnsTheBytesWrittenIncludingTheHeader() {
-        // header 8 + fixed fields 23 + group header 3 + 3 levels of 24
-        assertEquals(8 + 23 + 3 + 3 * 24, codec.encode(quote(3), buffer, 0));
+        // header 8 + fixed fields 53 + group header 3 + 3 levels of 24
+        assertEquals(8 + 53 + 3 + 3 * 24, codec.encode(quote(3), buffer, 0));
     }
 
     @Test
@@ -98,6 +98,15 @@ class VendorQuoteCodecTest {
         assertRejected(DecodeResult.WRONG_SCHEMA, buffer.capacity());
     }
 
+    /** Version 0 had a 23 byte block, without the feed or the times. */
+    @Test
+    void rejectsAVersionThatDoesNotSayWhereAQuoteCameFrom() {
+        codec.encode(quote(1), buffer, 0);
+        new MessageHeaderEncoder().wrap(buffer, 0).blockLength(23).version(0);
+
+        assertRejected(DecodeResult.TOO_SHORT, buffer.capacity());
+    }
+
     @Test
     void rejectsATruncatedMessageAtEveryLength() {
         int length = codec.encode(quote(3), buffer, 0);
@@ -153,7 +162,12 @@ class VendorQuoteCodecTest {
 
     private static LadderQuote quote(int levels) {
         LadderQuote quote = new LadderQuote();
+        quote.feedId = 60_000;
+        quote.vendorSession = -5;
         quote.quoteId = 42;
+        quote.streamSequence = 43;
+        quote.receiveTimeNanos = -44;
+        quote.sendTimeNanos = 45;
         quote.sourceTimeNanos = 1_000_000_123L;
         quote.pairId = 7;
         quote.lpId = 3;
@@ -168,7 +182,12 @@ class VendorQuoteCodecTest {
     }
 
     private static void assertSameQuote(LadderQuote expected, LadderQuote actual) {
+        assertEquals(expected.feedId, actual.feedId);
+        assertEquals(expected.vendorSession, actual.vendorSession);
         assertEquals(expected.quoteId, actual.quoteId);
+        assertEquals(expected.streamSequence, actual.streamSequence);
+        assertEquals(expected.receiveTimeNanos, actual.receiveTimeNanos);
+        assertEquals(expected.sendTimeNanos, actual.sendTimeNanos);
         assertEquals(expected.sourceTimeNanos, actual.sourceTimeNanos);
         assertEquals(expected.pairId, actual.pairId);
         assertEquals(expected.lpId, actual.lpId);

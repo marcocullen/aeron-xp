@@ -67,7 +67,7 @@ Status: pending, after Feature 16
 - Simulator: options to inject spikes, gaps and silence. Only the feed handler's reaction can be watched running until Feature 9.
 
 ## Feature 8: Identity and time on the wire
-Status: next
+Status: in review
 - `VendorQuote` (schema version 1) gains: feed id, vendor session, our own stream sequence (quote ids are no longer in order after a resend), and the feed handler's receive and send times.
 - `FeedHandlerMain` stops importing `VendorSimMain`.
 
@@ -145,7 +145,7 @@ Keep spot and forward books apart, per-shard multicast groups, Linux pinning, Do
 - Marco reads, reviews and is quizzed; Claude writes the code.
 
 **Schemas and types**
-- Internal: `pricing-schema.xml`, package `org.starquake.sbe`, schema id 1. `VendorQuote` (template 1) is our normalised LP quote: prices `int64` in 1e-8 units, `pairId` int32, `lpId` uint16, levels group count uint8.
+- Internal: `pricing-schema.xml`, package `org.starquake.sbe`, schema id 1. `VendorQuote` (template 1) is our normalised LP quote: prices `int64` in 1e-8 units, `pairId` int32, `lpId` uint16, levels group count uint8. Version 1 added identity and times; version 0 is rejected. Add fields at the end of the block with `sinceVersion`.
 - Vendor: `vendor-schema.xml`, package `org.starquake.vendor.sbe`, schema id 100. `VendorTick`: 6-char symbol, 4-char LP code, price = mantissa × 10^exponent (int8), per-session `sequence` that advances even on a drop, so gaps mean loss.
 - Both packages generate their own `MessageHeaderEncoder`/`Decoder`: import from the right one.
 - `LadderQuote` is mutable and pre-allocated, max 10 levels (`MAX_LEVELS`). `VendorQuoteCodec` is not thread safe; `decode` returns a `DecodeResult` and never throws on bad input.
@@ -167,7 +167,7 @@ Keep spot and forward books apart, per-shard multicast groups, Linux pinning, Do
 - Agrona 1.23.1: `ShutdownSignalBarrier` is not `AutoCloseable`; a `sun.misc.Unsafe` warning prints on JDK 25.
 - Tests and runs need `--add-opens java.base/sun.nio.ch=ALL-UNNAMED` (set in `build.gradle`).
 - Test pattern: embedded `MediaDriver` with `CommonContext.generateRandomDirName()`, `dirDeleteOnShutdown(true)`, `aeron:ipc`.
-- `FeedHandlerMain` publishes on `aeron:udp?control=localhost:40002|control-mode=dynamic`, stream 2001.
+- `FeedHandlerMain` needs `<feedId> <vendorChannel> <vendorStreamId>`; `./gradlew feedHandler` defaults to the simulator. It publishes on `aeron:udp?control=localhost:40002|control-mode=dynamic`, stream 2001.
 - Background jobs in a script ignore SIGINT: stop the processes with SIGTERM.
 - `VendorSimMain` publishes on `aeron:udp?endpoint=localhost:40001`, stream 1001, and counts drops until something subscribes.
 - Docker images were not rebuilt after the Java 25 bump: untested.
