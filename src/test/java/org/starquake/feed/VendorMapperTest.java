@@ -65,11 +65,10 @@ class VendorMapperTest {
             "11,   1,      1",
             "-128, 1,      1",
             "127,  1,      1",
-            "-5,   0,      108502",
-            "-5,   108498, -1",
             "0,    92233720369, 92233720369",
-            // The first band is fine, the second is one step lower, at zero.
-            "-5,   1,      2",
+            "0,    -92233720369, 1",
+            // The first band just fits, the second is one step higher.
+            "0,    1,      92233720368",
     })
     void rejectsAPriceItCannotHoldExactly(int exponent, long bid, long ask) {
         Ticks ticks = new Ticks();
@@ -77,7 +76,19 @@ class VendorMapperTest {
         ticks.bid = bid;
         ticks.ask = ask;
 
-        assertRejected(MapResult.BAD_PRICE, ticks);
+        assertWithdrawn(MapResult.PRICE_OUT_OF_RANGE, ticks);
+    }
+
+    @Test
+    void leavesThePriceItselfToTheCleanser() {
+        Ticks ticks = new Ticks();
+        ticks.bid = 0;
+        ticks.ask = -1;
+        ticks.bands = 1;
+
+        assertEquals(MapResult.OK, map(ticks));
+        assertEquals(0, quote.bids[0]);
+        assertEquals(-1_000, quote.asks[0]);
     }
 
     @Test
@@ -85,7 +96,7 @@ class VendorMapperTest {
         Ticks ticks = new Ticks();
         ticks.symbol = "EURUSX";
 
-        assertRejected(MapResult.UNKNOWN_SYMBOL, ticks);
+        assertUntouched(MapResult.UNKNOWN_SYMBOL, ticks);
     }
 
     @Test
@@ -93,7 +104,7 @@ class VendorMapperTest {
         Ticks ticks = new Ticks();
         ticks.lp = "NOPE";
 
-        assertRejected(MapResult.UNKNOWN_LP, ticks);
+        assertUntouched(MapResult.UNKNOWN_LP, ticks);
     }
 
     @Test
@@ -101,7 +112,7 @@ class VendorMapperTest {
         Ticks ticks = new Ticks();
         ticks.bands = LadderQuote.MAX_LEVELS + 1;
 
-        assertRejected(MapResult.TOO_MANY_BANDS, ticks);
+        assertWithdrawn(MapResult.TOO_MANY_BANDS, ticks);
     }
 
     @Test
@@ -131,14 +142,23 @@ class VendorMapperTest {
         return mapper.map(tick, quote);
     }
 
-    private void assertRejected(MapResult expected, Ticks ticks) {
+    private void assertUntouched(MapResult expected, Ticks ticks) {
         quote.quoteId = -7;
-        quote.levelCount = 0;
-        quote.bids[0] = -7;
+        quote.levelCount = 3;
 
         assertEquals(expected, map(ticks));
         assertEquals(-7, quote.quoteId);
+        assertEquals(3, quote.levelCount);
+    }
+
+    /** The quote names the source and has no levels, so publishing it withdraws the source's price. */
+    private void assertWithdrawn(MapResult expected, Ticks ticks) {
+        quote.levelCount = 3;
+
+        assertEquals(expected, map(ticks));
+        assertEquals(5, quote.quoteId);
+        assertEquals(1, quote.pairId);
+        assertEquals(2, quote.lpId);
         assertEquals(0, quote.levelCount);
-        assertEquals(-7, quote.bids[0]);
     }
 }

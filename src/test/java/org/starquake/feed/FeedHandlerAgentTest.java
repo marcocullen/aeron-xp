@@ -6,6 +6,7 @@ import io.aeron.Publication;
 import io.aeron.Subscription;
 import io.aeron.driver.MediaDriver;
 import io.aeron.driver.ThreadingMode;
+import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.agrona.concurrent.status.CountersManager;
 import org.junit.jupiter.api.AfterEach;
@@ -33,6 +34,7 @@ class FeedHandlerAgentTest {
 
     private MediaDriver driver;
     private Aeron aeron;
+    private Subscription in;
     private Publication vendor;
     private Publication internal;
     private FeedHandlerAgent agent;
@@ -44,11 +46,11 @@ class FeedHandlerAgentTest {
                 .threadingMode(ThreadingMode.SHARED)
                 .dirDeleteOnShutdown(true));
         aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(driver.aeronDirectoryName()));
-        Subscription in = aeron.addSubscription("aeron:ipc", 1);
+        in = aeron.addSubscription("aeron:ipc", 1);
         vendor = aeron.addPublication("aeron:ipc", 1);
         internal = aeron.addPublication("aeron:ipc", 2);
-        agent = new FeedHandlerAgent(in, internal, new VendorMapper(PairRegistry.DEFAULT, LpRegistry.DEFAULT), counters);
-        while (!vendor.isConnected()) {
+        agent = new FeedHandlerAgent(in, internal, PairRegistry.DEFAULT, LpRegistry.DEFAULT, counters);
+        while (!vendor.isConnected() || !in.isConnected()) {
             Thread.onSpinWait();
         }
     }
@@ -65,15 +67,7 @@ class FeedHandlerAgentTest {
             awaitConnected(out);
             send(new Ticks());
 
-            VendorQuoteCodec codec = new VendorQuoteCodec();
-            List<LadderQuote> received = new ArrayList<>();
-            while (received.isEmpty()) {
-                out.poll((b, offset, length, header) -> {
-                    LadderQuote quote = new LadderQuote();
-                    assertEquals(DecodeResult.OK, codec.decode(b, offset, length, quote));
-                    received.add(quote);
-                }, 10);
-            }
+            List<LadderQuote> received = receive(out, 1);
 
             assertEquals(1, received.getFirst().pairId);
             assertEquals(108_498_000, received.getFirst().bids[0]);
@@ -83,30 +77,78 @@ class FeedHandlerAgentTest {
     }
 
     @Test
-    void countsEachKindOfRejectAndPublishesNothing() {
+    void countsAndDropsATickFromAnUnknownSource() {
         Ticks symbol = new Ticks();
         symbol.symbol = "XXXXXX";
         Ticks lp = new Ticks();
         lp.lp = "NOPE";
         lp.sequence = 6;
-        Ticks price = new Ticks();
-        price.bid = 0;
-        price.sequence = 7;
-        Ticks bands = new Ticks();
-        bands.bands = 11;
-        bands.sequence = 8;
 
         send(symbol);
         send(lp);
-        send(price);
-        send(bands);
 
         assertEquals(1, counters.unknownSymbol.get());
         assertEquals(1, counters.unknownLp.get());
-        assertEquals(1, counters.badPrice.get());
-        assertEquals(1, counters.tooManyBands.get());
         assertEquals(0, counters.ticksMissed.get(), "a rejected tick still arrived");
-        assertEquals(0, counters.published.get() + counters.notConnected.get());
+        assertEquals(0, counters.published.get() + counters.withdrawalsPublished.get() + counters.notConnected.get());
+    }
+
+    @Test
+    void publishesAWithdrawalForEachTickItCannotUse() {
+        Ticks range = new Ticks();
+        range.exponent = -9;
+        Ticks bands = new Ticks();
+        bands.bands = 11;
+        Ticks size = new Ticks();
+        size.sizeStep = 0;
+        Ticks price = new Ticks();
+        price.bid = 0;
+        Ticks crossed = new Ticks();
+        crossed.bid = crossed.ask + 1;
+
+        try (Subscription out = aeron.addSubscription("aeron:ipc", 2)) {
+            awaitConnected(out);
+            List<Ticks> bad = List.of(range, bands, size, price, crossed);
+            send(new Ticks());
+            for (int i = 0; i < bad.size(); i++) {
+                bad.get(i).sequence = 6 + i;
+                send(bad.get(i));
+            }
+
+            List<LadderQuote> received = receive(out, 6);
+            assertEquals(2, received.getFirst().levelCount);
+            for (int i = 1; i < received.size(); i++) {
+                assertEquals(0, received.get(i).levelCount);
+                assertEquals(1, received.get(i).pairId);
+                assertEquals(2, received.get(i).lpId);
+                assertEquals(5 + i, received.get(i).quoteId);
+            }
+        }
+        assertEquals(1, counters.priceOutOfRange.get());
+        assertEquals(1, counters.tooManyBands.get());
+        assertEquals(1, counters.badSize.get());
+        assertEquals(1, counters.badPrice.get());
+        assertEquals(1, counters.crossed.get());
+        assertEquals(1, counters.published.get());
+        assertEquals(5, counters.withdrawalsPublished.get());
+        assertEquals(0, counters.ticksMissed.get());
+    }
+
+    @Test
+    void letsAJumpThrough() {
+        Ticks jumped = new Ticks();
+        jumped.sequence = 6;
+        jumped.bid *= 2;
+        jumped.ask *= 2;
+
+        try (Subscription out = aeron.addSubscription("aeron:ipc", 2)) {
+            awaitConnected(out);
+            send(new Ticks());
+            send(jumped);
+
+            assertEquals(216_996_000, receive(out, 2).getLast().bids[0]);
+        }
+        assertEquals(2, counters.published.get());
     }
 
     @Test
@@ -139,11 +181,74 @@ class FeedHandlerAgentTest {
     }
 
     @Test
-    void dropsAndCountsWhenNothingIsListening() {
-        send(new Ticks());
+    void sendsTheLatestOfEachSourceOnceSomethingListens() {
+        Ticks first = new Ticks();
+        Ticks latest = new Ticks();
+        latest.sequence = 6;
+        latest.bid++;
+        Ticks otherLp = new Ticks();
+        otherLp.sequence = 7;
+        otherLp.lp = "LPAA";
+        Ticks pulled = new Ticks();
+        pulled.sequence = 8;
+        pulled.lp = "LPCC";
+        pulled.bid = 0;
+        send(first);
+        send(latest);
+        send(otherLp);
+        send(pulled);
+        assertEquals(4, counters.notConnected.get());
+        assertEquals(0, agent.doWork());
 
-        assertEquals(1, counters.notConnected.get());
-        assertEquals(0, counters.published.get());
+        try (Subscription out = aeron.addSubscription("aeron:ipc", 2)) {
+            awaitConnected(out);
+            agent.doWork();
+
+            List<Long> ids = receive(out, 3).stream().map(quote -> quote.quoteId).sorted().toList();
+            assertEquals(List.of(6L, 7L, 8L), ids);
+            assertEquals(2, counters.published.get());
+            assertEquals(1, counters.withdrawalsPublished.get());
+            assertEquals(0, agent.doWork());
+        }
+    }
+
+    @Test
+    void recoversFromBackPressureWithTheLatestPrice() {
+        try (Subscription out = aeron.addSubscription("aeron:ipc?term-length=64k", 3);
+             Publication small = aeron.addPublication("aeron:ipc?term-length=64k", 3)) {
+            agent = new FeedHandlerAgent(in, small, PairRegistry.DEFAULT, LpRegistry.DEFAULT, counters);
+            while (!out.isConnected() || !small.isConnected()) {
+                Thread.onSpinWait();
+            }
+            Ticks ticks = new Ticks();
+            while (counters.backPressured.get() < 5) {
+                ticks.sequence++;
+                send(ticks);
+            }
+
+            List<Long> ids = new ArrayList<>();
+            while (ids.isEmpty() || ids.getLast() != ticks.sequence) {
+                out.poll((b, offset, length, header) -> ids.add(decode(b, offset, length).quoteId), 10);
+                agent.doWork();
+            }
+
+            // The last five could not be sent. Only the newest of them was kept.
+            assertEquals(ticks.sequence - 5, ids.get(ids.size() - 2));
+        }
+    }
+
+    private List<LadderQuote> receive(Subscription out, int count) {
+        List<LadderQuote> received = new ArrayList<>();
+        while (received.size() < count) {
+            out.poll((b, offset, length, header) -> received.add(decode(b, offset, length)), 10);
+        }
+        return received;
+    }
+
+    private static LadderQuote decode(DirectBuffer buffer, int offset, int length) {
+        LadderQuote quote = new LadderQuote();
+        assertEquals(DecodeResult.OK, new VendorQuoteCodec().decode(buffer, offset, length, quote));
+        return quote;
     }
 
     private void awaitConnected(Subscription subscription) {

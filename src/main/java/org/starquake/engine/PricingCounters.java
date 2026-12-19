@@ -16,14 +16,13 @@ public final class PricingCounters {
     public final AtomicCounter unknownLp;
     public final AtomicCounter notSpot;
     public final AtomicCounter badLevel;
-    public final AtomicCounter notClean;
     public final AtomicCounter accepted;
 
     /** Accepted, but the pair was already waiting to be priced. */
     public final AtomicCounter conflated;
     /** Accepted with levels, but none big enough for our smallest band. */
     public final AtomicCounter tooSmall;
-    /** Sources whose live price was removed because their next quote was rejected. */
+    /** Live prices removed, by a quote with no levels or by one we rejected. */
     public final AtomicCounter withdrawn;
 
     public final AtomicCounter booksTaken;
@@ -36,7 +35,6 @@ public final class PricingCounters {
         unknownLp = counters.newCounter("unknownLp");
         notSpot = counters.newCounter("notSpot");
         badLevel = counters.newCounter("badLevel");
-        notClean = counters.newCounter("notClean");
         accepted = counters.newCounter("accepted");
         conflated = counters.newCounter("conflated");
         tooSmall = counters.newCounter("tooSmall");
@@ -50,7 +48,7 @@ public final class PricingCounters {
         return "received=" + received.get() + " malformed=" + malformed.get()
                 + " notOwned=" + notOwned.get() + " unknownLp=" + unknownLp.get()
                 + " notSpot=" + notSpot.get() + " badLevel=" + badLevel.get()
-                + " notClean=" + notClean.get() + " accepted=" + accepted.get()
+                + " accepted=" + accepted.get()
                 + " conflated=" + conflated.get() + " tooSmall=" + tooSmall.get()
                 + " withdrawn=" + withdrawn.get() + " booksTaken=" + booksTaken.get()
                 + " booksRefused=" + booksRefused.get();

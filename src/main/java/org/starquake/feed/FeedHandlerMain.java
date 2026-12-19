@@ -45,8 +45,8 @@ public final class FeedHandlerMain {
              Subscription subscription = aeron.addSubscription(VendorSimMain.CHANNEL, VendorSimMain.STREAM_ID);
              Publication publication = aeron.addPublication(INTERNAL_CHANNEL, INTERNAL_STREAM_ID);
              AgentRunner runner = new AgentRunner(new BackoffIdleStrategy(), Throwable::printStackTrace, null,
-                     new FeedHandlerAgent(subscription, publication,
-                             new VendorMapper(PairRegistry.DEFAULT, LpRegistry.DEFAULT), counters));
+                     new FeedHandlerAgent(subscription, publication, PairRegistry.DEFAULT, LpRegistry.DEFAULT,
+                             counters));
              // Counters can be read from any thread, so reporting stays off the hot one.
              ScheduledExecutorService reporter = Executors.newSingleThreadScheduledExecutor()) {
 

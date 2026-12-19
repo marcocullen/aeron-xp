@@ -18,7 +18,6 @@ import org.starquake.codec.VendorQuoteCodec;
 import org.starquake.feed.FeedCounters;
 import org.starquake.feed.FeedHandlerAgent;
 import org.starquake.feed.Ticks;
-import org.starquake.feed.VendorMapper;
 import org.starquake.refdata.LpRegistry;
 import org.starquake.refdata.PairRegistry;
 import org.starquake.sbe.InstrumentType;
@@ -36,8 +35,6 @@ import static org.starquake.engine.Quotes.quote;
 
 @Timeout(20)
 class PricingAgentTest {
-    /** The test cleanser turns away quotes with this id. */
-    private static final long NOT_CLEAN = -1;
     private static final long[] BANDS = {1, 5};
 
     private final UnsafeBuffer buffer = new UnsafeBuffer(ByteBuffer.allocateDirect(1024));
@@ -67,7 +64,6 @@ class PricingAgentTest {
         feedA = aeron.addPublication("aeron:ipc", 1);
         feedB = aeron.addPublication("aeron:ipc", 2);
         agent = new PricingAgent(new ShardConfig(1, 1, 2), LpRegistry.DEFAULT.maxLpId(), BANDS,
-                quote -> quote.quoteId != NOT_CLEAN,
                 (quotes, slot, into) -> aggregator.aggregate(quotes, slot, into), book -> handler.onBook(book),
                 counters, inA, inB);
         awaitConnected(feedA);
@@ -191,23 +187,24 @@ class PricingAgentTest {
     }
 
     @Test
-    void aQuoteWeCannotUseRemovesThePriceItWouldHaveReplaced() {
-        LadderQuote notClean = quote(1, 2, band(1, 100, 110));
-        notClean.quoteId = NOT_CLEAN;
-
+    void aWithdrawalOrAQuoteWeCannotUseRemovesTheSourcesPrice() {
         send(feedA, quote(1, 1, band(1, 101, 109)));
         send(feedA, quote(1, 2, band(1, 100, 110)));
         runUntilIdle();
-        // LP 1 pulls its bid by sending zero.
         send(feedA, quote(1, 1, band(1, 0, 109)));
         runUntilIdle();
-        send(feedA, notClean);
+        send(feedA, quote(1, 2));
         runUntilIdle();
 
         assertEquals(List.of("1:101/109", "1:100/110", "1:none"), books);
         assertEquals(2, counters.withdrawn.get());
         assertEquals(1, counters.badLevel.get());
-        assertEquals(1, counters.notClean.get());
+
+        // There is nothing left to withdraw, so nothing to price.
+        send(feedA, quote(1, 2));
+        runUntilIdle();
+        assertEquals(3, books.size());
+        assertEquals(2, counters.withdrawn.get());
     }
 
     @Test
@@ -259,27 +256,33 @@ class PricingAgentTest {
     }
 
     @Test
-    void takesQuotesFromTheFeedHandler() {
+    void aBadTickFromTheVendorRemovesThePriceAllTheWayThrough() {
         try (Subscription vendorIn = aeron.addSubscription("aeron:ipc", 3);
              Publication vendor = aeron.addPublication("aeron:ipc", 3)) {
-            FeedHandlerAgent feedHandler = new FeedHandlerAgent(vendorIn, feedA,
-                    new VendorMapper(PairRegistry.DEFAULT, LpRegistry.DEFAULT),
-                    new FeedCounters(countersManager()));
+            FeedHandlerAgent feedHandler = new FeedHandlerAgent(vendorIn, feedA, PairRegistry.DEFAULT,
+                    LpRegistry.DEFAULT, new FeedCounters(countersManager()));
             awaitConnected(vendor);
             while (!vendorIn.isConnected()) {
                 Thread.onSpinWait();
             }
+            Ticks good = new Ticks();
+            Ticks zeroBid = new Ticks();
+            zeroBid.bid = 0;
+            Ticks noBands = new Ticks();
+            noBands.bands = 0;
 
-            int length = new Ticks().encode(buffer);
-            while (vendor.offer(buffer, 0, length) < 0) {
-                Thread.onSpinWait();
+            for (Ticks ticks : List.of(good, zeroBid, good, noBands)) {
+                int length = ticks.encode(buffer);
+                while (vendor.offer(buffer, 0, length) < 0) {
+                    Thread.onSpinWait();
+                }
+                while (feedHandler.doWork() == 0) {
+                    Thread.onSpinWait();
+                }
+                runUntilIdle();
             }
-            while (feedHandler.doWork() == 0) {
-                Thread.onSpinWait();
-            }
-            runUntilIdle();
 
-            assertEquals(List.of("1:108498000/108502000"), books);
+            assertEquals(List.of("1:108498000/108502000", "1:none", "1:108498000/108502000", "1:none"), books);
         }
     }
 

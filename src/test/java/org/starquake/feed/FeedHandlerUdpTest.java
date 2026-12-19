@@ -59,7 +59,7 @@ class FeedHandlerUdpTest {
             VendorSimAgent sim = new VendorSimAgent(vendorOut, pairs, List.of("LPAA", "LPBB", "LPCC"), 1L,
                     () -> now, 1_000, manager.newCounter("sent"), manager.newCounter("dropped"));
             FeedHandlerAgent feed = new FeedHandlerAgent(in, internalOut,
-                    new VendorMapper(PairRegistry.DEFAULT, LpRegistry.DEFAULT), counters);
+                    PairRegistry.DEFAULT, LpRegistry.DEFAULT, counters);
 
             VendorQuoteCodec codec = new VendorQuoteCodec();
             LadderQuote quote = new LadderQuote();

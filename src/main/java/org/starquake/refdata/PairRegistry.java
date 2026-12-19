@@ -14,15 +14,22 @@ public final class PairRegistry {
     public static final PairRegistry DEFAULT = new PairRegistry(List.of("EURUSD", "GBPUSD", "USDJPY", "AUDUSD"));
 
     private final Long2LongHashMap ids = new Long2LongHashMap(UNKNOWN);
+    private final int maxPairId;
 
     public PairRegistry(List<String> symbols) {
         for (int i = 0; i < symbols.size(); i++) {
             ids.put(key(symbols.get(i)), i + 1);
         }
+        maxPairId = symbols.size();
     }
 
     public int pairId(long key) {
         return (int) ids.get(key);
+    }
+
+    /** Every id is between 1 and this, so arrays can be indexed by it. */
+    public int maxPairId() {
+        return maxPairId;
     }
 
     /** Appends one byte to a key: start from 0 and add the symbol's bytes in order. */

@@ -8,7 +8,8 @@ import org.starquake.vendor.sbe.VendorTickDecoder;
 
 /**
  * Translates the vendor's tick into our quote: text codes to ids, and {@code mantissa x 10^exponent} prices to units of
- * 1e-8. It never rounds: a price that cannot be held exactly is rejected.
+ * 1e-8. It never rounds: a price that cannot be held exactly is rejected. Whether a price makes sense is not its concern,
+ * but the {@link QuoteCleanser}'s.
  *
  * <p>Not thread safe.
  */
@@ -19,11 +20,6 @@ public final class VendorMapper {
     private final PairRegistry pairs;
     private final LpRegistry lps;
 
-    // Bands are converted here first, so a bad price in a late band leaves the target untouched.
-    private final long[] volumes = new long[LadderQuote.MAX_LEVELS];
-    private final long[] bids = new long[LadderQuote.MAX_LEVELS];
-    private final long[] asks = new long[LadderQuote.MAX_LEVELS];
-
     public VendorMapper(PairRegistry pairs, LpRegistry lps) {
         this.pairs = pairs;
         this.lps = lps;
@@ -31,7 +27,8 @@ public final class VendorMapper {
 
     /**
      * @param tick freshly wrapped over a complete message: its bands can only be read once per wrap
-     * @return {@link MapResult#OK}, or why the tick was rejected, in which case {@code into} is untouched
+     * @param into untouched if the source is not known. On any other reject it names the source and has no levels, which
+     *             makes it the withdrawal of whatever the source said before
      */
     public MapResult map(VendorTickDecoder tick, LadderQuote into) {
         long symbol = 0;
@@ -52,9 +49,17 @@ public final class VendorMapper {
             return MapResult.UNKNOWN_LP;
         }
 
+        into.quoteId = tick.sequence();
+        into.sourceTimeNanos = tick.sendTimeNanos();
+        into.pairId = pairId;
+        into.lpId = lpId;
+        into.instrumentType = InstrumentType.SPOT;
+        // Set last, once every band has been converted.
+        into.levelCount = 0;
+
         int shift = PRICE_DECIMALS + tick.exponent();
         if (shift < 0 || shift >= POW10.length) {
-            return MapResult.BAD_PRICE;
+            return MapResult.PRICE_OUT_OF_RANGE;
         }
         long factor = POW10[shift];
         long maxMantissa = Long.MAX_VALUE / factor;
@@ -68,24 +73,19 @@ public final class VendorMapper {
             bands.next();
             long bid = bands.bidMantissa();
             long ask = bands.askMantissa();
-            if (bid <= 0 || ask <= 0 || bid > maxMantissa || ask > maxMantissa) {
-                return MapResult.BAD_PRICE;
+            if (!fits(bid, maxMantissa) || !fits(ask, maxMantissa)) {
+                return MapResult.PRICE_OUT_OF_RANGE;
             }
-            volumes[i] = bands.size();
-            bids[i] = bid * factor;
-            asks[i] = ask * factor;
+            into.volumes[i] = bands.size();
+            into.bids[i] = bid * factor;
+            into.asks[i] = ask * factor;
         }
-
-        into.quoteId = tick.sequence();
-        into.sourceTimeNanos = tick.sendTimeNanos();
-        into.pairId = pairId;
-        into.lpId = lpId;
-        into.instrumentType = InstrumentType.SPOT;
         into.levelCount = count;
-        System.arraycopy(volumes, 0, into.volumes, 0, count);
-        System.arraycopy(bids, 0, into.bids, 0, count);
-        System.arraycopy(asks, 0, into.asks, 0, count);
         return MapResult.OK;
+    }
+
+    private static boolean fits(long mantissa, long maxMantissa) {
+        return mantissa <= maxMantissa && mantissa >= -maxMantissa;
     }
 
     private static long[] powersOfTen() {

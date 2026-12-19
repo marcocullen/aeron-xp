@@ -1,5 +1,8 @@
 # 05: The single-threaded engine
 
+> Since [06](06-cleanse-phase.md), bad ticks are judged in the feed handler and reach the engine as withdrawals. This note
+> describes the code as it is after that slice.
+
 ## What changed
 
 The pricing instance now runs on one thread instead of two. `PricingAgent` reads every feed, keeps the latest prices of
@@ -44,7 +47,11 @@ flowchart TB
         subgraph FT["Thread: feed-handler"]
             FH["FeedHandlerAgent<br/>checks length, tracks sequence"]
             VM["VendorMapper<br/>codes to ids, prices to 1e-8 units"]
+            QC["QuoteCleanser<br/>can this be a price?"]
+            UQ["UnsentQuotes<br/>latest per source, sent later"]
             FH --> VM
+            FH --> QC
+            FH --> UQ
         end
     end
 
@@ -55,7 +62,6 @@ flowchart TB
         subgraph PT["Thread: pricing"]
             OQ["PricingAgent.onQuote<br/>decode and check, once per quote"]
             SC["ShardConfig<br/>pair id to slot"]
-            CL["Cleanser<br/>fit to price from?"]
             LQ["LatestQuotes<br/>latest prices per source and band"]
             AG["Aggregator<br/>today BestPriceAggregator"]
             DP["DirtyPairs<br/>changed pairs, oldest first"]
@@ -64,13 +70,12 @@ flowchart TB
             PR["Pricing rules<br/>skew, markup per tier, rounding"]
             CP["Client quote publication"]
             OQ -->|"1 owned?"| SC
-            OQ -->|"2 accept"| CL
-            OQ -->|"3 update or withdraw"| LQ
-            OQ -->|"4 mark"| DP
-            DP -->|"5 take"| PN
-            PN -->|"6 aggregate"| AG
+            OQ -->|"2 update or withdraw"| LQ
+            OQ -->|"3 mark"| DP
+            DP -->|"4 take"| PN
+            PN -->|"5 aggregate"| AG
             LQ -->|"all sources of the pair"| AG
-            PN -->|"7 CompositeBook"| BH
+            PN -->|"6 CompositeBook"| BH
             BH -.-> PR
             PR -.-> CP
         end
@@ -89,7 +94,7 @@ flowchart TB
 
     classDef now fill:#d3f2d8,stroke:#1a7f37,stroke-width:2px,color:#0b2e13
     classDef planned fill:#eeeeee,stroke:#777777,stroke-width:2px,stroke-dasharray:6 4,color:#444444
-    class VS,A1,FH,VM,A2,OQ,SC,CL,LQ,AG,DP,PN,BH now
+    class VS,A1,FH,VM,QC,UQ,A2,OQ,SC,LQ,AG,DP,PN,BH now
     class MORE,PR,CP,CR,CLIENTS planned
     style VP fill:#eaf2fd,stroke:#1f5fbf,stroke-width:2px,color:#0b2545
     style FP fill:#eaf2fd,stroke:#1f5fbf,stroke-width:2px,color:#0b2545
@@ -127,7 +132,7 @@ sequenceDiagram
     rect rgba(80, 160, 90, 0.15)
         Note over V,H: One tick
         V->>F: VendorTick, EURUSD from LPBB
-        F->>F: VendorMapper.map, then encode
+        F->>F: map, cleanse, then encode
         F->>A: VendorQuote
         Note over P: doWork, cycle 1
         P->>A: poll, at most 32 per feed
@@ -186,9 +191,11 @@ replace.
 flowchart TD
     Q["Quote read from feed f"] --> K{"Decodes, pair owned,<br/>LP id known, spot?"}
     K -->|"no"| DROP["Count it and drop it<br/>malformed, notOwned, unknownLp, notSpot<br/>Stored prices are not touched"]
-    K -->|"yes, so the source is known"| L{"Sizes and prices positive,<br/>and the Cleanser accepts?"}
-    L -->|"yes"| U["accepted<br/>LatestQuotes.update<br/>No levels clears the source"]
-    L -->|"no"| W["badLevel or notClean<br/>LatestQuotes.withdraw"]
+    K -->|"yes, so the source is known"| L{"Sizes and prices positive?"}
+    L -->|"yes, accepted"| Z{"Any levels?"}
+    Z -->|"yes"| U["LatestQuotes.update"]
+    Z -->|"no, a withdrawal"| W["LatestQuotes.withdraw"]
+    L -->|"no, badLevel"| W
     U --> M["DirtyPairs.mark"]
     W --> HAD{"Did the source<br/>have a price?"}
     HAD -->|"yes, withdrawn + 1"| M
@@ -197,7 +204,7 @@ flowchart TD
 
     classDef bad fill:#fde2e0,stroke:#b42318,color:#4a0d08
     classDef good fill:#d3f2d8,stroke:#1a7f37,color:#0b2e13
-    class DROP,W bad
+    class DROP bad
     class U,M,R good
 ```
 
@@ -223,18 +230,17 @@ A price is `mantissa x 10^exponent`, so 108498 with exponent -5 is 1.08498.
 message of the wrong type or too short is `malformed`. Then `trackSequence` compares 13 with what it expected. A jump
 forward adds to `ticksMissed`. The tick itself still goes on.
 
-**3. It is translated.** `VendorMapper.map` packs the six letters of `EURUSD` into a `long` and looks up pair id 1.
-`LPBB` becomes LP id 2. The price scale is `10^(8 - 5) = 1000`, so **108498 becomes 108498000**, in units of 1e-8. From
-here on every price is a whole number in that unit. The levels are copied to scratch arrays first, then to a reused
-`LadderQuote`, so a bad fourth level cannot leave half a quote behind. The vendor's sequence number becomes the quote
-id, 13.
+**3. It is translated and checked.** `VendorMapper.map` packs the six letters of `EURUSD` into a `long` and looks up pair
+id 1. `LPBB` becomes LP id 2. The price scale is `10^(8 - 5) = 1000`, so **108498 becomes 108498000**, in units of 1e-8.
+From here on every price is a whole number in that unit. The levels go into a reused `LadderQuote`. The vendor's
+sequence number becomes the quote id, 13. Then `QuoteCleanser.check` asks whether the quote can be a price at all: positive,
+and not crossed.
 
-It can be rejected here as `unknownSymbol`, `unknownLp`, `badPrice` or `tooManyBands` (more than 10). Then it is counted
-and dropped, and the engine never hears of it.
+An unknown symbol or LP is counted and dropped. Any other reject is counted and goes on as a withdrawal.
 
 **4. It is published.** `FeedHandlerAgent.publish` claims 130 bytes of the log with `tryClaim`, and
 `VendorQuoteCodec.encode` writes straight into them. If Aeron will not take it, the quote is counted as `backPressured`
-or `notConnected` and dropped. The feed handler never waits.
+or `notConnected` and kept in `UnsentQuotes`, to be sent when there is room. The feed handler never waits.
 
 **5. The engine picks it up.** `PricingAgent.doWork` polls feed 0. Aeron calls `onQuote(0, ...)` with the position of
 the message in the log. `VendorQuoteCodec.decode` copies the fields into the engine's one reused `LadderQuote`.
@@ -248,7 +254,6 @@ the message in the log. `VendorQuoteCodec.decode` copies the fields into the eng
 | LP id is between 1 and 3 | `unknownLp` | we keep none for this id |
 | It is spot | `notSpot` | stays, a forward does not replace a spot price |
 | Every size, bid and ask is above zero | `badLevel` | **withdrawn** |
-| `Cleanser.accept`. The only one in the code accepts everything | `notClean` | **withdrawn** |
 
 Our quote passes, so `accepted` goes up.
 
@@ -318,17 +323,12 @@ may pause instead of retrying at full speed.
 
 ## Walkthrough: a price is pulled
 
-LPBB no longer wants to trade EURUSD. Three ways that can arrive:
+LPBB no longer wants to trade EURUSD. It sends a tick with no bands, or a bid of 0. The feed handler turns the second into
+the first, so either way the engine reads a quote with no levels. It counts as `accepted`. `LatestQuotes.withdraw` writes
+"no price" into cells 6, 7 and 8 on both sides, and returns true because there was a price. `withdrawn` goes up and the
+pair is marked. The next book is LPAA alone: 108497000 / 108501000 at 1M.
 
-- **A quote with no levels.** This is the clean way. `VendorMapper` lets it through and the engine handles it, though no
-  test yet sends one the whole way. The quote is `accepted`. `update` finds no level for any band, so it writes "no
-  price" into cells 6, 7 and 8 on both sides, and the pair is marked. The next book is LPAA alone: 108497000 / 108501000
-  at 1M.
-- **A quote the engine rejects**, say with a size of 0, which `VendorMapper` does not check. It counts as `badLevel`.
-  `LatestQuotes.withdraw` clears the same cells and returns true because there was a price. `withdrawn` goes up and
-  the pair is marked. The book is the same.
-- **A vendor tick with a bid of 0.** Today this does **not** pull the price. `VendorMapper` rejects it as `badPrice`,
-  the engine never sees it, and the old price stays. See the gaps below.
+If LPBB sends the same again, there is nothing left to remove, so the pair is not marked and nothing is priced.
 
 If LPAA pulls its price too, no source is left. The book is still built and handed over, with `hasPrice` false for every
 band. That is a message, not an error: stop quoting this pair. Without it, the handler would believe the last price is
@@ -367,7 +367,8 @@ production latency.
   is also the likeliest to be stale or wrong, so it should not be built into the store. Timed again after the split, the
   cost was the same.
 - **Cost:** `LatestQuotes` still maps prices to our bands when it stores them, so every aggregator works per band and none
-  can see the raw levels. And `CompositeBook` names one source per price, which a blended price does not have.
+  can see the raw levels. And `CompositeBook` names one source per price, which a blended price does not have: it is
+  marked `NO_SOURCE`.
 
 ### Aggregation stays on the pricing thread
 
@@ -449,7 +450,7 @@ production latency.
 
 ### Counters with one writer
 
-- **Alternative:** `AtomicCounter.increment`, which the feed handler still uses.
+- **Alternative:** `AtomicCounter.increment`.
 - **Why:** `increment` is an atomic read-modify-write, safe with many writers. Only the pricing thread writes these
   counters, so `incrementOrdered` is enough: a plain read, then an ordered write. Other threads can still read them, and
   see each value a moment late at worst.
@@ -469,16 +470,11 @@ add a handoff around them rather than rewrite them. Note 04 says what that hando
 
 ## Known gaps
 
-- **Cleansing is not one phase yet.** The rules are spread over `VendorMapper`, `PricingAgent` and the `Cleanser` stub.
-  They are in the right place in the sequence, before conflation, because conflation would let a bad tick overwrite a good
-  one. The plan is to check each source once, in the feed handler, and to compare sources after aggregation. See
-  [ARCHITECTURE.md](../ARCHITECTURE.md).
 - **Silence is not noticed.** An LP that goes quiet, or a feed that dies, leaves its last prices in the composite for
   ever.
-- **The feed handler keeps bad news to itself.** A tick it rejects, a gap in the sequence, or a quote it could not
-  publish is only counted there. The engine goes on with the old price. So the rule "a rejected quote withdraws the old
-  price" holds inside the engine, not yet from end to end.
-- **Crossed prices are not rejected.** Nothing stops a bid above the ask, within one quote or across sources.
+- **A gap is only counted.** When the vendor's sequence jumps, something was lost, but the engine is not told.
+- **Crossed composites are not rejected.** The feed handler rejects a crossed ladder, but nothing stops one LP's bid from
+  being above another's ask.
 - **A pair whose pricing threw** waits for its next quote.
 - **No receive timestamp.** We cannot measure how long a quote took, or how old a price is. The vendor's send time is
   decoded, but the engine does not use it.
