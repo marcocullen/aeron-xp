@@ -5,7 +5,7 @@ Features of the FX pricing engine, one branch and PR each (`feature/NN-name`, ti
 ## Order
 Feature numbers are names, not an order. Done: 0 to 6, 8 to 10, 13 to 15, 17 to 22. Then:
 
-**25 → 26, 27, 28 and 29 side by side → 30**, the request for quote service. Then rest of 16, on Linux → 7 → 11 → 12
+**25 → 26 to 30 side by side → 31**, the request for quote service. Then rest of 16, on Linux → 7 → 11 → 12
 
 | Epic | Features |
 |---|---|
@@ -13,7 +13,7 @@ Feature numbers are names, not an order. Done: 0 to 6, 8 to 10, 13 to 15, 17 to 
 | Observation: how long each stage takes, live | 13 to 16 |
 | Trust: never price from a bad source | 7 |
 | Tiers and control: each client tier its own price, set live by the desk | 18, 19, 10, 20, 21, 22 |
-| Request for quote: a client asks, and gets the best matches | 25 to 30 |
+| Request for quote: a client asks, and gets the best matches at its own price | 25 to 31 |
 | Operations | 11, 12 |
 
 Until Feature 7, a silent source stays live and a spike reaches the price. That is fine against a simulator, not for real use.
@@ -171,14 +171,15 @@ The design, the contract and what done means for each feature are in [docs/RFQ.m
 | 25 | RFQ contracts, and proof that Aeron response channels work for us | pending |
 | 26 | Last quotes and matching | pending |
 | 27 | RFQ service | pending |
-| 28 | RFQ client with failover, and load generator | pending |
+| 28 | RFQ client with failover, and a simulation of 5,000 clients | pending |
 | 29 | RFQ page, with the live age of a price and the round trip | pending |
-| 30 | Run it all, with two instances, and measure | pending |
+| 30 | Client overlays: set by the desk, for one named client | pending |
+| 31 | Run it all with two instances, and show how many clients it carries and the time from vendor to client | pending |
 
 ## Backlog
 Before a second feed handler joins one subscription: tell feeds apart by the `feedId` in the message. Today they would replace each other's prices ([review C1](docs/reviews/2026-12-19-tier-1-review.md)).
 Choose the aggregation (weighted mid, median, LP pools per tier). Registries loaded, not compiled in. A login for the control panel.
-Keep spot and forward books apart, per-shard multicast groups, Linux pinning, quotes a client can deal on, remove the old archive demos from the jar and rewrite the README.
+Keep spot and forward books apart, per-shard multicast groups, Linux pinning, quotes a client can deal on, remove the old archive demos from the jar.
 
 ## Notes
 
