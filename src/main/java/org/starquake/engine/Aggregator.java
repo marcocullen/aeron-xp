@@ -9,7 +9,8 @@ public interface Aggregator {
     /**
      * @param quotes read only
      * @param into   reused, so every band must be written, with {@link CompositeBook#NO_PRICE} on both sides where
-     *               there is no price. The caller fills in the pair id
+     *               there is no price, and {@link CompositeBook#NO_SOURCE} as the feed of any price that did not come
+     *               from one source alone. The caller fills in the pair id
      */
     void aggregate(LatestQuotes quotes, int slot, CompositeBook into);
 }

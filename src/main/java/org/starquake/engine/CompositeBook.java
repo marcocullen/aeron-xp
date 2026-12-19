@@ -1,15 +1,19 @@
 package org.starquake.engine;
 
 /**
- * One price per side in each standard band for one pair, and the quote each came from. Mutable and pre-allocated. All arrays
+ * One price per side in each standard band for one pair, and the quote it came from, if it came from just one. Mutable and pre-allocated. All arrays
  * have one entry per band, smallest first.
  *
- * <p>A band that no source can fill has {@link #NO_PRICE} on both sides. Its feed, LP and quote ids are then left over
- * from an earlier book and mean nothing, so check {@link #hasPrice} first.
+ * <p>A band that no source can fill has {@link #NO_PRICE} on both sides.
  */
 public final class CompositeBook {
     /** Never a real price: those are positive. */
     public static final long NO_PRICE = 0;
+    /**
+     * In place of a feed, for a side with no price, or one blended from several sources. The LP and quote id then mean
+     * nothing. A blended price is traced by aggregating the recorded quotes again, not by a list of names here.
+     */
+    public static final int NO_SOURCE = -1;
 
     public final int bandCount;
     public final long[] volumes;

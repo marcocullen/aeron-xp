@@ -46,6 +46,8 @@ public final class BestPriceAggregator implements Aggregator {
             if (into.bids[band] == LatestQuotes.NO_BID) {
                 into.bids[band] = CompositeBook.NO_PRICE;
                 into.asks[band] = CompositeBook.NO_PRICE;
+                into.bidFeeds[band] = CompositeBook.NO_SOURCE;
+                into.askFeeds[band] = CompositeBook.NO_SOURCE;
             } else {
                 nameSources(quotes, slot, band, into);
             }

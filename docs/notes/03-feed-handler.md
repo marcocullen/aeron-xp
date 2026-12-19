@@ -1,5 +1,8 @@
 # 03: The feed handler
 
+> Since [06](06-cleanse-phase.md), a tick we cannot use is published as a withdrawal, a quote that cannot be sent is kept
+> and sent later, and the mapper no longer needs its scratch arrays.
+
 ## What changed
 
 `FeedHandlerAgent` reads the vendor stream, `VendorMapper` translates each tick into our `VendorQuote`, and it is

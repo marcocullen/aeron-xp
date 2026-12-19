@@ -72,6 +72,8 @@ class BestPriceAggregatorTest {
                         + "/" + book.asks[i] + "@" + book.askLpIds[i]);
             } else {
                 assertEquals(CompositeBook.NO_PRICE, book.asks[i]);
+                assertEquals(CompositeBook.NO_SOURCE, book.bidFeeds[i]);
+                assertEquals(CompositeBook.NO_SOURCE, book.askFeeds[i]);
             }
         }
         assertEquals(List.of(bands), actual);

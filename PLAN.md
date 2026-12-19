@@ -27,7 +27,7 @@ Status: done (#5), replaced by PR5
 - Tests only, no runnable main.
 
 ## PR5: Single-threaded engine (`org.starquake.engine`)
-Status: in review
+Status: done (#6)
 - `PricingAgent`: one thread per shard. Each cycle polls every feed (at most 32 fragments each), then builds and hands over one dirty pair.
 - `LatestQuotes` (conflation): per quote, keeps one source's prices per standard band.
 - `Aggregator` (interface) and `BestPriceAggregator`: per priced pair, combines all sources into a `CompositeBook`.
@@ -35,39 +35,50 @@ Status: in review
 - A rejected quote from a known source withdraws the price it would have replaced. A refused book is offered again, rebuilt from the latest quotes.
 - Tests only, no runnable main.
 
-## PR6: Cleanse phase and source health
-Status: pending
-- A cleanse phase in the feed handler, before publishing, for every rule that needs one source only: bad price or size, crossed within one LP, spike against its own last price. It replaces the checks in `VendorMapper`, and the engine's `Cleanser` stub goes.
-- A rejected tick with a known pair and LP publishes a withdrawal (a quote with no levels). One that cannot be sent is kept and retried.
-- A sanity phase after aggregation for rules that compare sources: too far from the others, crossed composite.
-- Per-source state (live, stale, down) and last-update time; expiry for quiet LPs; feed disconnect takes its sources down.
-- The feed handler tells the engine about gaps and dropped quotes, instead of only counting them.
+## PR6: Cleanse phase (`org.starquake.feed`)
+Status: in review
+- `QuoteCleanser`: one source at a time, every tick, before publishing. Bad size or price, crossed ladder, spike against its own last good mid. A new price is believed once 3 quotes in a row agree (`CleanseRules`).
+- `VendorMapper` only translates. A reject with a known pair and LP is published as a withdrawal (a quote with no levels).
+- `UnsentQuotes`: the latest quote or withdrawal of each source that could not be sent, retried every cycle.
+- The engine's `Cleanser` stub is gone. `CompositeBook.NO_SOURCE` marks a price that is missing or blended.
 
-## PR7: Identity and time on the wire
+## PR7: Source health and cross-source sanity
 Status: pending
-- Feed id, vendor session, receive timestamp and registry version in `pricing-schema.xml`. Registries loaded, not compiled in.
+- Engine: last-update time per source from an injected clock, read on arrival, so it needs nothing new on the wire. A quiet source expires, with a limit per pair.
+- Engine: a feed whose Aeron image goes away takes all its sources down.
+- Feed handler: a vendor disconnect, a new session or a sequence gap withdraws every source of that feed. We cannot tell which source a gap hit.
+- Sanity phase after aggregation: a source too far from the others, a crossed composite.
+- Simulator: switches to inject bad ticks, gaps and silence, so all of this can be watched running.
+
+## PR8: Identity and time on the wire
+Status: pending
+- Feed id, vendor session, our own stream sequence (quote ids are no longer in order after a resend), feed handler receive timestamp and registry version in `pricing-schema.xml`. Registries loaded, not compiled in.
 - `FeedHandlerMain` stops importing `VendorSimMain`.
 
-## PR8: Runnable engine and latency benchmark
+## PR9: Runnable engine and latency benchmark
 Status: pending
 - `ClientQuote` message, `ClientTier` enum, pass-through `Pricer`, `PricingMain`, `CountersReporter`.
 - HdrHistogram tick-to-quote latency and staleness, steady and under burst, with busy-spin dedicated threads. macOS numbers indicative only.
-- Use it to decide: one thread or two, and whether the feed handler should sit on the pricing box.
+- Use it to decide: one thread or two, the fragment limit of 32, and whether the feed handler should sit on the pricing box.
 - Two instances sharing a driver and an endpoint: a stalled one must not silence the other.
 
-## PR9: House configuration and real pricing
+## PR10: House configuration and real pricing
 Status: pending
-- `PairConfig` (including bands per pair), `PairConfigStore`; `Pricer`: mid → skew → per tier and band markup → round away from mid; per-pair throttle where the dirty pair is taken, so a suppressed price is never aggregated, with a timer so the last one is still sent.
-- Choose the aggregation: best price, weighted mid, median, LP pools per tier. Decide how a blended price names its sources.
+- `PairConfig` (bands, spike limit, expiry and throttle per pair), `PairConfigStore`.
+- `Pricer`: mid → skew → per tier and band markup → round away from mid.
+- Per-pair throttle where the dirty pair is taken, so a suppressed price is never aggregated, with a timer so the last one is still sent.
+- Choose the aggregation: best price, weighted mid, median, LP pools per tier.
 - Tests: table-driven pricing, rounding, throttle.
 
-## PR10: Snapshots, failover, kill switch
+## PR11: Snapshots, failover, kill switch
 Status: pending
-- A restarted instance gets the current price of quiet pairs. Standby feed handler and A/B arbitration. Stop quoting per pair and globally.
+- A restarted instance gets the current price of quiet pairs, from a last-value cache in the feed handler. `UnsentQuotes` already keeps one quote per source and is the place to start.
+- Standby feed handler and A/B arbitration. Stop quoting per pair and globally.
 
-## PR11: Run the whole topology, replay
+## PR12: Run the whole topology, replay
 Status: pending
 - `docs/RUNNING.md` and a script: vendor sim, feed handler, 2 pricing instances on different shards.
+- Record raw vendor ticks at the feed handler, before cleansing, for audit.
 - Record inputs in the order the pricing thread consumed them, with configuration and time; replay gives identical quotes.
 
 ## Backlog
@@ -83,7 +94,8 @@ Keep spot and forward books apart, per-shard multicast groups, Linux pinning, Do
 - The multi-LP composite book moved from the backlog into PR4.
 - Shards are by pair, never by vendor.
 - The same LP on two vendor feeds is two separate prices, so ladders are keyed by feed and LP.
-- `ClientQuote` and `ClientTier` were deferred from PR1 to PR8.
+- `ClientQuote` and `ClientTier` were deferred from PR1 to PR9.
+- The cleanse phase and source health were one slice. Split in PR6 and PR7: the first judges what a source says, the second notices when it says nothing.
 - Marco reads, reviews and is quizzed; Claude writes the code.
 
 **Schemas and types**
@@ -94,8 +106,9 @@ Keep spot and forward books apart, per-shard multicast groups, Linux pinning, Do
 
 **Decisions**
 - Phases: cleanse (per source) → conflate → aggregate → sanity (across sources) → price → publish. Aggregation is a phase on the pricing thread, not a process, until several consumers need the same aggregate.
-- Bad market data is counted (`AtomicCounter`) and dropped; exceptions are for our bugs (`CountedErrorHandler` + `DistinctErrorLog`).
-- Publishers never wait on a consumer: count and continue. Output back-pressure keeps the pair dirty rather than dropping the newest price.
+- Bad market data is counted (`AtomicCounter`) and, when its source is known, replaced by a withdrawal. It is never silently dropped. Exceptions are for our bugs (`CountedErrorHandler` + `DistinctErrorLog`).
+- Publishers never wait on a consumer, and never lose the newest price: the feed handler keeps the latest unsent quote per source, and the engine keeps the pair dirty.
+- A composite price names the one quote it came from, or `NO_SOURCE` if it is missing or blended. A blended price is explained by replay, not by a list of sources in the book.
 - Clocks are injected (`NanoClock`) so rate limits and throttles are tested without sleeping, and time can be replayed.
 - Composite prices are kept for fixed standard bands, set by us, so an LP cannot change which sizes we price.
 

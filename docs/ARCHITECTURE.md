@@ -7,7 +7,7 @@ The design we are building, not only what exists today (see the roadmap). Where 
 
 ```
  FEED HANDLER, one per vendor
-   decode → normalise → [cleanse each source] → publish the quote, [or a withdrawal]
+   decode → normalise → cleanse each source → publish the quote, or a withdrawal
 
  PRICING INSTANCE, one thread per shard (PricingAgent)
    decode → shard filter → safety checks
@@ -61,6 +61,10 @@ interface because there is more than one right answer. `BestPriceAggregator` tak
 band. That is the simplest rule, and a trusting one: the best price is also the likeliest to be stale or wrong. A weighted
 mid, a median, or a different set of LPs per client tier would be other implementations.
 
+A book names the quote behind each price: feed, LP and quote id. A blended price comes from many, so it is marked
+`NO_SOURCE`. To explain one, aggregate the recorded quotes again: a list of names in the book would cost space on every
+price and still not say how they were weighted.
+
 It shares the pricing thread. A process of its own would add a hop to every price, and pays off only when several
 consumers need the same aggregate, such as risk, or crosses whose legs sit on different shards.
 
@@ -74,21 +78,21 @@ rule that looks for spikes has to see every tick. A rule belongs where the data 
 
 - **One source is enough** (bad price or size, crossed within one LP, a spike against its own last price): the feed
   handler. Each tick is checked once however many instances there are, off the pricing thread, and it scales by vendor.
-- **All sources are needed** (too far from the others, a crossed composite): after aggregation.
+- **All sources are needed** (too far from the others, a crossed composite): after aggregation. Planned for PR7.
 
-The engine keeps only the checks that protect itself, such as the bounds of an LP id.
-
-Today the rules are still spread over `VendorMapper`, `PricingAgent` and the `Cleanser` stub. PR6 gathers them.
+The first kind is `QuoteCleanser`, explained in [notes/06](notes/06-cleanse-phase.md). The engine keeps only the checks
+that protect itself: the bounds of an LP id, and positive prices, because zero means "no price" to it.
 
 ## A price we cannot trust is removed
 
-A rejected quote replaces nothing, but the price it was meant to replace is dead too. So once the engine knows the source,
-a reject withdraws that source's prices for the pair. When no source is left, the book is handed over empty, which tells
-pricing to stop quoting.
+A rejected quote replaces nothing, but the price it was meant to replace is dead too. So when the source is known, the
+feed handler publishes a withdrawal in its place: a quote with no levels. The engine then removes that source's prices
+for the pair. When no source is left, the book is handed over empty, which tells pricing to stop quoting.
 
-This stops at the engine for now. A quote that the feed handler rejects or cannot publish is only counted there, so the
-old price stays live. So does the price of an LP that goes silent or a feed that dies. In PR6 the feed handler
-publishes a withdrawal instead: a quote with no levels, which the engine already understands.
+Nothing the feed handler has to say is lost to back-pressure. It never waits, but keeps the latest unsent quote or
+withdrawal of each source and sends it when it can.
+
+An LP that goes silent and a feed that dies still leave their last prices live. That is PR7.
 
 ## Determinism
 
@@ -113,10 +117,11 @@ Agrona `AtomicCounter`, and drop. Exceptions stay for programming errors, with a
 | 2 | Topology and simulated vendor feed | merged |
 | 3 | Feed handler: vendor format to internal | merged |
 | 4 | Ingress thread and conflating ring | merged, replaced by 5 |
-| 5 | Single-threaded engine, conflation before combining | in review |
-| 6 | Cleanse phase and source health | |
-| 7 | Identity and time on the wire | |
-| 8 | Runnable engine, client quotes, latency benchmark | |
-| 9 | House configuration and real pricing | |
-| 10 | Snapshots, failover, kill switch | |
-| 11 | Replay | |
+| 5 | Single-threaded engine, conflation before combining | merged |
+| 6 | Cleanse phase in the feed handler, withdrawals | in review |
+| 7 | Source health and cross-source sanity | |
+| 8 | Identity and time on the wire | |
+| 9 | Runnable engine, client quotes, latency benchmark | |
+| 10 | House configuration and real pricing | |
+| 11 | Snapshots, failover, kill switch | |
+| 12 | Replay | |

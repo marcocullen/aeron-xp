@@ -27,7 +27,6 @@ public final class PricingAgent implements Agent {
     private final FragmentHandler[] handlers;
     private final int maxLpId;
     private final ShardConfig shard;
-    private final Cleanser cleanser;
     private final LatestQuotes quotes;
     private final Aggregator aggregator;
     private final BookHandler bookHandler;
@@ -39,11 +38,10 @@ public final class PricingAgent implements Agent {
     private final CompositeBook book;
 
     /** @param bands the sizes we price, ascending */
-    public PricingAgent(ShardConfig shard, int maxLpId, long[] bands, Cleanser cleanser, Aggregator aggregator,
+    public PricingAgent(ShardConfig shard, int maxLpId, long[] bands, Aggregator aggregator,
                         BookHandler bookHandler, PricingCounters counters, Subscription... subscriptions) {
         this.shard = shard;
         this.maxLpId = maxLpId;
-        this.cleanser = cleanser;
         this.aggregator = aggregator;
         this.bookHandler = bookHandler;
         this.counters = counters;
@@ -90,20 +88,20 @@ public final class PricingAgent implements Agent {
             return;
         }
 
-        // From here on we know whose price this replaces. If we cannot use the new one, the old one is dead too.
+        // The feed handler has judged whether the quote is believable. This only protects LatestQuotes, where zero means no
+        // price. We know whose price this replaces, so if we cannot use the new one, the old one is dead too.
         if (!hasValidLevels(quote)) {
             counters.badLevel.incrementOrdered();
             withdraw(slot, feed);
             return;
         }
-        if (!cleanser.accept(quote)) {
-            counters.notClean.incrementOrdered();
+
+        counters.accepted.incrementOrdered();
+        if (quote.levelCount == 0) {
             withdraw(slot, feed);
             return;
         }
-
-        counters.accepted.incrementOrdered();
-        if (!quotes.update(slot, feed, quote) && quote.levelCount > 0) {
+        if (!quotes.update(slot, feed, quote)) {
             counters.tooSmall.incrementOrdered();
         }
         if (!dirty.mark(slot)) {
