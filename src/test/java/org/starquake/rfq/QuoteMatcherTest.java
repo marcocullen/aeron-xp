@@ -505,7 +505,8 @@ class QuoteMatcherTest {
     void allocatesNothingOnceWarm() {
         ClientQuote[] full = new ClientQuote[28];
         for (int i = 0; i < full.length; i++) {
-            full[i] = quote(GOLD, i + 1, MILLION, PRICE, PRICE + (28 - i) * TICK, 5 * MILLION, PRICE, PRICE + 30 * TICK);
+            full[i] = quote(GOLD, i + 1, MILLION, PRICE, PRICE + (28 - i) * TICK,
+                    5 * MILLION, PRICE, PRICE + 30 * TICK);
         }
         RfqRequest any = request(RfqRequest.ANY_PAIR, MILLION);
         any.maxSpreadMilliBps = 100_000;

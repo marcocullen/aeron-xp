@@ -18,8 +18,8 @@ import java.util.Map;
 import java.util.function.Predicate;
 
 /**
- * docs/RFQ.md, "How matches are found", written down as literally as possible: lists, fractions and sorting. Slow, and shares
- * no arithmetic with {@link QuoteMatcher}, so that the two can be compared.
+ * docs/RFQ.md, "How matches are found", written down as literally as possible: lists, fractions and sorting. Slow, and
+ * shares no arithmetic with {@link QuoteMatcher}, so that the two can be compared.
  */
 final class SlowMatcher {
     private static final BigInteger MAX_PRICE = BigInteger.TWO.pow(60);

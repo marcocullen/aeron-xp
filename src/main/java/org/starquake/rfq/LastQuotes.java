@@ -4,17 +4,17 @@ import org.starquake.codec.ClientQuote;
 import org.starquake.refdata.ClientTier;
 
 /**
- * The last quote of every pair for every client tier, in plain arrays. A cell is one pair for one tier. House has none: no
- * client may see it.
+ * The last quote of every pair for every client tier, in plain arrays. A cell is one pair for one tier. House has none:
+ * no client may see it.
  *
- * <p>Quotes come from the network, so a band is kept only if its size and its bid are above 0 and its ask is above its bid.
- * The engine sends no others. If they came all the same, widening them would invent a price, so there is no price instead.
- * The bands may come in any order.
+ * <p>Quotes come from the network, so a band is kept only if its size and its bid are above 0 and its ask is above its
+ * bid. The engine sends no others. If they came all the same, widening them would invent a price, so there is no price
+ * instead. The bands may come in any order.
  */
 final class LastQuotes {
     /**
-     * Over 11 billion in our units of 1e-8, so no real price comes near it. Up to here a bid and an ask can be added, with
-     * any overlay on top, and the sum fits in a {@code long}.
+     * Over 11 billion in our units of 1e-8, so no real price comes near it. Up to here a bid and an ask can be added,
+     * with any overlay on top, and the sum fits in a {@code long}.
      */
     static final long MAX_PRICE = 1L << 60;
 

@@ -32,8 +32,8 @@ class QuoteMatcherRandomTest {
             oneMarket(seed, new Random(seed));
         }
         // Otherwise the test would prove less than it seems to.
-        for (String needed : List.of("QUOTED NONE", "NO_PRICE NONE", "NO_MATCH AMOUNT", "NO_MATCH CLIENT", "NO_MATCH AGE",
-                "NO_MATCH SPREAD", "size tie", "pair tie", "full answer", "refused quote")) {
+        for (String needed : List.of("QUOTED NONE", "NO_PRICE NONE", "NO_MATCH AMOUNT", "NO_MATCH CLIENT",
+                "NO_MATCH AGE", "NO_MATCH SPREAD", "size tie", "pair tie", "full answer", "refused quote")) {
             assertTrue(seen.getOrDefault(needed, 0) >= 100, needed + " is too rare: " + seen);
         }
     }

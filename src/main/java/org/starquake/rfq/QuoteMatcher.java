@@ -7,11 +7,11 @@ import org.starquake.refdata.CurrencyCode;
 import org.starquake.refdata.PairRegistry;
 
 /**
- * Finds the best matches for a request in the last quotes of the client's tier, with the client's overlay applied. The rules
- * are in docs/RFQ.md, "How matches are found".
+ * Finds the best matches for a request in the last quotes of the client's tier, with the client's overlay applied. The
+ * rules are in docs/RFQ.md, "How matches are found".
  *
- * <p>It looks at every band of every pair asked for, at most 28 pairs with a few bands each, and keeps the best in the arrays
- * of the answer itself, sorted. Not thread safe.
+ * <p>It looks at every band of every pair asked for, at most 28 pairs with a few bands each, and keeps the best in the
+ * arrays of the answer itself, sorted. Not thread safe.
  */
 public final class QuoteMatcher implements PriceBoard {
     /** The engine repeats every price within a second. One not heard for this long is not used. */
@@ -35,8 +35,8 @@ public final class QuoteMatcher implements PriceBoard {
     /**
      * {@inheritDoc}
      *
-     * <p>A band whose prices cannot be right is left out, see {@link LastQuotes}. If that leaves none, the price is removed,
-     * and the quote counts as kept: it is the newest there is, and the one before it no longer holds.
+     * <p>A band whose prices cannot be right is left out, see {@link LastQuotes}. If that leaves none, the price is
+     * removed, and the quote counts as kept: it is the newest there is, and the one before it no longer holds.
      */
     @Override
     public boolean onQuote(int tierId, int publisher, ClientQuote quote, long now) {
