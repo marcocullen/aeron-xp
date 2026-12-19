@@ -58,6 +58,67 @@ class LatestQuotesTest {
         assertEquals(1, quotes.lpIdOf(5));
     }
 
+    /**
+     * Review finding C1: the feed id on the wire does not take part in source identity. A source is the subscription
+     * position and the LP id, so the same LP from two vendors that reach one subscription lands on one source, and the
+     * second quote silently overwrites the first. The wire carries a feedId precisely to tell those apart, and nothing
+     * in the engine reads it.
+     */
+    @Test
+    void aDifferentFeedIdOnTheSameSubscriptionIsTheSameSource() {
+        LadderQuote fromVendorOne = quote(1, 1, band(1, 100, 110));
+        fromVendorOne.feedId = 60_001;
+        fromVendorOne.quoteId = 11;
+        LadderQuote fromVendorTwo = quote(1, 1, band(1, 200, 210));
+        fromVendorTwo.feedId = 60_002;
+        fromVendorTwo.quoteId = 22;
+
+        quotes.update(0, 0, fromVendorOne);
+        quotes.update(0, 0, fromVendorTwo);
+
+        // One source, one cell: the second vendor's price replaced the first, and nothing counted or complained.
+        assertPrices(0, 1, "200/210", NONE, NONE);
+        assertEquals(22, quotes.quoteId(0, 1));
+    }
+
+    /**
+     * Review finding C2, first half: position, not the wire feedId, decides the source. Two feeds with the same feedId
+     * on the wire stay apart, because they are two subscriptions.
+     */
+    @Test
+    void theSameFeedIdOnTwoSubscriptionsStaysTwoSources() {
+        LadderQuote onFeedZero = quote(1, 1, band(1, 100, 110));
+        onFeedZero.feedId = 60_001;
+        LadderQuote onFeedOne = quote(1, 1, band(1, 200, 210));
+        onFeedOne.feedId = 60_001;
+
+        quotes.update(0, 0, onFeedZero);
+        quotes.update(0, 1, onFeedOne);
+
+        assertPrices(0, 1, "100/110", NONE, NONE);
+        assertPrices(0, 5, "200/210", NONE, NONE);
+    }
+
+    /**
+     * Review finding C2, second half: update stores unconditionally. A quote with an older stream sequence — a
+     * duplicate after a retry, or a publisher that restarted — replaces a newer stored price without a word.
+     */
+    @Test
+    void anOlderQuoteOverwritesANewerOneWithoutAWord() {
+        LadderQuote newer = quote(1, 1, band(1, 100, 110));
+        newer.streamSequence = 100;
+        newer.quoteId = 100;
+        LadderQuote older = quote(1, 1, band(1, 200, 210));
+        older.streamSequence = 50;
+        older.quoteId = 50;
+
+        quotes.update(0, 0, newer);
+        quotes.update(0, 0, older);
+
+        assertPrices(0, 1, "200/210", NONE, NONE);
+        assertEquals(50, quotes.quoteId(0, 1));
+    }
+
     @Test
     void ignoresLevelsTooSmallForEveryBand() {
         LatestQuotes millions = new LatestQuotes(1, 1, 1, 1_000_000);

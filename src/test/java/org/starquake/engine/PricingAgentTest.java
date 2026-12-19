@@ -43,6 +43,8 @@ class PricingAgentTest {
 
     /** Each client quote sent, as pairId:bid/ask of the smallest band, or pairId:none. */
     private final List<String> sent = new ArrayList<>();
+    /** The configRevision of each client quote sent, in order. */
+    private final List<Long> sentRevisions = new ArrayList<>();
     private QuotePublisher publisher = this::record;
     private Aggregator aggregator = new BestPriceAggregator(BANDS.length);
 
@@ -287,8 +289,54 @@ class PricingAgentTest {
         }
     }
 
+    /**
+     * Review finding A3: nothing on main ever sets configRevision, so every quote on the wire carries the placeholder 0.
+     * The walkthrough once claimed the quote carried the revision it was priced with; section 5 of it says the config
+     * path is unused, which is the truth this test pins.
+     */
+    @Test
+    void everyQuoteCarriesThePlaceholderRevisionUntilThereAreTiers() {
+        send(feedA, quote(1, 1, band(1, 100, 110)));
+        runUntilIdle();
+
+        assertEquals(List.of(0L), sentRevisions);
+    }
+
+    /**
+     * Review finding C9: a quote too small for every band counts as tooSmall, but the pair is marked anyway, so an
+     * empty book is built and sent for a source that never had a price. Harmless, but it is one wasted book per
+     * useless quote, and the counter alone does not show it.
+     */
+    @Test
+    void aQuoteTooSmallForEveryBandStillPricesAnEmptyBook() {
+        try (Subscription in = aeron.addSubscription("aeron:ipc", 4);
+             Publication feed = aeron.addPublication("aeron:ipc", 4)) {
+            PricingCounters bigCounters = new PricingCounters(countersManager());
+            PricingAgent bigBands = new PricingAgent(new ShardConfig(1, 1, 2), LpRegistry.DEFAULT.maxLpId(),
+                    new long[] {1_000_000},
+                    new PricingSteps(new BestPriceAggregator(1), new PassThroughPricer(), quote -> record(quote)),
+                    () -> 0, EngineObserver.NONE, bigCounters, in);
+            awaitConnected(feed);
+            while (!in.isConnected()) {
+                Thread.onSpinWait();
+            }
+
+            // Volume above zero, so it passes the level checks, but below the only band.
+            send(feed, quote(1, 1, band(500_000, 100, 110)));
+            while (bigBands.doWork() > 0) {
+                Thread.onSpinWait();
+            }
+
+            assertEquals(1, bigCounters.tooSmall.get());
+            assertEquals(1, bigCounters.booksTaken.get());
+            assertEquals(1, bigCounters.emptyQuotes.get());
+            assertTrue(sent.contains("1:none"));
+        }
+    }
+
     private boolean record(ClientQuote quote) {
         sent.add(quote.pairId + ":" + (quote.bandCount > 0 ? quote.bids[0] + "/" + quote.asks[0] : "none"));
+        sentRevisions.add(quote.configRevision);
         return true;
     }
 
