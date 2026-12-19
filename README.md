@@ -1,8 +1,14 @@
 # Aeron Archive Example Project
 
-This project demonstrates Aeron's archive messaging pattern, where publishers and consumers communicate through an Aeron Archive service. Each component runs as an isolated node with its own Media Driver, communicating over UDP to simulate real-world distributed systems.
+This project began as a demonstration of Aeron's archive messaging pattern: publishers and consumers communicate through an Aeron Archive service. Each component runs as an isolated node with its own Media Driver, communicating over UDP to simulate real-world distributed systems.
 
-It is growing into a low-latency FX pricing pipeline: see [docs/TOPOLOGY.md](docs/TOPOLOGY.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/GLOSSARY.md](docs/GLOSSARY.md).
+It has grown into a low-latency FX pricing pipeline: 200,000 simulated ticks a second in 28 currency pairs, priced for four client tiers, each with its own spread, skew and throttle, set live from a trader's control panel.
+
+```bash
+./run.sh      # needs Java 25. Dashboard: http://localhost:8082, control panel: http://localhost:8081/control/
+```
+
+For the design, see [docs/TOPOLOGY.md](docs/TOPOLOGY.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/GLOSSARY.md](docs/GLOSSARY.md), and for the tiers and the panel [docs/CONTROL.md](docs/CONTROL.md).
 
 ## Architecture Overview
 Each Aeron entity runs on a dedicated host with its own Media Driver, with the Archive service mediating communication:
