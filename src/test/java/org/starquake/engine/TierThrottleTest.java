@@ -178,6 +178,14 @@ class TierThrottleTest {
     }
 
     @Test
+    void theMidIsKeptAtAWithdrawalToo() {
+        config.breakoutMilliBps = 100;
+        mid = MID + 10_000;
+        assertEquals(WITHDRAWAL, change(10, SMALL));
+        assertNull(change(50, SMALL));
+    }
+
+    @Test
     void theMidIsKeptAtARefreshToo() {
         config.breakoutMilliBps = 100;
         mid = MID + 9_000;

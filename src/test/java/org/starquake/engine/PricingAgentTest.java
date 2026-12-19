@@ -51,6 +51,8 @@ class PricingAgentTest {
     private static final int YEN = 3;
     private static final long YEN_TICK = 100_000;
     private static final long MILLI = 1_000_000;
+    /** Of one feed. */
+    private static final int MOST_PER_CYCLE = PricingAgent.MAX_ROUNDS * PricingAgent.FRAGMENT_LIMIT;
 
     private final UnsafeBuffer buffer = new UnsafeBuffer(ByteBuffer.allocateDirect(1024));
     private final PricingCounters counters = new PricingCounters(countersManager());
@@ -71,6 +73,7 @@ class PricingAgentTest {
 
     private MediaDriver driver;
     private Aeron aeron;
+    private Subscription inA;
     private Publication feedA;
     private Publication feedB;
     private PricingAgent agent;
@@ -82,7 +85,7 @@ class PricingAgentTest {
                 .threadingMode(ThreadingMode.SHARED)
                 .dirDeleteOnShutdown(true));
         aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(driver.aeronDirectoryName()));
-        Subscription inA = aeron.addSubscription("aeron:ipc", 1);
+        inA = aeron.addSubscription("aeron:ipc", 1);
         Subscription inB = aeron.addSubscription("aeron:ipc", 2);
         feedA = aeron.addPublication("aeron:ipc", 1);
         feedB = aeron.addPublication("aeron:ipc", 2);
@@ -123,20 +126,83 @@ class PricingAgentTest {
     }
 
     @Test
-    void pricesABurstForOnePairOncePerCycleAndEndsOnTheLatest() {
+    void pricesABurstForOnePairOnceFromTheLatest() {
         long before = counters.booksTaken.get();
-        int quotes = 10 * PricingAgent.FRAGMENT_LIMIT;
+        int quotes = (PricingAgent.MAX_ROUNDS - 1) * PricingAgent.FRAGMENT_LIMIT + 1;
         for (int i = 1; i <= quotes; i++) {
             send(feedA, quote(1, 1, band(1, i, i + 10)));
         }
 
         runUntilIdle();
 
-        assertEquals(10, sent.size());
-        assertEquals("1:" + quotes + "/" + (quotes + 10), sent.getLast());
+        assertEquals(List.of("1:" + quotes + "/" + (quotes + 10)), sent);
         assertEquals(quotes, counters.accepted.get());
-        assertEquals(quotes - 10, counters.conflated.get());
-        assertEquals(10, counters.booksTaken.get() - before);
+        assertEquals(quotes - 1, counters.conflated.get());
+        assertEquals(1, counters.booksTaken.get() - before);
+    }
+
+    @Test
+    void aBurstLargerThanTheBoundIsPricedOncePerCycleAndEndsOnTheLatest() {
+        int quotes = 3 * MOST_PER_CYCLE;
+        for (int i = 1; i <= quotes; i++) {
+            send(feedA, quote(1, 1, band(1, i, i + 10)));
+        }
+
+        runUntilIdle();
+
+        assertEquals(List.of(MOST_PER_CYCLE, 2 * MOST_PER_CYCLE, quotes).stream()
+                .map(bid -> "1:" + bid + "/" + (bid + 10)).toList(), sent);
+    }
+
+    @Test
+    void aBusyFeedCannotUseUpTheBoundOfAnother() {
+        for (int i = 1; i <= 2 * MOST_PER_CYCLE; i++) {
+            send(feedA, quote(1, 1, band(1, i, i + 10)));
+        }
+        for (int i = 1; i <= MOST_PER_CYCLE; i++) {
+            send(feedB, quote(2, 1, band(1, i, i + 10)));
+        }
+
+        agent.doWork();
+        assertEquals(2 * MOST_PER_CYCLE, counters.received.get());
+        agent.doWork();
+
+        assertEquals("2:" + MOST_PER_CYCLE + "/" + (MOST_PER_CYCLE + 10), sent.getLast());
+    }
+
+    /** Its interval is long over, so the first change goes at once. That must not be the oldest of a backlog. */
+    @Test
+    void afterAQuietSpellTheNewestOfABacklogIsSentNotHeld() {
+        configure(1, PLATINUM, config -> config.intervalMicros = 100_000);
+        now += 150 * MILLI;
+        for (int i = 1; i <= 200; i++) {
+            send(feedA, quote(1, 1, band(1, 100_000 + i, 100_010 + i)));
+        }
+        agent.doWork();
+
+        assertEquals(List.of("1:100200/100210"), sent);
+        assertEquals(0, counters.held[PLATINUM.id].get());
+        assertEquals(0, agent.doWork());
+    }
+
+    /** A poll stops at the end of a term, so it can return less than the limit, or nothing, with more waiting. */
+    @Test
+    void everyPriceHoldsTheNewestQuoteAlsoAcrossTheEndOfATerm() {
+        try (Publication small = aeron.addExclusivePublication("aeron:ipc?term-length=64k", 1)) {
+            while (inA.imageCount() < 2) {
+                Thread.onSpinWait();
+            }
+            int bid = 100;
+            for (int i = 0; i < 3_000; i++) {
+                for (int backlog = 1 + i % 100; backlog > 0; backlog--) {
+                    // With two bands the messages do not fill a term exactly, so it ends in padding.
+                    send(small, quote(1, 1, band(1, ++bid, bid + 10), band(5, bid, bid + 10)));
+                }
+                sent.clear();
+                agent.doWork();
+                assertEquals(List.of("1:" + bid + "/" + (bid + 10)), sent, "backlog " + i);
+            }
+        }
     }
 
     @Test
@@ -427,7 +493,7 @@ class PricingAgentTest {
         send(feedA, quote(1, 1, band(1, 100, 110)));
         runUntilIdle();
 
-        int backlog = (1 + PricingAgent.MAX_EXTRA_POLLS) * PricingAgent.FRAGMENT_LIMIT;
+        int backlog = MOST_PER_CYCLE;
         for (int i = 1; i <= backlog; i++) {
             send(feedA, quote(1, 1, band(1, 100 + i, 110 + i)));
         }
@@ -443,7 +509,7 @@ class PricingAgentTest {
         configure(1, PLATINUM, config -> config.intervalMicros = 5_000);
         send(feedA, quote(1, 1, band(1, 100, 110)));
         runUntilIdle();
-        int backlog = 3 * PricingAgent.MAX_EXTRA_POLLS * PricingAgent.FRAGMENT_LIMIT;
+        int backlog = 3 * MOST_PER_CYCLE;
         for (int i = 1; i <= backlog; i++) {
             send(feedA, quote(1, 1, band(1, 100 + i, 110 + i)));
         }
@@ -451,7 +517,7 @@ class PricingAgentTest {
         agent.doWork();
 
         assertEquals(1, sent.size());
-        assertEquals((1 + PricingAgent.MAX_EXTRA_POLLS) * PricingAgent.FRAGMENT_LIMIT, counters.received.get() - 1);
+        assertEquals(MOST_PER_CYCLE, counters.received.get() - 1);
     }
 
     @Test
@@ -480,6 +546,39 @@ class PricingAgentTest {
         assertEquals(0, counters.breakouts[BRONZE.id].get());
         assertEquals(1, counters.held[GOLD.id].get());
         assertEquals(2, counters.held[BRONZE.id].get());
+    }
+
+    @Test
+    void theMidOfABandThatIsCrossedStillCountsForABreakout() {
+        configure(1, PLATINUM, config -> {
+            config.intervalMicros = 100_000;
+            config.breakoutMilliBps = 1_000;
+        });
+        now += 100 * MILLI;
+        send(feedA, quote(1, 1, band(1, 100_000, 100_010), band(5, 99_990, 100_020)));
+        send(feedA, quote(1, 2, band(1, 100_015, 100_025)));
+        runUntilIdle();
+        now += MILLI;
+        // Only the crossed band moves, by 4 basis points. The band that is shown stays where it was.
+        send(feedA, quote(1, 2, band(1, 100_095, 100_105)));
+        runUntilIdle();
+
+        assertEquals(List.of("1:99990/100020", "1:99990/100020"), sent);
+        assertEquals(List.of(SendReason.INTERVAL, SendReason.BREAKOUT), reasons);
+    }
+
+    @Test
+    void aHeldChangeIsCountedOnceHoweverOftenAnotherTierIsReleased() {
+        configure(1, PLATINUM, config -> config.intervalMicros = 5_000);
+        configure(1, BRONZE, config -> config.intervalMicros = 100_000);
+        send(feedA, quote(1, 1, band(1, 100, 110)));
+        runUntilIdle();
+        now += 5 * MILLI;
+        runUntilIdle();
+
+        assertEquals(List.of("1:100/110"), sent);
+        assertEquals(1, counters.held[PLATINUM.id].get());
+        assertEquals(1, counters.held[BRONZE.id].get());
     }
 
     @Test

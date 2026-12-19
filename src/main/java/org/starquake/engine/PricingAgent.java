@@ -19,7 +19,7 @@ import org.starquake.refdata.StandardBands;
 import org.starquake.sbe.InstrumentType;
 
 /**
- * A whole pricing instance on one thread. Each duty cycle takes in what the feeds have, then what the desk has changed,
+ * A whole pricing instance on one thread. Each duty cycle takes in all the feeds have, then what the desk has changed,
  * then prices one pair: the book once, and from it each tier in turn. While a pair is being priced, new quotes wait in
  * Aeron's buffers, and the next cycle folds them into the latest price per pair. The busier it gets, the more it
  * conflates.
@@ -33,15 +33,14 @@ import org.starquake.sbe.InstrumentType;
  * <p>A feed is known by its position in the subscriptions, so keep their order the same for a replay.
  */
 public final class PricingAgent implements Agent {
-    /**
-     * Per feed and cycle. Larger folds more of a burst into one price; smaller gets to the next pair sooner.
-     */
+    /** Per feed and round, so that the feeds take turns however busy one of them is. */
     static final int FRAGMENT_LIMIT = 32;
     /**
-     * A price whose time has come should hold the newest quotes, so a backlog is read first, up to this many more times
-     * the limit above. With no bound, a feed faster than us would never let the price go.
+     * Rounds of polls before a pair is priced. What is sent should hold the newest quotes, so a backlog is read first.
+     * With no bound, feeds faster than us would never let a price go. The bound is per feed: a busy one cannot use up
+     * another's.
      */
-    static final int MAX_EXTRA_POLLS = 8;
+    static final int MAX_ROUNDS = 8;
 
     private final Subscription[] subscriptions;
     // One per subscription, so that a fragment knows which feed it came from.
@@ -71,8 +70,6 @@ public final class PricingAgent implements Agent {
     private final CompositeBook book;
     private final ClientQuote clientQuote = new ClientQuote();
 
-    /** A feed's last poll stopped at the limit, not because there was nothing left. */
-    private boolean moreIsWaiting;
     private boolean releasesGoFirst;
 
     // How the tiers of the pair being priced have fared so far.
@@ -135,16 +132,27 @@ public final class PricingAgent implements Agent {
         return work + priceNext();
     }
 
-    /** @return how many quotes were read */
+    /**
+     * Reads until there is nothing left, or the bound is reached.
+     *
+     * <p>A poll stops at the end of an Aeron term. So fewer than the limit does not mean that nothing is left, and nor
+     * does none at all: a term may end in padding, and a poll that finds only that returns 0. It is past the padding
+     * then, so two empty rounds in a row do mean it.
+     *
+     * @return how many quotes were read
+     */
     private int pollFeeds() {
-        int read = 0;
-        moreIsWaiting = false;
-        for (int feed = 0; feed < subscriptions.length; feed++) {
-            int fragments = subscriptions[feed].poll(handlers[feed], FRAGMENT_LIMIT);
-            moreIsWaiting |= fragments >= FRAGMENT_LIMIT;
-            read += fragments;
+        int total = 0;
+        int emptyRounds = 0;
+        for (int round = 0; round < MAX_ROUNDS && emptyRounds < 2; round++) {
+            int read = 0;
+            for (int feed = 0; feed < subscriptions.length; feed++) {
+                read += subscriptions[feed].poll(handlers[feed], FRAGMENT_LIMIT);
+            }
+            emptyRounds = read == 0 ? emptyRounds + 1 : 0;
+            total += read;
         }
-        return read;
+        return total;
     }
 
     private void onConfigChanged(TierConfig config) {
@@ -223,11 +231,11 @@ public final class PricingAgent implements Agent {
     }
 
     private int priceNext() {
-        long now = clock.nanoTime();
-        int slot = releases.mostOverdue(now);
-        boolean hasNewQuotes = false;
+        int slot = releases.mostOverdue(clock.nanoTime());
+        boolean hasNewQuotes;
         if (slot != ReleaseTimes.NONE && (releasesGoFirst || dirty.isEmpty())) {
             releasesGoFirst = false;
+            hasNewQuotes = dirty.clear(slot);
         } else {
             releasesGoFirst = true;
             slot = dirty.take();
@@ -235,12 +243,6 @@ public final class PricingAgent implements Agent {
                 return 0;
             }
             hasNewQuotes = true;
-        }
-        if (releases.isDue(slot, now)) {
-            for (int polls = 0; moreIsWaiting && polls < MAX_EXTRA_POLLS; polls++) {
-                pollFeeds();
-            }
-            hasNewQuotes |= dirty.clear(slot);
         }
         price(slot, hasNewQuotes);
         // A refusal is no progress, so the thread may rest before it tries again.

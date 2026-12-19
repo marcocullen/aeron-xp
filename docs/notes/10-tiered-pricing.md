@@ -50,8 +50,13 @@ there is no price, and the configuration arrives in Features 20 and 22. The plac
   new quotes. So when both wait, they alternate, and each gets at least half of the turns.
 - **Within each kind, oldest first.** `DirtyPairs` is a queue, and `ReleaseTimes` picks the pair that is most overdue. A pair that had
   its turn gets a later time, so it goes behind the others.
-- **A released price holds the newest quote.** The feeds are read first. If a read stopped at its limit, more is waiting, so it reads
-  again, at most 8 times. Without that bound, a feed faster than us would hold the price for ever.
+- **Read everything, then price.** Before each turn the feeds are read until nothing is left. Otherwise, after a quiet spell, the
+  oldest quotes of a backlog would go out at once, and the newest would wait a whole interval behind them.
+- **How do you know nothing is left?** Not from a short read: a poll stops at the end of an Aeron term. Not even from an empty one:
+  if the term ends in padding, the poll steps over it and returns 0. Two empty rounds in a row do mean it.
+- **The bound is 8 rounds of 32 quotes per feed.** Too small, and a price can leave with newer quotes still unread. Too large, and
+  a burst delays every pair, also one whose quote was read first. 256 quotes take roughly 35 µs to read. With no bound, feeds faster than
+  us would never let anything be priced. Each feed has its own share, so a busy one cannot use up another's.
 - **A pair priced by a release gives up its place in the queue.** Otherwise the same book would be built twice.
 - **One `now` for all tiers of a book.** What is sent depends on the book and the time, not on how long the tier before took. That is
   one thing less to record for a replay.
@@ -63,17 +68,18 @@ there is no price, and the configuration arrives in Features 20 and 22. The plac
 ## What we saw
 
 The whole `doWork` for one quote: read, store, build the book, price and decide for five tiers, send. Over IPC, 28 pairs, 3 LPs, 4 bands,
-on an M4 Max that was not otherwise idle, with Aeron's bounds checks off. Two runs of 3.4 million quotes agreed to within 7%.
+on an M4 Max that was not otherwise idle, with Aeron's bounds checks off. Two runs of 3.4 million quotes each.
 
 | Per quote | Not observed | With times taken for an observer |
 |---|---|---|
-| No tier configured | 137 ns | 141 ns |
-| Five configured, none due | 240 ns | 247 ns |
-| One due | 270 ns | 308 ns |
-| All five due | 396 ns | 507 ns |
+| No tier configured | 161 to 164 ns | 177 to 181 ns |
+| Five configured, none due | 264 to 265 ns | 275 to 280 ns |
+| One due | 295 to 357 ns | 332 to 334 ns |
+| All five due | 423 to 429 ns | 528 to 553 ns |
 
-So five tiers cost about 100 ns, or 20 ns each, even if nothing is sent. Sending one adds about 30 ns, and 50 to 60 ns with its clock
-reads. Nothing is allocated once warm, with all five tiers.
+So five tiers cost about 100 ns, or 20 ns each, even if nothing is sent. About 25 ns of each row is the second empty round of polls and
+the loop around it: the same test on the version that stopped after one short round gave 140 ns with no tier, and 241 with none due.
+Nothing is allocated once warm, with all five tiers.
 
 With a tick every 37 µs for 20 seconds, each tier got its own rate to within 1%. That is a test, with a fake clock.
 
@@ -83,6 +89,7 @@ With a tick every 37 µs for 20 seconds, each tier got its own rate to within 1%
 |---|---|---|
 | Every tier is priced, then decided | A withdrawal is never missed. One simple order | 100 ns per book, even if all hold |
 | `ReleaseTimes` is an array that is scanned | Very simple | It grows with the number of pairs. A shard has a few dozen |
+| Read all there is before each price | Never an old price while a newer quote is waiting | In a burst, the first pair waits until the burst has been read, at most 256 quotes per feed |
 | House goes last | Clients never wait for the desk's view | None: nobody trades on it |
 | The clock is read again only after an attempt to send | Holding costs no clock read | A tier's `PRICE` stage includes the tiers held just before it, some 20 ns each |
 | Times kept per cell, updated for each quote | Each tier's age and hold time are true | Five cells touched per quote stored |
@@ -95,6 +102,9 @@ With a tick every 37 µs for 20 seconds, each tier got its own rate to within 1%
   does not move, but a single price can be that late.
 - A breakout that comes before the floor waits for the next quote or the end of the interval. The contract says so.
 - A crossed band is not shown, but its mid counts for a breakout: the book does have a price there.
+- With more than 256 quotes waiting on one feed, a price can still go out before the newest has been read.
+- Nothing limits how high a vendor's price may be. One near 4.6e10 would overflow the ask. A limit belongs in the feed handler's
+  cleanse phase.
 - A source that went silent still counts, and a spike still reaches the client. That is Feature 7.
 
 ## Check your understanding
