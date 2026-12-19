@@ -107,8 +107,8 @@ final class ConfigStore {
     }
 
     /**
-     * The time of day, so that it is higher than any before even when the saved state is lost, or one more than the last
-     * if the clock has not moved past that.
+     * The time of day, so that it is higher than any before even when the saved state is lost, or one more than the
+     * last if the clock has not moved past that.
      */
     private long nextRevision(TierConfig[] cells) {
         long last = Arrays.stream(cells).filter(cell -> cell != null).mapToLong(cell -> cell.revision).max().orElse(0);

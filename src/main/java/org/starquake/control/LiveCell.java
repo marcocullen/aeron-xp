@@ -7,8 +7,8 @@ import org.starquake.refdata.StandardBands;
 import java.util.concurrent.TimeUnit;
 
 /**
- * What a pair and tier was last sent, as heard on the wire. There may be 50,000 quotes a second, so {@link #onQuote} only
- * copies numbers. What the panel sees is made from them four times a second.
+ * What a pair and tier was last sent, as heard on the wire. There may be 50,000 quotes a second, so {@link #onQuote}
+ * only copies numbers. What the panel sees is made from them four times a second.
  */
 final class LiveCell {
     private final long[] bids = new long[StandardBands.COUNT];

@@ -14,7 +14,8 @@ import java.nio.ByteBuffer;
 
 /**
  * How the desk's settings get into a process that prices: a subscription to the control service, the config thread that
- * reads it, and a ring to the pricing thread, which uses {@link #configs}. Close it after the pricing thread has stopped.
+ * reads it, and a ring to the pricing thread, which uses {@link #configs}. Close it after the pricing thread has
+ * stopped.
  */
 public final class ConfigPath implements AutoCloseable {
     public static final int STREAM_ID = 4001;

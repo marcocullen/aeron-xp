@@ -11,8 +11,8 @@ import org.starquake.refdata.ClientTier;
  * The pricing thread's own copy of the configuration. It shares nothing but the ring with the config thread, which has
  * already checked all that is in it.
  *
- * <p>Every value the map will ever hold is made at the start and then updated in place. One whose revision is still 0 has
- * not been heard of.
+ * <p>Every value the map will ever hold is made at the start and then updated in place. One whose revision is still 0
+ * has not been heard of.
  */
 final class ProductConfigMap implements ProductConfigs {
     static final int MESSAGE_TYPE = 1;

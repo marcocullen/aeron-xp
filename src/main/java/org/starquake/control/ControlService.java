@@ -21,7 +21,7 @@ import java.net.InetSocketAddress;
 import java.nio.file.Path;
 import java.util.Map;
 
-/** The control service: the settings, one thread that talks to the pricing instances, and a web server for the panel. */
+/** The control service: the settings, a thread that talks to the pricing instances, and a web server for the panel. */
 final class ControlService implements AutoCloseable {
     private final Publication config;
     private final Subscription[] subscriptions = new Subscription[ClientTier.COUNT];

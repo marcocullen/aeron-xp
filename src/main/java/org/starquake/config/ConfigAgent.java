@@ -11,7 +11,8 @@ import org.starquake.refdata.ClientTier;
 
 /**
  * Runs on the config thread. It reads what the control service sends, and puts in the ring only what the pricing thread
- * must act on: good, and newer than what it was given before. The service repeats itself, so nearly everything ends here.
+ * must act on: good, and newer than what it was given before. The service repeats itself, so nearly everything ends
+ * here.
  */
 final class ConfigAgent implements Agent, FragmentHandler {
     private static final int FRAGMENT_LIMIT = 50;

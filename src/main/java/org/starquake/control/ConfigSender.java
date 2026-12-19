@@ -10,8 +10,8 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Sends what is set to the pricing instances: a change at once, and everything once a second. It compares what there is
- * with what it has sent, so there is no queue to fill up. A cell that could not be sent stays marked until it is, and then
- * goes out with its newest values.
+ * with what it has sent, so there is no queue to fill up. A cell that could not be sent stays marked until it is, and
+ * then goes out with its newest values.
  */
 final class ConfigSender {
     private static final long REPEAT_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(1);

@@ -56,14 +56,15 @@ class ConfigStoreTest {
         ConfigStore store = open();
         TierConfig[] before = store.cells();
 
-        ConfigStore.Outcome outcome = store.change(List.of(Configs.config(1, 1, START, 3), Configs.config(2, 4, START, 4)));
+        ConfigStore.Outcome outcome =
+                store.change(List.of(Configs.config(1, 1, START, 3), Configs.config(2, 4, START, 4)));
 
         assertEquals(new ConfigStore.Outcome(START + 1, List.of()), outcome, "the clock has not moved");
         assertEquals(3, cell(store, 1, 1).skewTicks);
         assertEquals(START + 1, cell(store, 1, 1).revision);
         assertEquals(START + 1, cell(store, 2, 4).revision);
         assertEquals(START, cell(store, 1, 2).revision);
-        assertEquals(0, before[ConfigStore.index(1, 1)].skewTicks, "whoever is still reading the old values keeps them");
+        assertEquals(0, before[ConfigStore.index(1, 1)].skewTicks, "whoever still reads the old values keeps them");
 
         time += 5_000;
         assertEquals(time, store.change(List.of(Configs.config(1, 1, START + 1, 5))).revision());
@@ -79,7 +80,8 @@ class ConfigStoreTest {
         TierConfig[] before = store.cells();
         String savedBefore = Files.readString(directory.resolve("config.json"));
 
-        ConfigStore.Outcome outcome = store.change(List.of(Configs.config(1, 2, START, 9), Configs.config(1, 1, START, 9)));
+        ConfigStore.Outcome outcome =
+                store.change(List.of(Configs.config(1, 2, START, 9), Configs.config(1, 1, START, 9)));
 
         assertEquals(List.of(new ConfigStore.Conflict("EURUSD", 1, START + 1)), outcome.conflicts());
         assertSame(before, store.cells());

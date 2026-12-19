@@ -17,9 +17,9 @@ import org.starquake.web.LatestSnapshot;
 import java.util.concurrent.TimeUnit;
 
 /**
- * The one thread of the control service that uses Aeron. It sends the configuration, reads what the pricing instances send
- * to every tier, and four times a second puts both together for the control panel. Requests reach it only through the
- * {@link ConfigStore}, so it never waits for a browser or the disk.
+ * The one thread of the control service that uses Aeron. It sends the configuration, reads what the pricing instances
+ * send to every tier, and four times a second puts both together for the control panel. Requests reach it only through
+ * the {@link ConfigStore}, so it never waits for a browser or the disk.
  */
 final class ControlAgent implements Agent {
     private static final long SNAPSHOT_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(1) / RateMeter.LOOKS_PER_SECOND;

@@ -52,7 +52,8 @@ final class ConfigFiles {
 
     /**
      * @return all tiers but House of every pair there was when it was saved. Empty if nothing was
-     * @throws IOException if the file cannot be trusted. It holds prices people agreed on, so it is not for us to replace it
+     * @throws IOException if the file cannot be trusted. It holds prices people agreed on, so it is not for us to
+     *        replace it
      */
     List<TierConfig> load() throws IOException {
         if (!Files.exists(state)) {
@@ -132,7 +133,7 @@ final class ConfigFiles {
         return lines.toString();
     }
 
-    /** Not with a FileChannel: the web server interrupts its threads when it stops, and that would close one half way. */
+    /** Not with a FileChannel: the web server interrupts its threads when it stops, which would close one half way. */
     private static void write(RandomAccessFile file, String text) throws IOException {
         file.write(text.getBytes(StandardCharsets.UTF_8));
         file.getFD().sync();

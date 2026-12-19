@@ -20,9 +20,9 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Reads a list of cells, from a request or from the saved file, which have the same form. It takes nothing for granted and
- * converts nothing: a 1.5 for a whole number, or a misspelt field, is a mistake to report and not to guess at. House is
- * refused, because nobody can edit it. Use a new one for each text.
+ * Reads a list of cells, from a request or from the saved file, which have the same form. It takes nothing for granted
+ * and converts nothing: a 1.5 for a whole number, or a misspelt field, is a mistake to report and not to guess at.
+ * House is refused, because nobody can edit it. Use a new one for each text.
  */
 final class CellReader {
     private static final ObjectMapper JSON = JsonMapper.builder()
@@ -64,7 +64,8 @@ final class CellReader {
         try {
             root = JSON.readTree(json);
         } catch (IOException e) {
-            String reason = e instanceof JsonProcessingException notJson ? notJson.getOriginalMessage() : e.getMessage();
+            String reason = e instanceof JsonProcessingException notJson
+                    ? notJson.getOriginalMessage() : e.getMessage();
             problems.add(new Problem(null, null, null, "Not valid JSON: " + reason));
             return cells;
         }

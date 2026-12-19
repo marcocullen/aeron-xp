@@ -31,8 +31,8 @@ record DeskSnapshot(long time, long[] bandVolumes, List<Tier> tiers, Map<String,
     record Market(long[][] quote, long ageMillis) {
     }
 
-    record Cell(int tier, ConfigValues config, Long liveRevision, long[][] quote, Long ageMillis, double quotesPerSecond,
-                double breakoutsPerSecond) {
+    record Cell(int tier, ConfigValues config, Long liveRevision, long[][] quote, Long ageMillis,
+                double quotesPerSecond, double breakoutsPerSecond) {
     }
 
     /**

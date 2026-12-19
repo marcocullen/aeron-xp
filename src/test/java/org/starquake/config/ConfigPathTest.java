@@ -29,7 +29,8 @@ class ConfigPathTest {
     private static final int MAX_PAIR_ID = 28;
 
     private final CountersManager countersManager = new CountersManager(
-            new UnsafeBuffer(ByteBuffer.allocateDirect(64 * 1024)), new UnsafeBuffer(ByteBuffer.allocateDirect(16 * 1024)));
+            new UnsafeBuffer(ByteBuffer.allocateDirect(64 * 1024)),
+            new UnsafeBuffer(ByteBuffer.allocateDirect(16 * 1024)));
     private final ConfigCounters counters = new ConfigCounters(countersManager);
     private final OneToOneRingBuffer ring = ConfigPath.newRing(1024);
     private final ConfigAgent agent = new ConfigAgent(null, ring, MAX_PAIR_ID, counters);

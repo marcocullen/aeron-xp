@@ -154,7 +154,8 @@ class ControlServiceTest {
         assertEquals(0, config(1, 1).skewTicks);
         assertEquals(200, send(largest, "application/json; charset=utf-8").statusCode());
 
-        HttpResponse<String> get = client.send(HttpRequest.newBuilder(uri("/changes")).build(), BodyHandlers.ofString());
+        HttpResponse<String> get = client.send(HttpRequest.newBuilder(uri("/changes")).build(),
+                BodyHandlers.ofString());
         assertEquals(405, get.statusCode());
         assertEquals(404, client.send(HttpRequest.newBuilder(uri("/changes/1")).build(), BodyHandlers.ofString())
                 .statusCode());

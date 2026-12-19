@@ -13,8 +13,8 @@ import java.net.InetSocketAddress;
 import java.nio.file.Path;
 
 /**
- * The control service as its own process, with its own Media Driver. Pricing instances keep the last settings they heard,
- * so it can be stopped and started at any time. The addresses are in docs/CONTROL.md.
+ * The control service as its own process, with its own Media Driver. Pricing instances keep the last settings they
+ * heard, so it can be stopped and started at any time. The addresses are in docs/CONTROL.md.
  *
  * <p>There is no login, so on a shared machine or network only listen on {@code 127.0.0.1}.
  */
@@ -47,8 +47,8 @@ public final class ControlMain {
         ShutdownSignalBarrier barrier = new ShutdownSignalBarrier();
         try (MediaDriver driver = MediaDriver.launch(driverContext);
              Aeron aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(driver.aeronDirectoryName()));
-             ControlService service = new ControlService(aeron, configChannel, houseChannel, clientChannel, store, pairs,
-                     address, staticDir)) {
+             ControlService service = new ControlService(aeron, configChannel, houseChannel, clientChannel, store,
+                     pairs, address, staticDir)) {
             System.out.printf("Control: http://%s:%d/control/, files from %s, settings in %s, sent to %s%n",
                     args[3], service.httpPort(), staticDir, stateDir, configChannel);
             barrier.await();
