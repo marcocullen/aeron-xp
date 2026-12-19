@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Tick to price walkthrough</title>
+<meta name="claude:search" content="An interactive walkthrough of a low-latency FX pricing engine. A running model shows market ticks arriving and four client tiers being sent prices, with controls for interval and breakout and a button that makes the market jump. Below: the architecture diagram, one tick followed step by step, a price calculator, design choices with their costs, failure cases, measurements and self-test questions. Also: architecture explainer, system design tour.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b0b0b);--ink:light-dark(#191919,#efefef);--ink2:light-dark(#595959,#a6a6a6);--rule:light-dark(#dedede,#333);--soft:light-dark(#eef5fd,#14202e);--blue:light-dark(#1757ac,#6aabf1);--hot:light-dark(#b8440c,#f58a52);--deep:#0e3d7e}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark;--deep:#0c2c59}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--deep:#0c2c59}}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.band{padding:clamp(36px,5vw,72px) max(5vw,16px)}.band>*{max-width:1180px;margin-inline:auto}
+.soft{background:var(--soft)}
+h1{font-size:clamp(32px,4.4vw,52px);line-height:1.05;letter-spacing:-.02em;margin:0 auto 14px;text-wrap:balance}
+h2{font-size:clamp(26px,3vw,36px);line-height:1.12;letter-spacing:-.015em;margin:0 auto 14px;text-wrap:balance}
+h3{font-size:19px;line-height:1.3;margin:0 0 6px}
+p{margin:0 0 14px}.band>p,.lead{max-width:1180px}.band>p>span{display:block;max-width:68ch}
+a{color:var(--blue)}code{font:.88em ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+.hero{background:var(--deep);color:#fff;padding-block:clamp(24px,3vw,44px)}
+.hero p{font-size:18px;color:#dbe8f8;margin-bottom:18px}.hero p>span{max-width:74ch}
+canvas{display:block;width:100%;height:clamp(390px,52vh,480px)}
+.ctl{display:flex;flex-wrap:wrap;gap:14px 22px;align-items:end;margin-top:14px}
+.ctl label{font-size:14px;color:#dbe8f8;display:grid;gap:4px}
+select,button{font:16px system-ui,sans-serif;min-height:44px;border-radius:6px;padding:0 14px;border:1px solid #7fa8da;background:#0a2d5e;color:#fff;cursor:pointer}
+button.go{background:#f47230;border-color:#f47230;color:#1b0a00;font-weight:650}
+:focus-visible{outline:3px solid #f7a678;outline-offset:2px}
+.hero .note{font-size:14px;color:#c3d7ef;margin-top:12px}
+nav{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--rule);z-index:2}
+nav div{display:flex;gap:22px;overflow-x:auto;padding:0 max(5vw,16px);max-width:calc(1180px + 2*max(5vw,16px));margin:auto}
+nav a{flex:none;padding:13px 0;font-size:15px;text-decoration:none}
+figure{margin:22px auto 0}.scroll{overflow-x:auto}figure svg{display:block;min-width:900px;width:100%;height:auto}
+figcaption{font-size:15px;color:var(--ink2);margin-top:8px;max-width:80ch}
+ol.tick{list-style:none;padding:0;margin:26px auto 0;border-top:1px solid var(--rule)}
+ol.tick li{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,4fr);gap:8px 48px;padding:22px 0;border-bottom:1px solid var(--rule)}
+ol.tick p{margin:0 0 8px}.val{font:15px/1.6 ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums;white-space:pre-wrap}
+.val b{color:var(--hot)}.src{font-size:14px;color:var(--ink2)}
+table{border-collapse:collapse;width:100%;font-size:16px;margin-top:20px}
+th,td{text-align:start;vertical-align:top;padding:14px 22px 14px 0;border-bottom:1px solid var(--rule)}th{font-size:14px;color:var(--ink2);font-weight:600;padding-block:8px}
+td:first-child{font-weight:650}.no td:first-child,.hot{color:var(--hot)}
+.calc{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:28px 56px;margin-top:24px}
+.calc label{display:block;margin-bottom:20px;font-size:16px}.calc output{float:right;font-variant-numeric:tabular-nums;font-weight:650}
+input[type=range]{width:100%;height:44px;accent-color:var(--blue);margin:0}
+.row{display:grid;grid-template-columns:150px minmax(0,1fr);align-items:center;gap:10px;margin-bottom:12px}
+.lane{position:relative;height:46px;border-inline:1px solid var(--rule)}
+.bar{position:absolute;top:15px;height:18px;background:var(--blue)}
+.mid{position:absolute;top:4px;bottom:4px;z-index:1;width:2px;background:var(--hot)}
+.big{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;margin:24px auto 10px}.big b{display:block;font-size:clamp(34px,5vw,60px);font-weight:300;line-height:1.05;letter-spacing:-.03em;color:var(--blue)}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 56px}
+details{border-bottom:1px solid var(--rule)}summary{cursor:pointer;padding:15px 0;font-weight:650;min-height:44px}details p{padding-bottom:6px;color:var(--ink2)}
+footer{font-size:15px;color:var(--ink2)}
+@media(max-width:760px){ol.tick li,.calc,.two{grid-template-columns:minmax(0,1fr)}.big{grid-template-columns:minmax(0,1fr);gap:16px}}
+@media(max-width:600px){.stack thead{display:none}.stack tr{display:grid;padding-block:12px;border-bottom:1px solid var(--rule)}.stack td{display:block;border:0;padding:3px 0}.stack td[data-l]::before{content:attr(data-l) ": ";color:var(--ink2);font-weight:600}}
+</style></head><body>
+
+<header class="band hero">
+<h1>Read every tick. Send a price only when it matters.</h1>
+<p><span>The engine takes in 200,000 ticks a second and sends clients about 10,600 prices. Below is one pair, EURUSD, slowed down 50 times. The pale line is the market. The white line is what each tier has been told.</span></p>
+<canvas id="tape" role="img" aria-label="Running model of EURUSD over 200 milliseconds. The market line moves all the time. Platinum follows it closely, Gold and Silver in larger steps, and Bronze about ten times a second. Orange marks are breakouts."></canvas>
+<div class="ctl">
+<button class="go" id="jump">Make the market jump</button>
+<button id="play">Pause</button>
+<label for="who">Tier to change<select id="who"></select></label>
+<label for="iv">Interval<select id="iv"></select></label>
+<label for="bo">Breakout<select id="bo"></select></label>
+<button id="reset">Standard settings</button>
+</div>
+<p class="note"><span>The market here is invented. The rules that decide what is sent are the engine's own, rewritten in JavaScript. Try Bronze with no breakout, then make the market jump.</span></p>
+</header>
+
+<nav aria-label="Sections"><div><a href="#idea">The idea</a><a href="#shape">The shape</a><a href="#tick">One tick</a><a href="#price">The price</a><a href="#choices">Choices</a><a href="#trouble">Trouble</a><a href="#speed">Speed</a><a href="#missing">Missing</a><a href="#back">Explain it back</a></div></nav>
+
+<section class="band" id="idea">
+<h2>The whole idea, without the jargon</h2>
+<p><span>Imagine a market stall with five suppliers shouting prices at you, thousands of times a second. Four customers want to know your price. You can't repeat every shout, and nobody could listen if you did.</span></p>
+<p><span>So you keep a board. Each supplier has one space on it, and a new shout replaces the old one. You never keep a pile of old shouts. When it's time to tell a customer something, you look at the board <em>at that moment</em>, take the best prices on it, add your margin, and speak.</span></p>
+<p><span>Each customer has a rhythm. Your best one hears from you every 5 milliseconds, the slowest every 100. If the market suddenly moves, you don't wait for the rhythm. And if you can no longer stand behind a price, you say "stop" at once.</span></p>
+<p><span>That is the system. The board is <strong>conflation</strong>. Taking the best is <strong>aggregation</strong>. The rhythm is the <strong>throttle</strong>, a sudden move is a <strong>breakout</strong>, and the margin is <strong>markup and skew</strong>. Everything else makes this fast, or keeps it honest when something breaks.</span></p>
+</section>
+
+<section class="band soft" id="shape">
+<h2>One path for prices, and everything else kept off it</h2>
+<p><span>Each box is a process with its own Aeron Media Driver, as if it ran on its own machine. Prices flow left to right along the thick line. Settings and measurements travel separately, so a slow dashboard can't slow a price.</span></p>
+<figure><div class="scroll"><svg viewBox="0 0 1160 380" role="img" aria-label="Vendor sends ticks to the feed handler, which sends quotes to the pricing engine, which sends a stream per tier to clients. The control service sends settings to the engine and hears the prices. The observation service hears timings from the feed handler and engine." fill="none" stroke="currentColor" font-family="system-ui,sans-serif" font-size="15">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="context-stroke" stroke="none"/></marker></defs>
+<g stroke-width="1.5"><rect x="10" y="140" width="170" height="100" rx="6"/><rect x="310" y="140" width="190" height="100" rx="6"/><rect x="640" y="110" width="240" height="160" rx="6" stroke="var(--blue)" stroke-width="3"/><rect x="1010" y="140" width="140" height="100" rx="6"/><rect x="640" y="10" width="240" height="56" rx="6"/><rect x="310" y="316" width="570" height="54" rx="6"/></g>
+<g stroke="var(--blue)" stroke-width="4"><path d="M180 190H304" marker-end="url(#a)"/><path d="M500 190H634" marker-end="url(#a)"/><path d="M880 190H1004" marker-end="url(#a)"/></g>
+<g stroke-width="1.5" stroke-dasharray="5 4"><path d="M720 66V104" marker-end="url(#a)"/><path d="M1080 140V38H886" marker-end="url(#a)"/><path d="M405 240V310" marker-end="url(#a)"/><path d="M760 270V310" marker-end="url(#a)"/></g>
+<g fill="currentColor" stroke="none" text-anchor="middle"><g font-weight="650" font-size="17"><text x="95" y="184">Vendor</text><text x="405" y="174">Feed handler</text><text x="760" y="142">Pricing engine</text><text x="1080" y="184">Clients</text><text x="760" y="34">Control service</text><text x="595" y="340">Observation service</text></g>
+<text x="95" y="208">simulated</text><text x="405" y="198">translate, check,</text><text x="405" y="218">pass on</text><text x="760" y="168">one thread:</text><text x="760" y="190">keep the latest, combine,</text><text x="760" y="212">then for each tier</text><text x="760" y="234">decide, price, send</text><text x="1080" y="208">four tiers</text><text x="760" y="54">saves and repeats settings</text><text x="595" y="360">histograms and dashboard, :8082</text>
+<text x="243" y="176">ticks</text><text x="567" y="176">quotes</text><text x="943" y="176">a stream</text><text x="943" y="216">per tier</text></g>
+<g fill="currentColor" stroke="none"><text x="732" y="92">settings</text><text x="950" y="28">hears prices too</text><text x="416" y="282">timings</text><text x="772" y="298">timings</text></g>
+</svg></div><figcaption>The control service listens to the tiers like any client. That is how the panel knows a change is live: it sees a price that was made with it.</figcaption></figure>
+<div class="two" style="margin-top:28px"><div><h3>Split by pair, never by vendor</h3><p>To price EURUSD you need every supplier's EURUSD in one place. So when one engine isn't enough, a second takes other <em>pairs</em>. Splitting by vendor would scatter each pair's prices over several engines.</p></div><div><h3>Decode once, at the door</h3><p>The vendor's format, its names and its quirks stop at the feed handler. Every engine reads one clean format of ours, and each vendor gets a feed handler of its own.</p></div></div>
+</section>
+
+<section class="band" id="tick">
+<h2>Follow one tick</h2>
+<p><span>LPAA is already on the board for EURUSD at 1.08497 / 1.08501. Now a tick arrives from LPBB. Follow its 1 million price, counted in ticks of 0.00001. Orange marks what changed.</span></p>
+<ol class="tick">
+<li><div><h3>It arrives and is translated</h3><p>The feed handler reads the tick where it lies, in Aeron's buffer. It swaps the vendor's names for our numbers and puts the price in our units. A gap in the vendor's numbering is counted, not repaired.</p><p class="src"><a href="https://github.com/marcocullen/aeron-xp/blob/c309554d89da5b69d978db6c2c0f82571a0bfd50/src/main/java/org/starquake/feed/FeedHandlerAgent.java"><code>FeedHandlerAgent</code></a>, <a href="https://github.com/marcocullen/aeron-xp/blob/c309554d89da5b69d978db6c2c0f82571a0bfd50/src/main/java/org/starquake/feed/VendorMapper.java"><code>VendorMapper</code></a></p></div><div class="val">EURUSD → pair 1,  LPBB → LP 2
+bid <b>108498</b>   ask <b>108502</b>   quote 13</div></li>
+<li><div><h3>Could this be a price at all?</h3><p>Sizes and prices must be above zero, and the bid below the ask. A failed tick is not just dropped. It tells us that LPBB's <em>old</em> price is dead too, so a withdrawal goes out in its place.</p><p class="src"><a href="https://github.com/marcocullen/aeron-xp/blob/c309554d89da5b69d978db6c2c0f82571a0bfd50/src/main/java/org/starquake/feed/QuoteCleanser.java"><code>QuoteCleanser</code></a></p></div><div class="val">108498 &lt; 108502, all above zero
+<b>passes</b>, 160 bytes to the engine</div></li>
+<li><div><h3>It replaces LPBB's space on the board</h3><p>Two array writes per size, and nothing else is calculated. EURUSD joins the queue of changed pairs, unless it is already waiting there. If 40 ticks come in before its turn, 39 cost only this step. <strong>That is all conflation is.</strong></p><p class="src"><a href="https://github.com/marcocullen/aeron-xp/blob/c309554d89da5b69d978db6c2c0f82571a0bfd50/src/main/java/org/starquake/engine/LatestQuotes.java"><code>LatestQuotes</code></a>, <a href="https://github.com/marcocullen/aeron-xp/blob/c309554d89da5b69d978db6c2c0f82571a0bfd50/src/main/java/org/starquake/engine/DirtyPairs.java"><code>DirtyPairs</code></a></p></div><div class="val">LPAA   108497 / 108501
+LPBB   <b>108498 / 108502</b>
+changed pairs: <b>EURUSD</b></div></li>
+<li><div><h3>First, read whatever else is waiting</h3><p>The thread reads until nothing is left, or 256 quotes per feed. Only then does it price. So a price is built from the newest news, not from the front of a backlog.</p><p class="src"><a href="https://github.com/marcocullen/aeron-xp/blob/c309554d89da5b69d978db6c2c0f82571a0bfd50/src/main/java/org/starquake/engine/PricingAgent.java"><code>PricingAgent</code></a></p></div><div class="val">up to 8 rounds of 32 quotes
+then <b>one pair</b>, then read again</div></li>
+<li><div><h3>The best of each side</h3><p>Two suppliers, each 4 ticks wide, make a market of 3. Every side remembers whose price it is, so any price we send can be traced to a quote.</p><p class="src"><a href="https://github.com/marcocullen/aeron-xp/blob/c309554d89da5b69d978db6c2c0f82571a0bfd50/src/main/java/org/starquake/engine/BestPriceAggregator.java"><code>BestPriceAggregator</code></a></p></div><div class="val">bid <b>108498</b> from LPBB, quote 13
+ask 108501 from LPAA, quote 12
+middle <b>108499.5</b>, was 108499</div></li>
+<li><div><h3>Does Platinum need to know now?</h3><p>Say its last price went out 2 ms ago. The middle has moved half a tick, 0.046 bps, and its breakout is 0.05. Just short. So <strong>hold</strong>. No price is stored for later, only a note that something changed.</p><p class="src"><a href="https://github.com/marcocullen/aeron-xp/blob/c309554d89da5b69d978db6c2c0f82571a0bfd50/src/main/java/org/starquake/engine/TierThrottle.java"><code>TierThrottle</code></a></p></div><div class="val">interval 5 ms   2 ms gone   no
+breakout 0.05   moved 0.046  no
+<b>hold</b>, come back in 3 ms</div></li>
+<li><div><h3>Three milliseconds later</h3><p>The beat comes round, even if no more ticks arrive. The thread looks at the board <em>again</em>, with everything that came in meanwhile, makes Platinum's price and writes it straight into Aeron's buffer. If nothing newer came, this is it.</p><p class="src"><a href="https://github.com/marcocullen/aeron-xp/blob/c309554d89da5b69d978db6c2c0f82571a0bfd50/src/main/java/org/starquake/engine/TierPricer.java"><code>TierPricer</code></a>, <a href="https://github.com/marcocullen/aeron-xp/blob/c309554d89da5b69d978db6c2c0f82571a0bfd50/src/main/java/org/starquake/engine/AeronQuotePublisher.java"><code>AeronQuotePublisher</code></a></p></div><div class="val">Platinum <b>108498 / 108501</b>
+reason INTERVAL, with the revision of
+the settings that made it</div></li>
+</ol>
+</section>
+
+<section class="band soft" id="price">
+<h2>From the market's price to a client's</h2>
+<p><span>Start in the middle and add the skew, which moves both sides. Use the market's own spread plus a markup on each side, but never less than the tier's minimum. Round away from the middle, so rounding never gives money away.</span></p>
+<div class="calc"><div>
+<label for="sk">Skew <output id="sko"></output><input type="range" id="sk" min="-20" max="20" value="0"></label>
+<label for="mk">Extra markup, each side <output id="mko"></output><input type="range" id="mk" min="0" max="20" value="0"></label>
+<p class="src">The book from the example, 108498 / 108501, for 1 million, in ticks. The orange line is the market's middle.</p></div>
+<div id="bars"></div></div>
+<p><span><strong>Why skew?</strong> If the desk has bought more euros than it wants, it lowers both sides. Clients find it cheaper to buy from the desk and less attractive to sell to it, so the position tends to shrink by itself.</span></p>
+</section>
+
+<section class="band" id="choices">
+<h2>Seven choices, and what each one costs</h2>
+<p><span>If you remember only one part, take this one. Nobody in a design discussion asks what you built. They ask what you gave up.</span></p>
+<table class="stack"><thead><tr><th style="width:22%">We chose to</th><th>Because</th><th style="width:30%">It costs</th></tr></thead><tbody>
+<tr><td>Combine only when pricing, not on every tick</td><td>Storing a quote took about 80 ns. Rebuilding a large book, 90 sources and 10 sizes, took over 10 µs. Most of those books would never be sent.</td><td>There is no finished book lying around. Whoever wants one has to ask.</td></tr>
+<tr><td>Use one thread for a set of pairs</td><td>Handing a price to a second thread took 375 ns, and 3 µs at p99.9. One thread needs no locks and has no ordering to get wrong.</td><td>While it prices, it doesn't read. A slow step delays every pair it owns.</td></tr>
+<tr><td>Throttle after combining</td><td>A breakout is a move of the middle, and you can't see the middle before you combine. It's done once for all tiers, at about 90 ns.</td><td>We combine books that no tier is then sent.</td></tr>
+<tr><td>Hold a note, not a price</td><td>A stored price gets older while it waits. A note makes us look at the board when we speak, so clients get the latest price in every interval.</td><td>Every release combines again.</td></tr>
+<tr><td>Keep a fixed beat</td><td>The next beat is counted from the last one, not from when we got to it. Otherwise small delays add up and 200 prices a second could quietly become 190.</td><td>After a stall, missed beats are skipped. Nobody gets a burst to catch up.</td></tr>
+<tr><td>Say "stop" ahead of everything</td><td>A client may trade on the last price it has. Old good news can wait for the beat. A price we no longer stand behind can't.</td><td>A supplier that comes and goes can cause up to two messages in an interval.</td></tr>
+<tr><td>Repeat all settings every second</td><td>No one has to ask, and no one has to remember who heard what. A restarted engine is complete within a second, and a lost message heals itself.</td><td>140 small messages a second, nearly all ignored, on a thread of their own.</td></tr>
+</tbody></table>
+<h3 style="margin-top:34px">How a setting reaches the pricing thread</h3>
+<p><span>The panel sends it to the control service, which checks and saves it, gives it a higher revision and sends it out. In the engine a <em>separate</em> thread checks it and drops what isn't new. What is left crosses a small ring to the pricing thread, which alone owns the map of settings. So no lock is needed, and a setting can't change halfway through a price. <a href="https://github.com/marcocullen/aeron-xp/blob/c309554d89da5b69d978db6c2c0f82571a0bfd50/src/main/java/org/starquake/config/ConfigAgent.java"><code>ConfigAgent</code></a>, <a href="https://github.com/marcocullen/aeron-xp/blob/c309554d89da5b69d978db6c2c0f82571a0bfd50/src/main/java/org/starquake/config/ProductConfigMap.java"><code>ProductConfigMap</code></a></span></p>
+</section>
+
+<section class="band soft" id="trouble">
+<h2>When something breaks</h2>
+<p><span>One rule covers most of it: <strong>no price is better than a wrong one</strong>.</span></p>
+<table class="stack"><thead><tr><th style="width:26%">What happens</th><th>What the engine does</th><th style="width:32%">What a client sees</th></tr></thead><tbody>
+<tr><td>A supplier pulls its price</td><td>Its space on the board is emptied and the pair is priced from the rest.</td><td>A slightly wider price. If nobody is left, "stop" at once.</td></tr>
+<tr><td>A tick makes no sense, say with its bid above its ask</td><td>It counts as a withdrawal. The supplier has replaced its old price, and we can't use the new one.</td><td>The same</td></tr>
+<tr><td>The market jumps</td><td>One supplier moves first, so for a moment the best bid is above the best ask. That price is never sent. All tiers hear "stop" within 12 µs.</td><td>The new price after each tier's floor: typically 3, 4, 5 and 20 ms, Platinum first.</td></tr>
+<tr><td>A client can't keep up</td><td>It never waits. The refused price is thrown away, and a new one is made a millisecond later.</td><td>Fewer prices, each made fresh</td></tr>
+<tr><td>The engine restarts</td><td>With no settings it quotes nothing. They arrive with the next repeat.</td><td>Prices again within a second</td></tr>
+<tr><td>The control service dies</td><td>It keeps quoting with the settings it has.</td><td>Nothing. The desk can't change or pull a price until the service is back.</td></tr>
+<tr class="no"><td>A supplier goes silent</td><td>Nothing yet. Its last price stays on the board.</td><td class="hot">Possibly an old price. This is the biggest gap.</td></tr>
+</tbody></table>
+</section>
+
+<section class="band" id="speed">
+<h2>How fast it is</h2>
+<p><span>From the feed handler reading a tick to the price leaving the engine, at <strong>1 million ticks a second</strong>, five times the normal load. Measured on a desktop Linux machine with 8 cores, in one window of 10 seconds.</span></p>
+<div class="big"><div><b>5.0 µs</b>half of them are faster</div><div><b>13.8 µs</b>99 in 100 are faster</div><div><b>10,900</b>client prices a second, hardly more than at 200,000 ticks</div></div>
+<p><span>The last figure is the throttle doing its job. Five times the ticks, and clients notice almost nothing, because <strong>the rhythm sets the output, not the market</strong>: 28 pairs every 5 ms is 5,600 a second, whatever comes in.</span></p>
+<div class="two"><div><h3>Where the speed comes from</h3><p>Nothing is allocated on the path, so the garbage collector has nothing to do. Data sits in plain arrays, side by side. Messages are read and written in place, in Aeron's buffers. And in low latency mode, used here, six threads never sleep: in each of the three processes, one for the network and one for our work.</p></div><div><h3>Read the figures with care</h3><p>They count only prices that weren't held, mostly breakouts. A held price is meant to wait. They also leave out the way from the vendor to the feed handler. And one window is not a benchmark: no thread was pinned to a core, and 20,000 samples are too few to say anything about p99.9.</p></div></div>
+</section>
+
+<section class="band soft" id="missing">
+<h2>What it doesn't do yet</h2>
+<table class="stack"><thead><tr><th style="width:26%">Missing</th><th>Why it matters</th></tr></thead><tbody>
+<tr class="no"><td>Prices never expire</td><td>A silent supplier keeps its place on the board. Do this before any real use.</td></tr>
+<tr class="no"><td>One wild tick is believed</td><td>It can break the throttle and reach every tier. The breakout floor limits how often, not whether.</td></tr>
+<tr><td>Two feeds on one subscription collide</td><td>They would overwrite each other. The message says which feed it is from, but the engine doesn't look. Fix this before adding a second vendor. One feed, as today, is fine.</td></tr>
+<tr><td>No limits on risk, no login</td><td>The desk can pull prices by hand. Nothing pulls them by itself, and whoever can reach the panel can use it.</td></tr>
+</tbody></table>
+<p style="margin-top:18px"><span>One thing is ready on purpose. <a href="https://github.com/marcocullen/aeron-xp/blob/c309554d89da5b69d978db6c2c0f82571a0bfd50/src/main/java/org/starquake/engine/TierPricer.java"><code>TierPricer</code></a> knows nothing about the throttle, so a service that answers requests for a quote can price from the newest book with the same spread and skew.</span></p>
+</section>
+
+<section class="band" id="back">
+<h2>Now explain it back</h2>
+<p><span>Say each answer out loud before you open it. Where you hesitate is where to read again.</span></p>
+<div class="two"><div>
+<details><summary>Why does sending less not mean sending old prices?</summary><p>Because nothing is stored for later. A held tier only has a note that something changed. The price is made from the board when it is sent.</p></details>
+<details><summary>Why is there no queue of ticks?</summary><p>A price replaces the one before it, so old ticks have no value. Each supplier has one space per pair, and each pair has at most one place in line. The work can't pile up.</p></details>
+<details><summary>Why can't the throttle come first and save the combining?</summary><p>A breakout compares the new middle with the last one sent, and the middle exists only after combining. Combining costs about 90 ns, so there is little to save.</p></details>
+<details><summary>What stops a wild market from switching the throttle off?</summary><p>The floor. After any price, a breakout must wait at least that long: 1 ms for Platinum, 20 ms for Bronze.</p></details>
+</div><div>
+<details><summary>Why do 1,581 breakouts a second add only 737 prices?</summary><p>After a breakout the interval starts again, so the next ordinary price comes later. A breakout mostly brings a price forward.</p></details>
+<details><summary>Why does a bad tick remove the good price before it?</summary><p>The supplier has replaced that price. We can't use the new one, but we do know that the old one is no longer offered.</p></details>
+<details><summary>When would you go back to two threads?</summary><p>When reading and pricing together need more than one core, and the set of pairs can't be made smaller: one pair so busy that it fills a core by itself.</p></details>
+<details><summary>How does the panel know that a change is live, with no reply from the engine?</summary><p>Every price carries the revision of the settings that made it. The control service hears the prices like a client, and compares.</p></details>
+</div></div>
+</section>
+
+<footer class="band soft"><p><span>Describes <code>main</code> at <a href="https://github.com/marcocullen/aeron-xp/tree/c309554d89da5b69d978db6c2c0f82571a0bfd50">c309554</a>, 19 December 2026. Links to code go to that commit. Where this page and the code disagree, believe the code. The exact rules are in <a href="https://github.com/marcocullen/aeron-xp/blob/c309554d89da5b69d978db6c2c0f82571a0bfd50/docs/CONTROL.md">CONTROL.md</a>, and the story of each feature is in <a href="https://github.com/marcocullen/aeron-xp/tree/c309554d89da5b69d978db6c2c0f82571a0bfd50/docs/notes">the notes</a>.</span></p></footer>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+for (const t of document.querySelectorAll('.stack')) {
+  const heads = [...t.rows[0].cells].map(c => c.textContent);
+  for (const r of t.tBodies[0].rows) [...r.cells].forEach((c, i) => { if (i) c.dataset.l = heads[i]; });
+}
+
+// --- The model: one pair. Prices in ticks, times in milliseconds. decide() and sent() follow TierThrottle.java.
+const STANDARD = [['Platinum', 5, .05, 1], ['Gold', 10, .1, 2], ['Silver', 25, .2, 5], ['Bronze', 100, .5, 20]];
+const WIDTHS = [1, 1.1, 1.2, 1.35, 1.5];
+const STEP = .02, WINDOW = 200, TICKS_PER_MS = 7, SLOWER = 50;
+let now = 0, mid = 108499.5, lps, tiers, market, ticks;
+
+const normal = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+const newTier = ([name, interval, breakout, floor]) => ({ name, interval, breakout, floor, due: 0, changed: true, first: true,
+  sentAt: 0, sentMid: 0, shown: false, log: [] });
+function restart() {
+  lps = WIDTHS.map((w, i) => ({ half: 2 * w, off: (i - 2) * .12, bid: 0, ask: 0 }));
+  lps.forEach(requote);
+  tiers = STANDARD.map(newTier); market = []; ticks = [];
+}
+function requote(lp) {
+  lp.bid = Math.round(mid + lp.off - lp.half);
+  lp.ask = Math.round(mid + lp.off + lp.half);
+}
+function decide(t, middle, open) {
+  if (t.first) return 'CONFIG';
+  if (t.shown && !open) return 'WITHDRAWAL';
+  const waiting = t.changed && (t.shown || open);
+  if (waiting && now >= t.due) return 'INTERVAL';
+  const moved = t.breakout > 0 && Math.abs(middle - t.sentMid) / t.sentMid * 1e4 >= t.breakout;
+  return waiting && moved && now - t.sentAt >= t.floor ? 'BREAKOUT' : null;
+}
+function sent(t, why, middle, open) {
+  const beat = t.due + t.interval;
+  t.due = why === 'INTERVAL' && now < beat ? beat : now + t.interval;
+  t.first = t.changed = false;
+  t.sentAt = now; t.sentMid = middle; t.shown = open;
+  t.log.push({ at: now, why, mid: middle, open });
+}
+function step() {
+  now += STEP;
+  mid += normal() * .103 * Math.sqrt(STEP);
+  if (Math.random() < TICKS_PER_MS * STEP) {
+    requote(lps[Math.floor(Math.random() * lps.length)]);
+    ticks.push(now);
+    for (const t of tiers) t.changed = true;
+  }
+  const bid = Math.max(...lps.map(l => l.bid)), ask = Math.min(...lps.map(l => l.ask));
+  const middle = (bid + ask) / 2, open = bid < ask;
+  if (!market.length || market.at(-1).mid !== middle) market.push({ at: now, mid: middle });
+  for (const t of tiers) {
+    const why = decide(t, middle, open);
+    if (why) sent(t, why, middle, open);
+  }
+}
+function run(ms) {
+  for (let n = Math.round(ms / STEP); n > 0; n--) step();
+  while (ticks.length && ticks[0] < now - WINDOW) ticks.shift();
+  while (market.length > 1 && market[1].at < now - WINDOW) market.shift();
+  for (const t of tiers) while (t.log.length > 1 && t.log[1].at < now - 1000) t.log.shift();
+}
+
+// --- The tape.
+const canvas = $('tape'), g = canvas.getContext('2d');
+function draw() {
+  const ratio = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
+    canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio);
+  }
+  g.setTransform(ratio, 0, 0, ratio, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const small = w < 620, left = small ? 0 : 150, top = small ? 46 : 34, lane = (h - top - 24) / 4;
+  const x = at => left + (at - now + WINDOW) / WINDOW * (w - left - 8);
+  const mids = market.map(m => m.mid), low = Math.min(...mids), high = Math.max(...mids), span = Math.max(high - low, 3);
+  const centre = (low + high) / 2;
+  const font = (size, weight = 400) => { g.font = `${weight} ${size}px system-ui,sans-serif`; };
+  const text = (s, at, y, colour = '#fff', align = 'left') => { g.fillStyle = colour; g.textAlign = align; g.fillText(s, at, y); };
+
+  font(15, 650); text('Ticks in', 0, 14);
+  font(14); text('about 7,000/s', small ? 66 : 0, small ? 14 : 31, '#c3d7ef');
+  g.fillStyle = 'rgba(195,215,239,.55)';
+  for (const at of ticks) g.fillRect(x(at), small ? 22 : 4, 1, 14);
+
+  tiers.forEach((t, i) => {
+    const y0 = top + i * lane, head = small ? 20 : 8, room = lane - head - 10;
+    const y = m => y0 + head + room / 2 - (m - centre) / span * room;
+    g.strokeStyle = 'rgba(255,255,255,.22)'; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(0, y0 + .5); g.lineTo(w, y0 + .5); g.stroke();
+    const since = Math.min(1000, now) / 1000;
+    const recent = t.log.filter(q => q.at > now - 1000);
+    const rate = Math.round(recent.length / since);
+    font(15, 650); text(t.name, 0, y0 + (small ? 16 : 24));
+    font(14);
+    const jumps = Math.round(recent.filter(q => q.why === 'BREAKOUT').length / since);
+    if (small) text(`${rate}/s, ${jumps} breakouts`, 78, y0 + 16, '#c3d7ef');
+    else { text(`${rate} prices/s`, 0, y0 + 43, '#c3d7ef'); text(`${jumps} breakouts/s`, 0, y0 + 61, '#f9a77c'); }
+
+    g.save(); g.beginPath(); g.rect(left, y0, w - left, lane); g.clip();
+    const path = (points, end) => {
+      g.beginPath();
+      points.forEach((p, n) => { if (n) g.lineTo(x(p.at), y(points[n - 1].mid)); g[n ? 'lineTo' : 'moveTo'](x(p.at), y(p.mid)); });
+      g.lineTo(x(end), y(points.at(-1).mid)); g.stroke();
+    };
+    g.strokeStyle = 'rgba(140,185,240,.75)'; g.lineWidth = 1.25; path(market, now);
+    g.strokeStyle = '#fff'; g.lineWidth = 2;
+    t.log.forEach((q, n) => { // a step for each price, and nothing while the tier has been told to stop
+      const next = t.log[n + 1];
+      if (!q.open || (next && next.at < now - WINDOW)) return;
+      g.beginPath(); g.moveTo(x(q.at), y(q.mid)); g.lineTo(x(next ? next.at : now), y(q.mid));
+      if (next && next.open) g.lineTo(x(next.at), y(next.mid));
+      g.stroke();
+    });
+    for (const q of t.log) {
+      if (q.at < now - WINDOW) continue;
+      g.beginPath(); g.arc(x(q.at), y(q.mid), q.why === 'BREAKOUT' ? 4.5 : 2.6, 0, 7);
+      if (q.open) { g.fillStyle = q.why === 'BREAKOUT' ? '#f47230' : '#fff'; g.fill(); }
+      else {
+        g.strokeStyle = '#f47230'; g.beginPath(); g.moveTo(x(q.at), y0 + 4); g.lineTo(x(q.at), y0 + lane - 4); g.stroke();
+        if (i === 0) { font(14, 650); const near = x(q.at) > w - 60; text('stop', x(q.at) + (near ? -6 : 6), y0 + lane - 8, '#f9a77c', near ? 'right' : 'left'); }
+      }
+    }
+    g.restore();
+  });
+  font(13); text('200 ms ago', left, h - 5, '#c3d7ef'); text('now', w - 8, h - 5, '#c3d7ef', 'right');
+  text(small ? 'orange: breakout' : 'orange dot: a breakout, sent before its turn', left + (w - left) / 2, h - 5, '#f9a77c', 'center');
+}
+
+// --- Controls.
+const who = $('who'), iv = $('iv'), bo = $('bo');
+const INTERVALS = [1, 2, 5, 10, 25, 50, 100], BREAKOUTS = [0, .02, .05, .1, .2, .5, 1];
+who.innerHTML = STANDARD.map(([name], i) => `<option value="${i}">${name}</option>`).join('');
+iv.innerHTML = INTERVALS.map(v => `<option value="${v}">${v} ms</option>`).join('');
+bo.innerHTML = BREAKOUTS.map(v => `<option value="${v}">${v ? v + ' bps' : 'Off'}</option>`).join('');
+const show = () => { const t = tiers[who.value]; iv.value = t.interval; bo.value = t.breakout; };
+function change() {
+  const t = tiers[who.value];
+  t.interval = +iv.value; t.breakout = +bo.value;
+  t.floor = Math.min(STANDARD[who.value][3], t.interval);
+  t.first = true; // a change of settings is sent at once
+  if (!playing) { run(60); draw(); }
+}
+who.onchange = show; iv.onchange = change; bo.onchange = change;
+$('reset').onclick = () => {
+  tiers.forEach((t, i) => { [, t.interval, t.breakout, t.floor] = STANDARD[i]; t.first = true; });
+  show(); if (!playing) draw();
+};
+$('jump').onclick = () => {
+  mid += (Math.random() < .5 ? -1 : 1) * 60; // about 5.5 bps
+  if (!playing) { run(60); draw(); }
+};
+let playing = false, last = 0;
+function frame(time) {
+  if (!playing) return;
+  run(Math.min(time - last, 100) / SLOWER); last = time;
+  draw(); requestAnimationFrame(frame);
+}
+function play(on) {
+  playing = on; $('play').textContent = on ? 'Pause' : 'Play';
+  if (on) { last = performance.now(); requestAnimationFrame(frame); }
+}
+$('play').onclick = () => play(!playing);
+restart(); bo.value = .05; who.value = 3; run(1200); show(); draw();
+const tapeSize = new ResizeObserver(draw); tapeSize.observe(canvas);
+play(!matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+// --- The price, as TierPricer.java works it out, for 1 million.
+const MARKET = [108498, 108501], MARKUPS = [['Platinum', 0, 2], ['Gold', 2, 5], ['Silver', 6, 10], ['Bronze', 15, 25]];
+function prices() {
+  const skew = +$('sk').value, extra = +$('mk').value;
+  $('sko').textContent = `${skew > 0 ? '+' : ''}${skew} ticks`; $('mko').textContent = `${extra} ticks`;
+  const [bid, ask] = MARKET, twice = bid + ask + 2 * skew, at = p => (p - 108439) / 121 * 100;
+  $('bars').innerHTML = MARKUPS.map(([name, markup, min]) => {
+    const spread = Math.max(ask - bid + 2 * (markup + extra), min);
+    const b = Math.floor((twice - spread) / 2), a = Math.ceil((twice + spread) / 2);
+    return `<div class="row"><div><strong>${name}</strong><br><code>${b} / ${a}</code></div><div class="lane"><i class="mid" style="left:${at((bid + ask) / 2)}%"></i>`
+      + `<i class="bar" style="left:${at(b)}%;width:${at(a) - at(b)}%"></i></div></div>`;
+  }).join('');
+}
+$('sk').oninput = $('mk').oninput = prices; prices();
+}
+</script>
+</body></html>

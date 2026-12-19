@@ -9,19 +9,21 @@ A simulated vendor sends 200,000 ticks a second, from 5 liquidity providers in 2
 into one book per pair and prices it for four client tiers, each with its own spread, skew and throttle. A trader changes
 those live from a control panel, and a dashboard shows how long every stage takes.
 
+**New here? Start with the [interactive walkthrough](https://marcocullen.github.io/aeron-xp/walkthrough.html)**: the idea in plain words,
+one tick followed from end to end, and a running model of the throttle. From a clone, `docs/walkthrough.html` opens offline too.
+
 The market and the clients are simulated. **It is not for real trading:** a provider that goes silent keeps its last price,
 and a bad tick that looks like a price can reach a client. That is the next gap to close, see [PLAN.md](PLAN.md).
 
 ## Run it
 
-Needs Java 25 on the path, on macOS or Linux.
+Needs Java 25 on the path and `lsof`, on macOS or Linux.
 
 ```bash
 ./run.sh
 ```
 
-It builds the jar, starts six processes and opens both pages where the `open` command exists, as on a Mac. Ctrl-C stops
-everything.
+It builds the jar, starts six processes and opens both pages if it can. Ctrl-C stops everything.
 
 | Page | Address |
 |---|---|
@@ -33,7 +35,7 @@ everything.
 | Send fewer ticks | `./run.sh 20000` |
 | Not open a browser | `NO_OPEN=1 ./run.sh` |
 | Use other ports | `DASHBOARD_PORT=9082 CONTROL_PORT=9081 ./run.sh` |
-| Spin the threads on the price's path | `LOW_LATENCY=1 ./run.sh`. Needs 6 free cores, and on a Mac it is slower than the default ([note 24](docs/notes/24-six-spinning-threads.md)) |
+| Spin the threads on the price's path | `LOW_LATENCY=1 ./run.sh`. Needs 6 free cores. Meant for Linux: on a Mac it was slower than the default ([note 24](docs/notes/24-six-spinning-threads.md)) |
 | Go back to the standard settings | Stop it and remove `state/control`, where the desk's settings and their audit file are kept |
 
 Logs are in `build/run/`. Run one pipeline at a time: the UDP ports are fixed.
@@ -76,8 +78,10 @@ flowchart LR
   histograms. If the ring is full, the record is dropped and counted.
 
 On an M4 Max, in five minutes at 200,000 ticks a second, no tick was missed and about 10,600 client quotes a second were sent.
-The conditions, and the latency figures so far, are in [note 22](docs/notes/22-tiers-end-to-end.md). Latency on Linux, with
-pinned threads, is still to be measured.
+The conditions, and the latency figures so far, are in [note 22](docs/notes/22-tiers-end-to-end.md). 
+On a Linux desktop with 8 cores (9800X3D), with `LOW_LATENCY=1` and no pinned threads, tick to quote was 5.0 µs at p50 and 13.8 µs at
+p99 with 1,000,000 ticks a second coming in. That is one window of 10 seconds, counts only prices the throttle did not hold, and leaves
+out the way from the vendor to the feed handler. A proper benchmark, with pinned threads, is still to come.
 
 ## Where to read on
 

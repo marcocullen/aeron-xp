@@ -88,7 +88,10 @@ echo "Dashboard:     $dashboard"
 echo "Control panel: $panel"
 echo "$ticks ticks a second, logs in $logs, Ctrl-C to stop"
 if [[ -z ${NO_OPEN:-} ]] && command -v open >/dev/null; then
-    open "$dashboard" "$panel"
+    # One at a time, as Linux's open takes only one. Without a browser the pipeline still runs.
+    for page in "$dashboard" "$panel"; do
+        open "$page" >/dev/null 2>&1 || echo "Could not open $page" >&2
+    done
 fi
 
 while sleep 1; do
