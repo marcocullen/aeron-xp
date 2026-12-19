@@ -1,234 +1,122 @@
-# Aeron Archive Example Project
+# aeron-xp: a low-latency FX pricing engine
 
-This project began as a demonstration of Aeron's archive messaging pattern: publishers and consumers communicate through an Aeron Archive service. Each component runs as an isolated node with its own Media Driver, communicating over UDP to simulate real-world distributed systems.
+A learning build of the pipeline that turns liquidity providers' prices into prices for clients, in Java 25 on
+[Aeron](https://github.com/aeron-io/aeron), [Agrona](https://github.com/aeron-io/agrona) and
+[SBE](https://github.com/aeron-io/simple-binary-encoding). It is built from the ground up in small features, each with a
+note on how it works and what was traded away.
 
-It has grown into a low-latency FX pricing pipeline: 200,000 simulated ticks a second in 28 currency pairs, priced for four client tiers, each with its own spread, skew and throttle, set live from a trader's control panel.
+A simulated vendor sends 200,000 ticks a second, from 5 liquidity providers in 28 currency pairs. The engine combines them
+into one book per pair and prices it for four client tiers, each with its own spread, skew and throttle. A trader changes
+those live from a control panel, and a dashboard shows how long every stage takes.
+
+The market and the clients are simulated. **It is not for real trading:** a provider that goes silent keeps its last price,
+and a bad tick that looks like a price can reach a client. That is the next gap to close, see [PLAN.md](PLAN.md).
+
+## Run it
+
+Needs Java 25 on the path, on macOS or Linux.
 
 ```bash
-./run.sh      # needs Java 25. Dashboard: http://localhost:8082, control panel: http://localhost:8081/control/
+./run.sh
 ```
 
-For the design, see [docs/TOPOLOGY.md](docs/TOPOLOGY.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/GLOSSARY.md](docs/GLOSSARY.md), and for the tiers and the panel [docs/CONTROL.md](docs/CONTROL.md).
+It builds the jar, starts six processes and opens both pages where the `open` command exists, as on a Mac. Ctrl-C stops
+everything.
 
-## Architecture Overview
-Each Aeron entity runs on a dedicated host with its own Media Driver, with the Archive service mediating communication:
+| Page | Address |
+|---|---|
+| Dashboard: latency per stage, rates, drops | http://localhost:8082 |
+| Control panel: spread, skew and throttle per pair and tier | http://localhost:8081/control/ |
 
+| To | Run |
+|---|---|
+| Send fewer ticks | `./run.sh 20000` |
+| Not open a browser | `NO_OPEN=1 ./run.sh` |
+| Use other ports | `DASHBOARD_PORT=9082 CONTROL_PORT=9081 ./run.sh` |
+| Spin the threads on the price's path | `LOW_LATENCY=1 ./run.sh`. Needs 6 free cores, and on a Mac it is slower than the default ([note 24](docs/notes/24-six-spinning-threads.md)) |
+| Go back to the standard settings | Stop it and remove `state/control`, where the desk's settings and their audit file are kept |
+
+Logs are in `build/run/`. Run one pipeline at a time: the UDP ports are fixed.
+
+### In Docker
+
+One container per host, each with its own Media Driver, on separate vendor, internal and client networks. It shows the
+topology; use `run.sh` for latency.
+
+```bash
+./gradlew shadowJar
+docker compose -f docker-compose-topology.yml up --build
 ```
-[Host: 172.16.0.4]              [Host: 172.16.0.2]              [Host: 172.16.0.3]           
-┌─────────────────┐             ┌─────────────────┐             ┌─────────────────┐          
-│    Publisher    │             │    Archive      │             │    Consumer     │          
-│                 │  Recording  │                 │   Replay    │                 │          
-│  ┌──────────┐  │ ──────────> │  ┌──────────┐  │ ──────────> │  ┌──────────┐  │          
-│  │  Media   │  │             │  │  Media   │  │             │  │  Media   │  │          
-│  │  Driver  │  │   Control   │  │  Driver  │  │   Events    │  │  Driver  │  │          
-│  └──────────┘  │ <──────────>│  └──────────┘  │ ──────────> │  └──────────┘  │          
-└─────────────────┘             └─────────────────┘             └─────────────────┘          
-```
 
-Key architectural points:
-- Archive service mediates all communication
-- Each component has its own embedded Media Driver
-- Multiple UDP channels for different purposes:
-   - Recording channel for message persistence
-   - Control channel for Archive commands
-   - Events channel for status updates
-   - Replay channel for message retrieval
+The pages are at the same addresses.
 
-### Archive Pattern
-The following sequence diagram details the component interactions:
+## How it works
 
 ```mermaid
-sequenceDiagram
-    participant P as Publisher
-    participant Arc as Archive<br/>(with MediaDriver)
-    participant Store as Archive<br/>Storage
-    participant ACtrl as Archive<br/>Control
-    participant AEvts as Archive<br/>Events
-    participant C as Consumer
-
-    rect rgba(0, 0, 0, 0.1)
-        Note right of P: === SETUP PHASE ===
-        Arc->>ACtrl: 1. Start Archive Control Service
-        Arc->>AEvts: 2. Start Archive Events Channel
-        C->>ACtrl: 3. Connect to Archive Control
-        C->>AEvts: 4. Subscribe to Archive Events
-        P->>Arc: 5. Create publication
-        Arc->>Store: 6. Init recording storage
-        AEvts->>C: 7. Recording started ✓
-    end
-
-    rect rgba(0, 0, 0, 0.05)
-        Note right of P: === RECORDING PHASE ===
-        P->>Arc: 8. Publish "Hello"
-        Arc->>Store: 9. Record (pos=0)
-        AEvts->>C: 10. Record progress
-    end
-
-    rect rgba(0, 0, 0, 0.1)
-        Note right of P: === REPLAY PHASE ===
-        C->>ACtrl: 11. Request replay<br/>(start=0)
-        ACtrl->>Arc: 12. Init replay
-        Arc->>Store: 13. Read message
-        Arc->>C: 14. Send "Hello"
-        AEvts->>C: 15. Replay complete
-    end
+flowchart LR
+    V["vendor simulator"] -->|"200,000 ticks/s"| F["feed handler<br/>normalise, cleanse"]
+    F -->|"quotes and withdrawals"| E["pricing engine<br/>conflate, aggregate,<br/>throttle, price"]
+    E -->|"a stream per tier"| C["client simulator"]
+    P["control panel"] <-->|HTTP| D["control service"]
+    D -->|"settings"| E
+    E -->|"tier and house prices"| D
+    F -.->|"timings"| O["observation service"]
+    E -.->|"timings"| O
+    O -.->|HTTP| B["dashboard"]
 ```
 
-## Communication Design
+- **One thread per shard.** Work is split by currency pair, not by stage, so a price never waits for a lock or a hop between
+  threads.
+- **Conflation.** Every quote updates the latest price of its source. A book is built only when its pair is about to be
+  priced, so the engine does less work per quote as load rises.
+- **A price we cannot trust is withdrawn.** A rejected quote also takes down the price it would have replaced.
+- **Nobody waits for a slow reader.** Publishers keep the newest price and send it when they can.
+- **The price path does not allocate or throw.** Bad input is counted.
+- **Measuring does not slow a price down.** The critical thread writes times to a ring, and another thread makes the
+  histograms. If the ring is full, the record is dropped and counted.
 
-### Archive Service
-The Archive service acts as the central component:
-- Records messages from the Publisher
-- Manages message storage
-- Handles replay requests from the Consumer
-- Provides control and event channels for coordination
+On an M4 Max, in five minutes at 200,000 ticks a second, no tick was missed and about 10,600 client quotes a second were sent.
+The conditions, and the latency figures so far, are in [note 22](docs/notes/22-tiers-end-to-end.md). Latency on Linux, with
+pinned threads, is still to be measured.
 
-Key configuration:
-```java
-// Archive Control channel for commands
-String controlChannel = "aeron:udp?endpoint=172.16.0.2:8010";
-// Archive Events channel for status updates
-String eventsChannel = "aeron:udp?endpoint=172.16.0.2:8020";
-// Recording channel for data
-String recordingChannel = "aeron:udp?endpoint=172.16.0.2:40456";
-```
+## Where to read on
 
-### Publisher Service
-The Publisher sends messages to the Archive for recording:
-- Connects to Archive's recording endpoint
-- Publishes messages for archival
-- Uses its own embedded Media Driver
+| Document | What is in it |
+|---|---|
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | The phases of a price, and why they are where they are |
+| [TOPOLOGY](docs/TOPOLOGY.md) | Which process runs where, and sharding |
+| [CONTROL](docs/CONTROL.md) | Client tiers, what a price is and when it is sent |
+| [OBSERVATION](docs/OBSERVATION.md) | What each latency stage measures |
+| [GLOSSARY](docs/GLOSSARY.md) | FX and low-latency terms |
+| [notes/](docs/notes) | One per feature: what to understand, trade-offs, questions to test yourself |
+| [PLAN](PLAN.md) | What is done, what is next, decisions and gotchas |
 
-Key configuration:
-```java
-// Connect to Archive's recording endpoint
-String channel = "aeron:udp?endpoint=172.16.0.2:40456";
-final int streamId = 10;
+## The code
 
-// Create publication
-final Publication publication = aeron.addPublication(channel, streamId);
-```
+Java is in `src/main/java/org/starquake`, the message schemas in `src/main/resources/sbe`, and the two web pages in
+`dashboard/public`.
 
-### Consumer Service
-The Consumer interacts with the Archive to:
-- Connect to Archive control channel
-- Subscribe to Archive events
-- Request and receive message replays
-- Monitor recording progress
+| Package | Role |
+|---|---|
+| `vendor` | The simulated market |
+| `feed` | Feed handler: vendor format to ours, cleansing |
+| `engine` | Conflation, aggregation, tier pricing, throttle |
+| `config`, `control` | The desk's settings on their way to the engine, and the service behind the control panel |
+| `observe` | Timings, histograms and the service behind the dashboard |
+| `client` | A stand-in client of every tier |
+| `codec`, `refdata`, `runtime`, `web` | Shared pieces |
+| `archive`, `producer`, `consumer`, `recording` | The Aeron Archive demo this repository began as. Not part of the pipeline |
 
-Key configuration:
-```java
-// Connect to Archive control
-AeronArchive.Context archiveCtx = new AeronArchive.Context()
-    .controlRequestChannel("aeron:udp?endpoint=172.16.0.2:8010")
-    .controlResponseChannel("aeron:udp?endpoint=172.16.0.3:8020");
+## Test it
 
-// Subscribe to events
-Subscription eventsSubscription = aeron.addSubscription(
-    "aeron:udp?endpoint=172.16.0.2:8020",
-    101
-);
-```
-
-### Channel Configuration
-
-| Component | URI Pattern | Stream ID | Purpose |
-|-----------|------------|-----------|----------|
-| Archive Control | aeron:udp?endpoint=172.16.0.2:8010 | 100 | External control commands |
-| Archive Events | aeron:udp?endpoint=172.16.0.2:8020 | 101 | Recording status events |
-| Recording Channel | aeron:udp?endpoint=172.16.0.2:40456 | 10 | Message recording |
-| Replay Channel | aeron:udp?endpoint=172.16.0.3:40456 | 10 | Message replay |
-
-## Running with Docker
-
-The project uses Docker Compose to simulate a distributed environment:
 ```bash
-docker-compose up --build
+./gradlew test
+node --test dashboard/test/*.mjs
 ```
 
-## Important Configuration Notes
+[AGENTS.md](AGENTS.md) has the conventions for working in this repository.
 
-### Media Driver Setup
-Each container runs its own Media Driver to ensure proper isolation:
-```java
-MediaDriver.Context driverCtx = new MediaDriver.Context()
-    .dirDeleteOnStart(true);
-MediaDriver driver = MediaDriver.launch(driverCtx);
-```
+## The Aeron Archive demo
 
-### Container Health Checks
-Health checks ensure proper startup sequencing:
-```yaml
-healthcheck:
-  test: [ "CMD-SHELL", "ps aux | grep -v grep | grep -q 'AeronArchive' && echo 'Archive running' || exit 1" ]
-  interval: 5s
-  timeout: 3s
-  retries: 10
-```
-
-### Shared Memory
-Each container needs its own shared memory space:
-```yaml
-volumes:
-  - type: tmpfs
-    target: /dev/shm
-```
-
-## Troubleshooting Guide
-
-### Common Issues
-
-1. **Media Driver Startup Failures**
-   - Ensure each container has its own tmpfs volume
-   - Check process has proper permissions
-   - Verify no conflicting Media Driver instances
-
-2. **Archive Communication Issues**
-   - Verify correct UDP endpoints for all channels
-   - Check network isolation in Docker
-   - Ensure streamIds match between components
-   - Verify Archive control and event channels
-
-3. **Container Dependencies**
-   - Archive must start first
-   - Consumer needs Archive control channel ready
-   - Health checks must verify process presence
-
-4. **Process Requirements**
-   - Container needs `procps` for health checks
-   - Java requires `--add-opens java.base/sun.nio.ch=ALL-UNNAMED`
-   - Proper permissions for shared memory access
-
-## Project Structure
-```
-src/
-  ├── main/
-  │   └── java/
-  │       └── org/
-  │           └── starquake/
-  │               ├── archive/         # Archive service
-  │               ├── publisher/       # Message publisher
-  │               └── consumer/        # Message consumer/replayer
-  └── test/
-```
-
-## Prerequisites
-- Java 25
-- Docker
-- Gradle (via the included wrapper)
-
-## Building
-```bash
-./gradlew clean shadowJar
-```
-
-## Known Issues and Limitations
-- Single publisher/consumer setup
-- Basic error handling
-- Requires Docker for distributed setup
-
-## Contributing
-Feel free to submit issues and enhancement requests!
-
-## License
-[Add your license information here]
+The project started as a publisher, an archive and a consumer that replays what was recorded. `docker-compose.yml` and
+`docker-compose-producer-consumer.yml` still describe it, but have not been tested since the move to Java 25.

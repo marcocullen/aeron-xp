@@ -165,7 +165,7 @@ Status: done (GitHub #28)
 ## Backlog
 Before a second feed handler joins one subscription: tell feeds apart by the `feedId` in the message. Today they would replace each other's prices ([review C1](docs/reviews/2026-12-19-tier-1-review.md)).
 Choose the aggregation (weighted mid, median, LP pools per tier). Registries loaded, not compiled in. A login for the control panel.
-Keep spot and forward books apart, per-shard multicast groups, Linux pinning, RFQ service, remove the old archive demos from the jar and rewrite the README.
+Keep spot and forward books apart, per-shard multicast groups, Linux pinning, RFQ service, remove the old archive demos from the jar.
 
 ## Notes
 
