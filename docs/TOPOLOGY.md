@@ -45,6 +45,11 @@ Two traps either way:
 - Traffic is very uneven. EURUSD is far busier than most pairs, so balance shards by message rate, not pair count.
 - A synthetic cross is priced from two legs, so the instance that prices it needs both.
 
+## In Docker
+
+`docker-compose-topology.yml` runs one container per host, on a vendor network and an internal network. Only the feed
+handler is on both. See [notes/17](notes/17-docker-topology.md). Use it to check the topology, not to measure latency.
+
 ## On one machine
 
 | Production | Here |

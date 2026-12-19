@@ -1,5 +1,7 @@
 # 08: Identity and time on the wire
 
+> Since [17](17-docker-topology.md), the internal channel is an argument of the feed handler too.
+
 ## What changed
 
 Every quote the feed handler sends now says where it came from, where it is in our stream, and when it was read and sent.

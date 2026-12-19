@@ -129,13 +129,13 @@ Status: pending
 - Two instances sharing a driver and an endpoint: a stalled one must not silence the other.
 
 ## Feature 17: Topology in Docker
-Status: pending, after Feature 8
+Status: in review
 - The vendor simulator and the feed handler in a container each: own IP address, Media Driver and shared memory. A vendor network and an internal network, with only the feed handler on both. Later processes join as they are built.
 - Every channel comes from arguments, our internal one included, so one machine can run several feed handlers.
 - For the shape of the topology, not for latency: on a Mac, containers run in a virtual machine, and the tail percentiles would measure its scheduling.
 
 ## Backlog
-Keep spot and forward books apart, per-shard multicast groups, Linux pinning, Docker multi-host, RFQ service, remove the old archive demos from the jar and rewrite the README.
+Keep spot and forward books apart, per-shard multicast groups, Linux pinning, RFQ service, remove the old archive demos from the jar and rewrite the README.
 
 ## Notes
 
@@ -175,9 +175,10 @@ Keep spot and forward books apart, per-shard multicast groups, Linux pinning, Do
 - Agrona 1.23.1: `ShutdownSignalBarrier` is not `AutoCloseable`; a `sun.misc.Unsafe` warning prints on JDK 25.
 - Tests and runs need `--add-opens java.base/sun.nio.ch=ALL-UNNAMED` (set in `build.gradle`).
 - Test pattern: embedded `MediaDriver` with `CommonContext.generateRandomDirName()`, `dirDeleteOnShutdown(true)`, `aeron:ipc`.
-- `FeedHandlerMain` needs `<feedId> <vendorChannel> <vendorStreamId>`; `./gradlew feedHandler` defaults to the simulator. It publishes on `aeron:udp?control=localhost:40002|control-mode=dynamic`, stream 2001.
+- `FeedHandlerMain` needs `<feedId> <vendorChannel> <vendorStreamId> <internalChannel>`; `./gradlew feedHandler` defaults to the simulator. It publishes on `aeron:udp?control=localhost:40002|control-mode=dynamic`, stream 2001.
 - Background jobs in a script ignore SIGINT: stop the processes with SIGTERM.
 - `VendorSimMain` publishes on `aeron:udp?endpoint=localhost:40001`, stream 1001, and counts drops until something subscribes.
-- Docker images were not rebuilt after the Java 25 bump: untested.
+- The Docker image works on Java 25 with `docker-compose-topology.yml`. The two older compose files, for the archive demos, are untested since the bump.
+- A container needs more than Docker's default 64 MB of `/dev/shm` for a Media Driver.
 - `git push` over HTTPS has no stored credential here; push with the `gh` credential helper or run `gh auth setup-git`.
 - The repo is public: no employer names in code, docs, commits or PRs.

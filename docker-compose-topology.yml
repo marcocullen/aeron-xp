@@ -1,0 +1,49 @@
+# The topology of docs/TOPOLOGY.md, one container per host. Build the jar first: ./gradlew shadowJar
+#
+# Each container has its own Media Driver, in its own /dev/shm, so nothing can pass between them except over the network.
+# Addresses are fixed because the feed handler is on two networks, and its name could resolve to either.
+
+name: aeron-topology
+
+x-host: &host
+  image: aeron-xp-app
+  build: .
+  # Docker gives 64 MB, and the driver keeps every stream's log buffers there.
+  shm_size: 512m
+
+services:
+  feed-handler-a:
+    <<: *host
+    command: [ "java", "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED", "-cp", "/app/application.jar",
+               "org.starquake.feed.FeedHandlerMain",
+               "1", "aeron:udp?endpoint=10.77.1.10:40001", "1001",
+               "aeron:udp?control=10.77.2.10:40002|control-mode=dynamic" ]
+    networks:
+      vendor-net:
+        ipv4_address: 10.77.1.10
+      internal-net:
+        ipv4_address: 10.77.2.10
+
+  vendor-a:
+    <<: *host
+    command: [ "java", "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED", "-cp", "/app/application.jar",
+               "org.starquake.vendor.VendorSimMain",
+               "${TICKS_PER_SECOND:-1000}", "aeron:udp?endpoint=10.77.1.10:40001" ]
+    networks:
+      vendor-net:
+        ipv4_address: 10.77.1.100
+    depends_on:
+      - feed-handler-a
+
+# Internal: no way in or out, so the vendor cannot reach anything but the feed handler.
+networks:
+  vendor-net:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.77.1.0/24
+  internal-net:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.77.2.0/24
