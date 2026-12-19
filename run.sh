@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs the whole pipeline natively and opens the dashboard. Ctrl-C stops all of it.
 #   ./run.sh [ticksPerSecond]      logs are in build/run/
-#   LOW_LATENCY=1 ./run.sh         no thread on the price's path sleeps. Needs 12 free cores
+#   LOW_LATENCY=1 ./run.sh         no thread on the price's path sleeps. Needs 6 free cores
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -19,8 +19,8 @@ jvm=(--add-opens java.base/sun.nio.ch=ALL-UNNAMED)
 if [[ ${LOW_LATENCY:-} == 1 ]]; then
     jvm+=(-Dagrona.disable.bounds.checks=true)
     cores=$(getconf _NPROCESSORS_ONLN)
-    if ((cores <= 12)); then
-        echo "Warning: 12 threads will spin, and there are $cores cores. Expect a worse tail." >&2
+    if ((cores <= 6)); then
+        echo "Warning: 6 threads will spin, and there are $cores cores. Expect a worse tail." >&2
     fi
 fi
 ./gradlew -q shadowJar

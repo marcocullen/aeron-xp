@@ -1,5 +1,8 @@
 # 16: Low latency mode
 
+> Since [24](24-six-spinning-threads.md), the Media Driver keeps one shared thread and that one spins: 6 spinning threads, not
+> 12. This note, its figures included, describes the mode as it was first built.
+
 ## What changed
 
 `LOW_LATENCY=1` stops every thread on a price's path from sleeping. It is off by default, so everything still fits on a

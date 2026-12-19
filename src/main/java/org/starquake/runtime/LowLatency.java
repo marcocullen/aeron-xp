@@ -7,13 +7,14 @@ import io.aeron.driver.ThreadingMode;
 import org.agrona.concurrent.BackoffIdleStrategy;
 import org.agrona.concurrent.BusySpinIdleStrategy;
 import org.agrona.concurrent.IdleStrategy;
-import org.agrona.concurrent.NoOpIdleStrategy;
 
 /**
  * How the processes on a price's path trade processor time for latency. Off by default, so that everything fits on a
- * laptop. With {@code LOW_LATENCY=1} in the environment no thread on the path ever sleeps: it takes four whole cores for
- * each process, three for the Media Driver and one for our own thread. The settings are those of Aeron's own
- * {@code low-latency.properties}.
+ * laptop. With {@code LOW_LATENCY=1} in the environment no thread on the path ever sleeps: it takes two whole cores for
+ * each process, one for the Media Driver and one for our own thread.
+ *
+ * <p>The driver keeps one shared thread. Aeron's own {@code low-latency.properties} gives it three, but then our three
+ * processes spin on twelve cores, and on a machine without that many to spare the threads push each other off them.
  *
  * <p>Aeron's bounds checks are read before any of our code runs, so whoever starts the JVM turns those off.
  */
@@ -32,15 +33,13 @@ public final class LowLatency {
     static MediaDriver.Context driverContext(boolean lowLatency) {
         MediaDriver.Context context = new MediaDriver.Context()
                 .aeronDirectoryName(CommonContext.generateRandomDirName())
-                .dirDeleteOnShutdown(true);
+                .dirDeleteOnShutdown(true)
+                // One thread for the conductor, the sender and the receiver.
+                .threadingMode(ThreadingMode.SHARED);
         if (!lowLatency) {
-            return context.threadingMode(ThreadingMode.SHARED);
+            return context;
         }
-        return context.threadingMode(ThreadingMode.DEDICATED)
-                // The sender and receiver poll a socket each time round, which is pause enough.
-                .senderIdleStrategy(NoOpIdleStrategy.INSTANCE)
-                .receiverIdleStrategy(NoOpIdleStrategy.INSTANCE)
-                .conductorIdleStrategy(BusySpinIdleStrategy.INSTANCE)
+        return context.sharedIdleStrategy(BusySpinIdleStrategy.INSTANCE)
                 // If the system allows less, the driver prints a warning and goes on. A burst may then overflow the
                 // buffer, and Aeron has to send the lost part again.
                 .socketSndbufLength(SOCKET_BUFFER_LENGTH)
