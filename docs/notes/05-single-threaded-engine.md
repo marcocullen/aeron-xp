@@ -2,6 +2,9 @@
 
 > Since [06](06-cleanse-phase.md), bad ticks are judged in the feed handler and reach the engine as withdrawals. This note
 > describes the code as it is after that slice.
+>
+> Since [09](09-runnable-engine.md), `BookHandler` is gone. The agent calls a `Pricer` and then a `QuotePublisher` itself. A
+> refused quote is still handled as described here.
 
 ## What changed
 

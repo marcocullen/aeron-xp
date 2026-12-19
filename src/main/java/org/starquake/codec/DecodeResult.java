@@ -1,6 +1,6 @@
 package org.starquake.codec;
 
-/** Why {@link VendorQuoteCodec#decode} accepted or rejected a message. */
+/** Why a codec accepted or rejected a message. */
 public enum DecodeResult {
     OK,
     TOO_SHORT,

@@ -48,4 +48,12 @@ public final class CompositeBook {
     public boolean hasPrice(int band) {
         return bids[band] != NO_PRICE;
     }
+
+    /**
+     * Whether someone bids at least what someone else asks. It happens between sources: one is stale or wrong. Only
+     * meaningful for a band with a price.
+     */
+    public boolean isCrossed(int band) {
+        return bids[band] >= asks[band];
+    }
 }
