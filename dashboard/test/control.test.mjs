@@ -451,7 +451,7 @@ test('a pull that was taken after we stopped waiting is seen, and is no conflict
     await sender.pull([cell]);
     assert.equal(asked.length, 1);
     assert.equal(desk.log[0].state, 'pending');
-    assert.equal(desk.log[0].revision, REVISION + 7);
+    assert.equal(desk.log[0].waiting.get(cell), REVISION + 7);
     assert.equal(cell.conflicted, false);
     assert.equal(cell.wanted.skewTicks, 3);
 });
@@ -481,6 +481,37 @@ test('a cell never heard from is not confirmed, on or off, and can be pulled aga
     assert.equal(desk.stateOf(desk.cell('AUDUSD', 2)).text, 'Pending');
     assert.equal(desk.isOld(cell), true);
     assert.deepEqual(desk.toPull([cell]), [cell]);
+});
+
+test('a resume that is refused leaves the alarm of the pull, and one that is taken ends it', async () => {
+    const { desk, clock, next } = start();
+    const cell = desk.cell('EURUSD', 1);
+    const { sender } = service(desk, clock, ok(REVISION + 50), { status: 400, body: {} }, ok(REVISION + 60));
+    await sender.pull([cell]);
+    next(3000, change('EURUSD', 1, REVISION + 50, { enabled: false }));
+    assert.deepEqual(desk.latePulls(), [cell]);
+    await sender.resume([{ cell, config: cell.config }]);
+    assert.equal(desk.log[0].state, 'failed');
+    assert.deepEqual(desk.latePulls(), [cell], 'clients may still have the price');
+    await sender.resume([{ cell, config: cell.config }]);
+    assert.deepEqual(desk.latePulls(), []);
+});
+
+test('a pull found in place is live when each cell is, at a revision of its own', async () => {
+    const { desk, clock, message, next } = start();
+    const { sender, newest } = service(desk, clock, hang(clock));
+    const cells = desk.pair('EURUSD').cells.slice(0, 2);
+    const off = (message2) => [1, 2].forEach((tier) => change('EURUSD', tier, REVISION + 10 * tier, { enabled: false })(message2));
+    newest.message = { ...structuredClone(message), time: message.time + 100 };
+    off(newest.message);
+    await sender.pull(cells);
+    assert.equal(desk.log[0].state, 'pending');
+    assert.deepEqual(cells.map((cell) => cell.config.revision), [REVISION + 10, REVISION + 20]);
+    next(250, (message2) => {
+        off(message2);
+        live(message2);
+    });
+    assert.equal(desk.log[0].state, 'live');
 });
 
 // --- Resuming

@@ -133,7 +133,7 @@ function drawAlarm(since) {
         const slow = desk.log.filter((entry) => entry.kind !== 'pull' && entry.state === 'pending'
             && Date.now() - entry.at > SLOW_MILLIS);
         if (slow.length > 0) {
-            alarms.push(`Not confirmed by the engine: ${slow.map((entry) => nameCells(desk, [...entry.waiting])).join('; ')}.`);
+            alarms.push(`Not confirmed by the engine: ${slow.map((entry) => nameCells(desk, [...entry.waiting.keys()])).join('; ')}.`);
         }
     }
     const text = alarms.join(' ');

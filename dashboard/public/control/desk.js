@@ -392,14 +392,12 @@ export class Desk {
 
     /** A line in the log, and the cells marked as on their way. */
     begin(kind, cells) {
-        const entry = { kind, cells, at: this.now(), state: 'sending', text: '', waiting: new Set() };
+        const entry = { kind, cells, at: this.now(), state: 'sending', text: '', waiting: new Map() };
         this.log = [entry, ...this.log].slice(0, MAX_LOG);
         cells.forEach((cell) => { cell.inFlight++; });
         if (kind === 'pull') {
             this.#lastPulled = new Set(cells.filter((cell) => cell.config.enabled || this.#lastPulled.has(cell)));
             cells.forEach((cell) => { cell.pulling = { since: cell.pulling?.since ?? this.now(), revision: null }; });
-        } else if (kind === 'resume') {
-            cells.forEach((cell) => { cell.pulling = null; });
         }
         return entry;
     }
@@ -412,8 +410,8 @@ export class Desk {
                 cell.believeUntil = this.now() + BELIEVE_MILLIS;
             }
             cell.refused = [];
-            if (entry.kind === 'pull') {
-                cell.pulling = { ...cell.pulling, revision };
+            if (entry.kind === 'resume') {
+                cell.pulling = null;
             }
             if (cell.staged) {
                 for (const [id, value] of cell.staged.values) {
@@ -427,8 +425,24 @@ export class Desk {
                 }
             }
         }
+        this.#taken(entry, () => revision);
+    }
+
+    /** The pull is in place already, each cell at its own revision: ours, when the answer was lost, or someone else's. */
+    foundOff(entry) {
+        this.#taken(entry, (cell) => cell.config.revision);
+    }
+
+    /** Now each cell waits for an engine to confirm its revision. */
+    #taken(entry, revisionOf) {
+        entry.state = 'pending';
+        for (const cell of entry.cells) {
+            entry.waiting.set(cell, revisionOf(cell));
+            if (entry.kind === 'pull') {
+                cell.pulling = { ...cell.pulling, revision: revisionOf(cell) };
+            }
+        }
         this.#end(entry);
-        Object.assign(entry, { state: 'pending', revision, waiting: new Set(changes.map(({ cell }) => cell)) });
         this.#settle();
     }
 
@@ -453,8 +467,8 @@ export class Desk {
             }
         }
         for (const entry of this.log.filter((each) => each.state === 'pending')) {
-            for (const cell of entry.waiting) {
-                if (cell.liveRevision !== null && cell.liveRevision >= entry.revision) {
+            for (const [cell, revision] of entry.waiting) {
+                if (cell.liveRevision !== null && cell.liveRevision >= revision) {
                     entry.waiting.delete(cell);
                 }
             }

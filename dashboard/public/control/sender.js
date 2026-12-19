@@ -73,7 +73,7 @@ export class Sender {
             await this.sleep(RETRY_MILLIS);
             // An answer that came too late may have been a yes.
             if (await this.#catchUp() && on.every((cell) => !cell.config.enabled && cell.inFlight === 1)) {
-                this.desk.accepted(entry, switched(on, false), Math.max(...on.map((cell) => cell.config.revision)));
+                this.desk.foundOff(entry);
                 return;
             }
         }
