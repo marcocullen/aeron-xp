@@ -39,13 +39,13 @@ services:
 
   control:
     <<: *host
-    # There is no login. It must listen on every address here, and is published on this machine's own only.
+    # There is no login, so it listens on ops-net only. On client-net a client could read our mid and change prices.
     command: [ "java", "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED", "-cp", "/app/application.jar",
                "org.starquake.control.ControlMain",
                "aeron:udp?control=10.77.2.40:40020|control-mode=dynamic",
                "aeron:udp?endpoint=10.77.2.40:40021",
                "aeron:udp?endpoint=10.77.3.40:40005|control=10.77.3.20:40004|control-mode=dynamic",
-               "0.0.0.0", "8081", "/dashboard", "/state" ]
+               "10.77.4.40", "8081", "/dashboard", "/state" ]
     volumes:
       - ./dashboard/public:/dashboard:ro
       # What the desk has set. It is kept when the containers go: "down -v" starts again with the standard settings.
@@ -57,7 +57,8 @@ services:
         ipv4_address: 10.77.2.40
       client-net:
         ipv4_address: 10.77.3.40
-      ops-net: {}
+      ops-net:
+        ipv4_address: 10.77.4.40
 
   client-a:
     <<: *host
@@ -113,7 +114,8 @@ services:
       - feed-handler-a
       - engine-1
 
-# Internal: no way in or out. The vendor can reach only the feed handler, and a client only the engine.
+# Internal: no way in or out. The vendor can reach only the feed handler. A client can reach the engine, and the control
+# service's end of the tier streams, but not its web server.
 networks:
   vendor-net:
     internal: true
@@ -131,7 +133,10 @@ networks:
       config:
         - subnet: 10.77.3.0/24
   # Not internal, as Docker cannot publish a port from an internal network.
-  ops-net: {}
+  ops-net:
+    ipam:
+      config:
+        - subnet: 10.77.4.0/24
 
 volumes:
   control-state: {}
