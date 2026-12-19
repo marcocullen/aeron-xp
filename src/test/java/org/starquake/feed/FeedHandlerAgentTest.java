@@ -1,5 +1,6 @@
 package org.starquake.feed;
 
+import com.sun.management.ThreadMXBean;
 import io.aeron.Aeron;
 import io.aeron.CommonContext;
 import io.aeron.Publication;
@@ -16,15 +17,18 @@ import org.junit.jupiter.api.Timeout;
 import org.starquake.codec.DecodeResult;
 import org.starquake.codec.LadderQuote;
 import org.starquake.codec.VendorQuoteCodec;
+import org.starquake.observe.FeedObserver;
 import org.starquake.refdata.LpRegistry;
 import org.starquake.refdata.PairRegistry;
 
+import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Timeout(10)
 class FeedHandlerAgentTest {
@@ -291,6 +295,79 @@ class FeedHandlerAgentTest {
             // The last five could not be sent. Only the newest of them was kept.
             assertEquals(ticks.sequence - 5, ids.get(ids.size() - 2));
         }
+    }
+
+    @Test
+    void tellsTheObserverWhenEachStageEnded() {
+        List<List<Long>> observed = new ArrayList<>();
+        agent = observedAgent((vendorSent, received, mapped, cleansed, sent) ->
+                observed.add(List.of(vendorSent, received, mapped, cleansed, sent)));
+
+        try (Subscription out = aeron.addSubscription("aeron:ipc", 2)) {
+            awaitConnected(out);
+            send(new Ticks());
+
+            // 103 went on the wire, as before. The message was committed after that.
+            assertEquals(List.of(List.of(123_456L, 100L, 101L, 102L, 104L)), observed);
+            assertEquals(103, receive(out, 1).getFirst().sendTimeNanos);
+        }
+    }
+
+    @Test
+    void doesNotTellTheObserverAboutResendsOrBadTicks() {
+        List<Long> observed = new ArrayList<>();
+        agent = observedAgent((vendorSent, received, mapped, cleansed, sent) -> observed.add(received));
+        send(new Ticks());
+
+        try (Subscription out = aeron.addSubscription("aeron:ipc", 2)) {
+            awaitConnected(out);
+            Ticks badPrice = new Ticks();
+            badPrice.sequence = 6;
+            badPrice.bid = 0;
+            Ticks tooManyBands = new Ticks();
+            tooManyBands.sequence = 7;
+            tooManyBands.bands = 11;
+            agent.doWork();
+            send(badPrice);
+            send(tooManyBands);
+
+            assertEquals(3, receive(out, 3).size());
+            assertEquals(List.of(), observed);
+        }
+    }
+
+    @Test
+    void allocatesNothingOnceWarmWhileObserved() {
+        long[] count = new long[1];
+        agent = observedAgent((vendorSent, received, mapped, cleansed, sent) -> count[0]++);
+        ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+        int length = new Ticks().encode(buffer);
+        int iterations = 50_000;
+
+        try (Subscription out = aeron.addSubscription("aeron:ipc", 2)) {
+            awaitConnected(out);
+            offerAndDiscard(out, length, iterations);
+            long before = threads.getCurrentThreadAllocatedBytes();
+            offerAndDiscard(out, length, iterations);
+            long allocated = threads.getCurrentThreadAllocatedBytes() - before;
+
+            assertEquals(2 * iterations, count[0]);
+            assertTrue(allocated < iterations, "allocated " + allocated + " bytes");
+        }
+    }
+
+    private void offerAndDiscard(Subscription out, int length, int times) {
+        for (int i = 0; i < times; i++) {
+            offer(length);
+            while (out.poll((b, offset, size, header) -> { }, 10) == 0) {
+                Thread.onSpinWait();
+            }
+        }
+    }
+
+    private FeedHandlerAgent observedAgent(FeedObserver observer) {
+        return new FeedHandlerAgent(FEED_ID, in, internal, PairRegistry.DEFAULT, LpRegistry.DEFAULT, () -> now++,
+                counters, observer);
     }
 
     private FeedHandlerAgent newAgent(int feedId, Publication out) {

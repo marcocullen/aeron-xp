@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
+                   package="org.starquake.observe.sbe"
+                   id="200"
+                   version="0"
+                   byteOrder="littleEndian">
+    <types>
+        <composite name="messageHeader">
+            <type name="blockLength" primitiveType="uint16"/>
+            <type name="templateId" primitiveType="uint16"/>
+            <type name="schemaId" primitiveType="uint16"/>
+            <type name="version" primitiveType="uint16"/>
+        </composite>
+        <composite name="groupSizeEncoding">
+            <type name="blockLength" primitiveType="uint16"/>
+            <type name="numInGroup" primitiveType="uint16"/>
+        </composite>
+        <composite name="text">
+            <type name="length" primitiveType="uint16"/>
+            <type name="varData" primitiveType="uint8" length="0" characterEncoding="UTF-8"/>
+        </composite>
+        <composite name="bytes">
+            <!-- 32 bits: a histogram with many different values does not have to fit in 64 KB. -->
+            <type name="length" primitiveType="uint32" maxValue="1073741824"/>
+            <type name="varData" primitiveType="uint8" length="0"/>
+        </composite>
+    </types>
+
+    <!-- What one process saw in one second. -->
+    <sbe:message name="ProcessReport" id="1">
+        <field name="runId" id="1" type="int64" description="random, new each time the process starts"/>
+        <field name="lostRecords" id="2" type="int64" description="since the process started"/>
+        <field name="processKind" id="3" type="uint8" description="ProcessKind.id"/>
+        <group name="counters" id="4" dimensionType="groupSizeEncoding">
+            <field name="total" id="5" type="int64" description="since the process started"/>
+            <data name="label" id="6" type="text"/>
+        </group>
+        <!-- A stage with no samples in this second is left out. -->
+        <group name="stages" id="7" dimensionType="groupSizeEncoding">
+            <field name="stageId" id="8" type="uint8" description="Stage.id"/>
+            <data name="histogram" id="9" type="bytes" description="this second only, HdrHistogram's compressed form"/>
+        </group>
+        <data name="processName" id="10" type="text"/>
+    </sbe:message>
+</sbe:messageSchema>
