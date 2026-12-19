@@ -1,5 +1,9 @@
 # 04: The ingress thread and the conflating ring
 
+> **Replaced by [05](05-single-threaded-engine.md).** The classes below are no longer in the code; see them in
+> [PR #5](https://github.com/marcocullen/aeron-xp/pull/5). The note stays because the memory ordering it explains is worth
+> knowing, and because it shows what a second thread costs.
+
 ## What changed
 
 `org.starquake.engine` is the first half of a pricing instance. `IngressAgent` reads every feed handler's stream, keeps

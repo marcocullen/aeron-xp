@@ -19,47 +19,71 @@ Status: done (#4)
 - Tests: mapping table, rejects counted, end to end over IPC; first real UDP check against `VendorSimMain`.
 
 ## PR4: Pricing instance, ingress thread and conflating ring (`org.starquake.engine`)
-Status: in review
+Status: done (#5), replaced by PR5
 - `ShardConfig` (instance id, owned pair ids → dense slots); `IngressAgent` polls every feed handler stream: decode → shard filter → LP id, spot and level checks → `Cleanser` (no-op) → `CompositeBuilder` → `LatestBookStore` write → publish to ring.
 - `CompositeBuilder`: latest ladder per (feed, LP), private to ingress; composite is best bid/ask per volume band (full amount) with feed and LP ids.
 - `LatestBookStore`: one pre-allocated `CompositeBook` per pair, per-slot seqlock.
 - `ConflatingRing`: Disruptor ring of slots, sized 2 × pairs, plus a per-slot `pending` flag set and cleared with `getAndSet`. A throwing reader consumes its slot.
 - Tests only, no runnable main.
 
-## PR5: Pricing thread, quote store, counters
-Status: pending
-- `PricingAgent` (EventPoller → read slot → `Pricer` pass-through → `ClientQuoteSink`); `InMemoryQuoteStore` (Agrona `Int2ObjectHashMap`); background `CountersReporter`, including seqlock read retries.
-- Add `ClientQuote` message and `ClientTier` enum to `pricing-schema.xml`.
-- `Topology.SINGLE` / `SPLIT` assembly via `AgentRunner` and `CompositeAgent`.
-- Tests: end to end in both topologies; on output back-pressure the pair stays dirty and the latest price is sent next.
+## PR5: Single-threaded engine (`org.starquake.engine`)
+Status: in review
+- `PricingAgent`: one thread per shard. Each cycle polls every feed (at most 32 fragments each), then builds and hands over one dirty pair.
+- `LatestQuotes` (conflation): per quote, keeps one source's prices per standard band.
+- `Aggregator` (interface) and `BestPriceAggregator`: per priced pair, combines all sources into a `CompositeBook`.
+- `DirtyPairs`: FIFO of changed pairs, each queued once. Replaces `ConflatingRing`, `LatestBookStore` and the Disruptor dependency.
+- A rejected quote from a known source withdraws the price it would have replaced. A refused book is offered again, rebuilt from the latest quotes.
+- Tests only, no runnable main.
 
-## PR6: House configuration and real pricing
+## PR6: Cleanse phase and source health
 Status: pending
-- `PairConfig`, `PairConfigStore`; `Pricer` reads the `CompositeBook`: mid → skew → per tier and band markup → round away from mid; per-pair throttle driven by input time, not wall clock.
+- A cleanse phase in the feed handler, before publishing, for every rule that needs one source only: bad price or size, crossed within one LP, spike against its own last price. It replaces the checks in `VendorMapper`, and the engine's `Cleanser` stub goes.
+- A rejected tick with a known pair and LP publishes a withdrawal (a quote with no levels). One that cannot be sent is kept and retried.
+- A sanity phase after aggregation for rules that compare sources: too far from the others, crossed composite.
+- Per-source state (live, stale, down) and last-update time; expiry for quiet LPs; feed disconnect takes its sources down.
+- The feed handler tells the engine about gaps and dropped quotes, instead of only counting them.
+
+## PR7: Identity and time on the wire
+Status: pending
+- Feed id, vendor session, receive timestamp and registry version in `pricing-schema.xml`. Registries loaded, not compiled in.
+- `FeedHandlerMain` stops importing `VendorSimMain`.
+
+## PR8: Runnable engine and latency benchmark
+Status: pending
+- `ClientQuote` message, `ClientTier` enum, pass-through `Pricer`, `PricingMain`, `CountersReporter`.
+- HdrHistogram tick-to-quote latency and staleness, steady and under burst, with busy-spin dedicated threads. macOS numbers indicative only.
+- Use it to decide: one thread or two, and whether the feed handler should sit on the pricing box.
+- Two instances sharing a driver and an endpoint: a stalled one must not silence the other.
+
+## PR9: House configuration and real pricing
+Status: pending
+- `PairConfig` (including bands per pair), `PairConfigStore`; `Pricer`: mid → skew → per tier and band markup → round away from mid; per-pair throttle where the dirty pair is taken, so a suppressed price is never aggregated, with a timer so the last one is still sent.
+- Choose the aggregation: best price, weighted mid, median, LP pools per tier. Decide how a blended price names its sources.
 - Tests: table-driven pricing, rounding, throttle.
 
-## PR7: Run the whole topology, archive replay
+## PR10: Snapshots, failover, kill switch
 Status: pending
-- `docs/RUNNING.md` and a script: vendor sim, feed handler, 2 pricing instances on different shards, as separate processes; `QuoteTail` prints client quotes.
-- Archive records the internal market data at the feed handler; replay in `SINGLE` gives identical quotes. Note on recording post-conflation input for exact replay in `SPLIT`.
+- A restarted instance gets the current price of quiet pairs. Standby feed handler and A/B arbitration. Stop quoting per pair and globally.
 
-## PR8: Latency and staleness benchmark
+## PR11: Run the whole topology, replay
 Status: pending
-- HdrHistogram tick-to-quote latency and staleness under burst, `SINGLE` vs `SPLIT`; archive write-rate sizing note. macOS numbers indicative only.
+- `docs/RUNNING.md` and a script: vendor sim, feed handler, 2 pricing instances on different shards.
+- Record inputs in the order the pricing thread consumed them, with configuration and time; replay gives identical quotes.
 
 ## Backlog
-Real cleanse rules, LP quote expiry (stale LP removed from the composite), crossed composite rule, keep spot and forward books apart, A/B feed arbitration, per-shard multicast groups, Linux pinning, Docker multi-host, RFQ service.
+Keep spot and forward books apart, per-shard multicast groups, Linux pinning, Docker multi-host, RFQ service, remove the old archive demos from the jar and rewrite the README.
 
 ## Notes
 
 **Changed from the original plan**
 - Numbering shifted: topology doc joined PR2, the feed handler became PR3, and the run/replay and benchmark slices moved to PR7 and PR8.
-- No ring between every stage. Thread A (decode, filter, cleanse) and thread B (pricing) use plain method calls; the only queue is the conflating ring. `Topology` is just `SINGLE` and `SPLIT`.
+- One thread per shard, not two. The two-thread design with a seqlock and a conflating ring was built in PR4 and replaced in PR5: it rebuilt the composite on every tick, before conflating, and added a handoff to every price. `Topology` `SINGLE` / `SPLIT` is gone.
+- The roadmap after PR5 was reordered: source health, identity and a benchmark come before real pricing. `InMemoryQuoteStore` was dropped because nothing would read it.
 - Vendor → internal mapping happens once, in the feed handler, not in each pricing instance.
 - The multi-LP composite book moved from the backlog into PR4.
 - Shards are by pair, never by vendor.
 - The same LP on two vendor feeds is two separate prices, so ladders are keyed by feed and LP.
-- `ClientQuote` and `ClientTier` were deferred from PR1 to PR5.
+- `ClientQuote` and `ClientTier` were deferred from PR1 to PR8.
 - Marco reads, reviews and is quizzed; Claude writes the code.
 
 **Schemas and types**
@@ -69,11 +93,14 @@ Real cleanse rules, LP quote expiry (stale LP removed from the composite), cross
 - `LadderQuote` is mutable and pre-allocated, max 10 levels (`MAX_LEVELS`). `VendorQuoteCodec` is not thread safe; `decode` returns a `DecodeResult` and never throws on bad input.
 
 **Decisions**
+- Phases: cleanse (per source) → conflate → aggregate → sanity (across sources) → price → publish. Aggregation is a phase on the pricing thread, not a process, until several consumers need the same aggregate.
 - Bad market data is counted (`AtomicCounter`) and dropped; exceptions are for our bugs (`CountedErrorHandler` + `DistinctErrorLog`).
 - Publishers never wait on a consumer: count and continue. Output back-pressure keeps the pair dirty rather than dropping the newest price.
-- Clocks are injected (`NanoClock`) so rate limits and throttles are tested without sleeping, and replay stays exact.
+- Clocks are injected (`NanoClock`) so rate limits and throttles are tested without sleeping, and time can be replayed.
+- Composite prices are kept for fixed standard bands, set by us, so an LP cannot change which sizes we price.
 
 **Gotchas**
+- In tests, wait for `Subscription.isConnected()` as well as the publication's: the publication can connect before the subscription has its image.
 - `sbe-tool` is pinned to 1.33.2: Aeron 1.46.7 needs Agrona 1.x; newer sbe-tool needs 2.x.
 - Agrona 1.23.1: `ShutdownSignalBarrier` is not `AutoCloseable`; a `sun.misc.Unsafe` warning prints on JDK 25.
 - Tests and runs need `--add-opens java.base/sun.nio.ch=ALL-UNNAMED` (set in `build.gradle`).
