@@ -278,12 +278,79 @@ class PricingAgentTimesTest {
         assertEquals(List.of(2_000L, 1_000L, heldSince), prices.getLast().subList(0, 3));
     }
 
+    @Test
+    void aRefusedBreakoutWasHeldSinceTheFirstAttempt() {
+        long refusedAt = refuseABreakout();
+        now += TierThrottle.RETRY_NANOS;
+        agent.doWork();
+
+        assertEquals(1, counters.breakouts[PLATINUM.id].get());
+        assertEquals(List.of(2_000L, 1_000L, refusedAt), prices.getLast().subList(0, 3));
+    }
+
+    @Test
+    void aRefusedBreakoutWasHeldSinceTheFirstAttemptEvenIfAnotherQuoteCameBeforeTheRetry() {
+        long refusedAt = refuseABreakout();
+        now += TierThrottle.RETRY_NANOS;
+        send(received(1_002_000, quote(1, 1, band(1, 100_100, 100_110))));
+        agent.doWork();
+
+        assertEquals(1, counters.breakouts[PLATINUM.id].get());
+        assertEquals(List.of(1_002_000L, 1_000L, refusedAt), prices.getLast().subList(0, 3));
+    }
+
+    /** A small change is held, then a breakout is refused. The next attempt will succeed. */
+    private long refuseABreakout() {
+        openForABreakout();
+        send(received(1_000, quote(1, 1, band(1, 100_000, 100_010))));
+        agent.doWork();
+        publisher = quote -> {
+            publishedAt = now;
+            return false;
+        };
+        send(received(2_000, quote(1, 1, band(1, 100_100, 100_110))));
+        agent.doWork();
+        assertEquals(1, counters.booksRefused.get());
+        assertEquals(List.of(), prices);
+        publisher = this::accept;
+        // It was decided one read of the clock before it was published.
+        return publishedAt - 1;
+    }
+
+    /** The turn that saw the move threw. Nothing new was read in the one that sends it, so it did not go at once. */
+    @Test
+    void aBreakoutWithNoNewQuoteWasHeld() {
+        openForABreakout(10_000_000);
+        send(received(1_000, quote(1, 1, band(1, 100_000, 100_010))));
+        agent.doWork();
+        long heldSince = books.getLast().getLast();
+        publisher = quote -> {
+            throw new IllegalStateException("bug");
+        };
+        send(received(2_000, quote(1, 1, band(1, 100_100, 100_110))));
+        assertThrows(IllegalStateException.class, agent::doWork);
+
+        publisher = this::accept;
+        now += TierThrottle.REFRESH_NANOS;
+        // Other pairs are due for a refresh too.
+        while (prices.isEmpty()) {
+            agent.doWork();
+        }
+
+        assertEquals(1, counters.breakouts[PLATINUM.id].get());
+        assertEquals(List.of(2_000L, 1_000L, heldSince), prices.getLast().subList(0, 3));
+    }
+
     /** Ends 3 ms after a price, with an interval of 100 ms, a breakout at 5 basis points and a floor of 2 ms. */
     private void openForABreakout() {
+        openForABreakout(100_000);
+    }
+
+    private void openForABreakout(int intervalMicros) {
         send(received(500, quote(1, 1, band(1, 100_000, 100_010))));
         agent.doWork();
         configs.change(1, PLATINUM, config -> {
-            config.intervalMicros = 100_000;
+            config.intervalMicros = intervalMicros;
             config.breakoutMilliBps = 5_000;
             config.breakoutFloorMicros = 2_000;
         });

@@ -46,11 +46,14 @@ flowchart LR
 - **Held is not slow, but a breakout is the exception.** With 200,000 ticks a second nearly every price has held something, so
   tick-to-quote had 114 samples a second left, and none of the breakouts that followed a hold. Now it has 1,590. Those are the prices for which speed
   matters most. If a breakout goes in the turn that first sees the move, nothing held *that* move back. If it had to wait for the
-  floor, it was held.
+  floor, or was refused at first, it was held.
 - **The ring is sized from what is written to it.** At this rate the engine writes about 14 MB of times a second. The old 1 MB held
   less than a tenth of a second, so a short pause of the observer thread would have lost records just when it was busiest.
 - **Reading four tiers takes one socket.** Aeron would open four, and the engine would send everything to each. `Channels` gives the
   four subscriptions one tag. The control service already did that. Now the client does too.
+- **A published port is not the only way in.** The control service is on the clients' network, to hear the tiers. If it listened on
+  every address, a client there could read our mid and change prices, though the port is published on this machine only. So in Docker it
+  listens on the address of the network that publishes ports, and no other.
 - **The vendor starts last**, so that no price waits for a client that is not there yet.
 
 ## What we measured

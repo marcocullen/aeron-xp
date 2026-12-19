@@ -335,18 +335,22 @@ public final class PricingAgent implements Agent {
         clientQuote.configRevision = config.revision;
         clientQuote.sendReason = reason.id;
         clientQuote.newestReceiveTimeNanos = unpriced.newestReceived(cell);
+        // Earlier, smaller changes may have been held, but a move that breaks out the first time we see it was not. How
+        // fast it goes is what matters most about a breakout.
+        boolean atOnce = reason == SendReason.BREAKOUT && hasNewQuotes && !throttle.hadSeenMove(cell);
         long priced = stageClock.nanoTime();
         if (!publishers[config.tierId].publish(clientQuote)) {
             refusedCount++;
             counters.booksRefused.incrementOrdered();
             throttle.onRefused(cell, now);
+            if (atOnce) {
+                // It should have gone now. Whenever it does, and with whatever newer quotes, it has waited since.
+                unpriced.holdFrom(cell, now);
+            }
             return priced;
         }
         long sent = stageClock.nanoTime();
         if (causedByQuote) {
-            // Earlier, smaller changes may have been held, but the one that broke out was not: it went the first time we
-            // saw it. How fast that was is what matters most about a breakout.
-            boolean atOnce = reason == SendReason.BREAKOUT && hasNewQuotes && !throttle.waitedForFloor(cell);
             long heldSince = atOnce ? EngineObserver.NOT_HELD : unpriced.heldSince(cell);
             observer.onPriceSent(unpriced.newestReceived(cell), unpriced.oldestReceived(cell), heldSince, started,
                     priced, sent);
