@@ -47,8 +47,8 @@ Two traps either way:
 
 ## In Docker
 
-`docker-compose-topology.yml` runs one container per host, on a vendor network and an internal network. Only the feed
-handler is on both. See [notes/17](notes/17-docker-topology.md). Use it to check the topology, not to measure latency.
+`docker-compose-topology.yml` runs one container per host, on a vendor, an internal and a client network. Only the feed
+handler joins the first two, and only the engine the last two. A fourth network exists just to publish the dashboard. See [notes/17](notes/17-docker-topology.md). Use it to check the topology, not to measure latency.
 
 ## On one machine
 

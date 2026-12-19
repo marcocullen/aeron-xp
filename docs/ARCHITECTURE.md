@@ -15,8 +15,8 @@ The design we are building, not only what exists today (see the roadmap). Where 
      → take a pair  [throttle here]
      → [sanity]     leave out sources far from the others
      → aggregate    Aggregator: only the pair being priced
-     → [price]      skew, markup per tier, rounding
-     → [publish]    client quotes
+     → price        Pricer: the book as it is. Planned: skew, markup per tier, rounding
+     → publish      client quotes
 ```
 
 Phases in `[brackets]` are planned. A phase is a boundary in the code, not a thread. Each has one reason to change:
@@ -103,7 +103,7 @@ changes and time.
 
 ## Observation
 
-Planned, Features 13 to 16. The critical thread only notes the time at each stage boundary and writes a record to a ring.
+Each boundary is described in [OBSERVATION.md](OBSERVATION.md). The critical thread only notes the time at each stage boundary and writes a record to a ring.
 An observer thread turns the records into histograms, and a separate service merges those of every process.
 
 ```
@@ -137,11 +137,11 @@ In build order. Feature numbers are names, so they do not change when the order 
 | 6 | Cleanse phase in the feed handler, withdrawals | merged |
 | 8 | Identity and time on the wire | merged |
 | 17 | Topology in Docker | merged |
-| 13 | Observation core, on the feed handler | |
-| 9 | Runnable engine, client quotes | |
-| 14 | Observe the engine | |
-| 15 | Observation service | |
-| 16 | Benchmark and decisions | |
+| 13 | Observation core, on the feed handler | merged |
+| 9 | Runnable engine, client quotes | merged |
+| 14 | Observe the engine | merged |
+| 15 | Observation service and dashboard | merged |
+| 16 | Benchmark and decisions | next |
 | 7 | Source health and cross-source sanity | |
 | 10 | House configuration and real pricing | |
 | 11 | Snapshots, failover, kill switch | |
