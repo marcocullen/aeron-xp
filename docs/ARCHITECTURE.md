@@ -32,12 +32,18 @@ cost a cache-line transfer and buy nothing.
 The Disruptor does not conflate: it never overwrites an unread slot. Neither it nor Agrona ships a keyed conflating
 buffer, so we build one:
 
-- `LatestBookStore`: one pre-allocated book per pair, guarded by a sequence lock so a reader never sees half a write.
-- A ring carrying only pair indexes, and a `pending` flag per pair.
+- `CompositeBuilder`: the ingress thread keeps each LP's latest ladder privately and combines them into one composite
+  book per pair: the best bid and ask for each volume band, and which LP gave each.
+- `LatestBookStore`: one pre-allocated composite per pair, guarded by a sequence lock so a reader never sees half a write.
+- A ring carrying only pair slots, and a `pending` flag per pair.
 - **Writer:** update the book; publish the pair only if it was not already pending.
 - **Reader:** clear `pending` *first*, then read the book, so a write that lands afterwards announces itself again.
+- Both sides touch `pending` with a full-fence atomic. Release and acquire are not enough: an update could be lost.
 
-Each pair is in the ring at most once, so a ring with at least as many slots as pairs can never be full.
+Each pair is queued at most once, but the poller frees entries only at the end of a batch. The ring therefore has twice
+as many slots as there are pairs, and then it can never be full.
+
+One ingress thread polls every vendor's stream, so each pair has a single writer however many vendors there are.
 
 ## Determinism
 
@@ -60,8 +66,8 @@ Agrona `AtomicCounter`, and drop. Exceptions stay for programming errors, with a
 | 0 | Build groundwork | merged |
 | 1 | SBE schema and vendor quote codec | merged |
 | 2 | Topology and simulated vendor feed | merged |
-| 3 | Feed handler: vendor format to internal | in review |
-| 4 | Ingress thread and conflating ring | |
+| 3 | Feed handler: vendor format to internal | merged |
+| 4 | Ingress thread and conflating ring | in review |
 | 5 | Pricing thread, quote store, counters | |
 | 6 | House configuration and real pricing | |
 | 7 | Run the whole topology, archive replay | |
