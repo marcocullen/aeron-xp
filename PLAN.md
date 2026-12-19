@@ -198,7 +198,7 @@ Keep spot and forward books apart, per-shard multicast groups, Linux pinning, RF
 - Composite prices are kept for fixed standard bands, set by us, so an LP cannot change which sizes we price.
 
 **Gotchas**
-- `./run.sh [ticksPerSecond]` runs everything natively and opens the dashboard on port 8080. Run only one pipeline at a time: two on the same ports feed each other and the numbers are nonsense.
+- `./run.sh [ticksPerSecond]` runs everything natively and opens the dashboard on port 8082. Run only one pipeline at a time: two on the same ports feed each other and the numbers are nonsense.
 - Start the client before the vendor. Otherwise the wait for a client is counted as latency, and sets the maximum since start.
 - On an M4 Max `System.nanoTime` costs about 8 ns to read but moves in steps of about 42 ns. Shorter stages show as 0 or 42: compare averages, or use a microbenchmark.
 - Times from two processes compare only on one machine. Across hosts they need synchronised clocks.

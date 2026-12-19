@@ -2,6 +2,8 @@
 venv
 .gradle
 build/
+# What the desk has set, and who changed what
+/state/
 !gradle/wrapper/gradle-wrapper.jar
 !**/src/main/**/build/
 !**/src/test/**/build/

@@ -7,8 +7,8 @@ HTTP. It is the only place that sees the whole pipeline.
 
 ```bash
 ./gradlew observation                    # or --args="<observationChannel> <httpPort> <staticDir>"
-curl localhost:8080/snapshot
-curl -N localhost:8080/events            # one a second, until you stop it
+curl localhost:8082/snapshot
+curl -N localhost:8082/events            # one a second, until you stop it
 ```
 
 ```mermaid

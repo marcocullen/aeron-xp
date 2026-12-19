@@ -3,7 +3,11 @@
 # Each container has its own Media Driver, in its own /dev/shm, so nothing can pass between them except over the network.
 # Addresses are fixed because some containers are on two networks, and a name could resolve to either.
 #
-# The dashboard is at http://localhost:8080. For latency numbers use ./run.sh instead: on a Mac, this is a virtual machine.
+# The dashboard is at http://localhost:8082, the control panel at http://localhost:8081/control/. For latency numbers use
+# ./run.sh instead: on a Mac, this is a virtual machine.
+#
+# If a port is taken, set DASHBOARD_PORT or CONTROL_PORT. Then tell each page where the other one is, or its link goes to the
+# usual port: http://localhost:9082/?other=8081 and http://localhost:8081/control/?other=9082
 
 name: aeron-topology
 
@@ -23,14 +27,36 @@ services:
     <<: *host
     command: [ "java", "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED", "-cp", "/app/application.jar",
                "org.starquake.observe.ObservationServiceMain",
-               "aeron:udp?endpoint=10.77.2.30:40010", "8080", "/dashboard" ]
+               "aeron:udp?endpoint=10.77.2.30:40010", "8082", "/dashboard" ]
     volumes:
       - ./dashboard/public:/dashboard:ro
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${DASHBOARD_PORT:-8082}:8082"
     networks:
       internal-net:
         ipv4_address: 10.77.2.30
+      ops-net: {}
+
+  control:
+    <<: *host
+    # There is no login. It must listen on every address here, and is published on this machine's own only.
+    command: [ "java", "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED", "-cp", "/app/application.jar",
+               "org.starquake.control.ControlMain",
+               "aeron:udp?control=10.77.2.40:40020|control-mode=dynamic",
+               "aeron:udp?endpoint=10.77.2.40:40021",
+               "aeron:udp?endpoint=10.77.3.40:40005|control=10.77.3.20:40004|control-mode=dynamic",
+               "0.0.0.0", "8081", "/dashboard", "/state" ]
+    volumes:
+      - ./dashboard/public:/dashboard:ro
+      # What the desk has set. It is kept when the containers go: "down -v" starts again with the standard settings.
+      - control-state:/state
+    ports:
+      - "127.0.0.1:${CONTROL_PORT:-8081}:8081"
+    networks:
+      internal-net:
+        ipv4_address: 10.77.2.40
+      client-net:
+        ipv4_address: 10.77.3.40
       ops-net: {}
 
   client-a:
@@ -46,9 +72,11 @@ services:
     <<: *host
     command: [ "java", "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED", "-cp", "/app/application.jar",
                "org.starquake.engine.PricingMain",
-               "1", "aeron:udp?control=10.77.3.20:40004|control-mode=dynamic", "1,2,3,4",
+               "1", "aeron:udp?control=10.77.3.20:40004|control-mode=dynamic", "1-28",
                "aeron:udp?endpoint=10.77.2.20:40003|control=10.77.2.10:40002|control-mode=dynamic",
-               "aeron:udp?endpoint=10.77.2.30:40010" ]
+               "aeron:udp?endpoint=10.77.2.30:40010",
+               "aeron:udp?endpoint=10.77.2.20:40022|control=10.77.2.40:40020|control-mode=dynamic",
+               "aeron:udp?endpoint=10.77.2.40:40021" ]
     networks:
       internal-net:
         ipv4_address: 10.77.2.20
@@ -56,6 +84,7 @@ services:
         ipv4_address: 10.77.3.20
     depends_on:
       - observation
+      - control
       - client-a
 
   feed-handler-a:
@@ -76,7 +105,7 @@ services:
     # Last, and a little later. A price that waits for the client to connect counts as a huge latency.
     command: [ "sh", "-c", "sleep 5; exec java --add-opens java.base/sun.nio.ch=ALL-UNNAMED -cp /app/application.jar
                org.starquake.vendor.VendorSimMain
-               ${TICKS_PER_SECOND:-1000} 'aeron:udp?endpoint=10.77.1.10:40001'" ]
+               ${TICKS_PER_SECOND:-200000} 'aeron:udp?endpoint=10.77.1.10:40001'" ]
     networks:
       vendor-net:
         ipv4_address: 10.77.1.100
@@ -103,3 +132,6 @@ networks:
         - subnet: 10.77.3.0/24
   # Not internal, as Docker cannot publish a port from an internal network.
   ops-net: {}
+
+volumes:
+  control-state: {}

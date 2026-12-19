@@ -12,10 +12,15 @@ export function el(tag, className = '', ...children) {
     return element;
 }
 
-// The two pages come from two services, on the same host.
+// The two pages come from two services, on the same host. If they are not on their usual ports, the address says where the
+// other one is: ?other=9081
+const other = new URLSearchParams(location.search).get('other');
 for (const link of document.querySelectorAll('a[data-port]')) {
     const url = new URL(link.dataset.path, location.href);
-    url.port = link.dataset.port;
+    url.port = other ?? link.dataset.port;
+    if (other) {
+        url.search = `other=${location.port}`;
+    }
     link.href = url.href;
 }
 

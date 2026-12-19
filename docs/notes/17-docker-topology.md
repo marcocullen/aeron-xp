@@ -1,7 +1,7 @@
 # 17: The topology in Docker
 
 > Since Features 9 and 15, the engine, a client and the observation service run in it too, and the client has a network of
-> its own. The dashboard is at http://localhost:8080.
+> its own. The dashboard is at http://localhost:8082.
 
 ## What changed
 
@@ -23,7 +23,7 @@ docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle -v "$PWD"
 ```
 
 The dashboard listens on the host's own localhost only. From another machine, tunnel to it:
-`ssh -L 8080:localhost:8080 <host>`, then open http://localhost:8080.
+`ssh -L 8082:localhost:8082 <host>`, then open http://localhost:8082.
 
 The vendor starts 5 seconds after the rest, so that no price waits for the client to connect and counts as latency.
 
