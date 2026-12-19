@@ -71,6 +71,30 @@ This also answers the kernel-bypass question for this machine. The wired NIC is 
 no DPDK support, and the traffic never reaches it anyway — every hop is container-to-container over an internal
 network. A faster NIC would change nothing here. The lever that is left is pinning, not the wire.
 
+## Pinning to separate cores made it worse, not better
+
+The contention theory said: pin the vendor and the engine to different physical cores and the 12–35 ms windows should
+vanish. They were pinned — vendor to cores 0–1, engine to cores 2–3, one physical core each, SMT threads kept together,
+llama-server's threads confirmed to sit on cores 5–15 and nowhere near them. The pinning was verified from inside the
+containers: the vendor agent at 99.8% on core 0, the engine's pricing thread at 99.4% on core 2.
+
+It did not help. At 1M with the agent spinning, every window had a p99 of 17–55 ms — worse than unpinned — and the
+vendor dropped 110k ticks. At 1M with the agent backing off, the median collapsed too: p50 of 185 µs to 1.26 ms, p99 of
+3.4–10 ms, against 50 µs and 0.12–0.23 ms unpinned.
+
+The thread dumps explain it. The engine runs a SHARED Media Driver, so its `[sender,receiver,driver-conductor]` thread
+is on the hot path as well, and it took 70% of a pinned core while the pricing thread got 19%. With two cores and two
+hot threads, they contend instead of taking turns: the driver starves the pricing thread, the pricing thread backs off
+and yields, and `BackoffIdleStrategy` puts it back on the same congested cores. Unpinned, the scheduler could migrate
+either thread to a free core; pinned, it cannot. The fix is not *where* the threads run but *how many* they have: the
+engine needs a core for the driver and a core for the agent, or `LOW_LATENCY=1` with its dedicated driver.
+
+So the 12–35 ms windows at 1M are not scheduler contention between vendor and engine either — they are the engine's
+own two hot threads sharing too few cores. Pinning answered that by ruling itself out. What is left is the transport
+itself: at 1M the engine is simply over its capacity on this hardware, and no idle strategy or core assignment fixes
+that. The honest ceiling for this box is the 100k row, where spin-agent gives p50 30 µs and p99 100 µs on one core
+per process.
+
 ## Worth understanding
 
 - **Fewer spinning threads gave a better tail.** Full `LOW_LATENCY` at 20k had a p99 of about 2.9 ms — twelve spinning
@@ -78,9 +102,9 @@ network. A faster NIC would change nothing here. The lever that is left is pinni
   a property of how much you spin, not of spinning at all.
 - **At saturation the order flips.** At 1M the engine is the bottleneck either way, and off keeps a tighter tail
   (p99 0.12–0.23 ms) than spinning (1.1–1.7 ms, plus the 12–35 ms windows). The engine heap is empty and collects
-  nothing, so it is not GC. The windows are not the bridge either — they survive on host networking, below — so the
-  suspect is processor contention between the spinning vendor and the saturated engine. Which thread starts it is
-  still unconfirmed: spinning the vendor alone, or the engine alone, has not been tried.
+  nothing, so it is not GC. The windows are not the bridge (below) and not vendor/engine scheduler contention either —
+  pinning to separate cores made them worse (below). They are the engine's own driver and agent threads sharing too
+  few cores; at 1M the engine is over capacity on this hardware.
 - **Inside the engine container with `SPIN_AGENT=1`,** the pricing thread sits at 99% in user space and the shared
   driver thread (`[sender,receiver,driver-conductor]`) at about half a core, most of it in the kernel's `receive0`. The
   spinning agent does not stop the driver from doing its share; it just means the two hot threads now compete for time
@@ -100,9 +124,11 @@ network. A faster NIC would change nothing here. The lever that is left is pinni
 ## Known gaps
 
 - `LOW_LATENCY=1` was only measured at 20k in this comparison; the 100k and 1M on-columns are missing.
-- The 12–35 ms windows at 1M are not the bridge — they survive on host networking — but they are not fully attributed
-  either. Pinning the vendor and the engine to separate cores would confirm or clear the contention theory.
-- Nothing is pinned to a core. On a busy host even two spinning threads can land on the same core as the driver.
+- The 12–35 ms windows at 1M are not the bridge and not vendor/engine scheduler contention — pinning to separate
+  physical cores made them worse. They are the engine's own driver and agent threads sharing too few cores, and at 1M
+  the engine is over capacity on this hardware.
+- Nothing is pinned to a core in the bridge topology. Pinning helped nowhere measured here, because the SHARED driver
+  needs a core of its own; `LOW_LATENCY=1` with a dedicated driver is the pinned-friendly configuration.
 - The per-second histogram windows are noisy; single-window extremes are not conclusions.
 
 ## Check your understanding
@@ -112,3 +138,5 @@ network. A faster NIC would change nothing here. The lever that is left is pinni
 3. Conflation is 44% at 1M whatever the idle strategy. What would actually reduce it?
 4. The 12–35 ms windows survived the move to host networking. What does that rule out, and what experiment would
    confirm what is left?
+5. Pinning the vendor and engine to separate physical cores made the tail worse. Why does the SHARED Media Driver
+   make pinning counter-productive, and which configuration would pin cleanly?

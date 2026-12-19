@@ -7,6 +7,9 @@
 #
 # Build the jar and image first:  ./gradlew shadowJar && docker build -t aeron-xp-app .
 #
+# The vendor and the engine are pinned to separate physical cores (both SMT threads of each), so a
+# spinning vendor cannot land on the engine's core. Override with VENDOR_CPUSET / ENGINE_CPUSET.
+#
 #   SPIN_AGENT=0 TICKS_PER_SECOND=100000 docker compose -f docker-compose-hostnet.yml up -d
 #
 # Dashboard at http://localhost:8082 (8080 is llama-server).
@@ -39,6 +42,8 @@ services:
 
   engine-1:
     <<: *host
+    # Pinned to a physical core (both SMT threads), away from the vendor.
+    cpuset: ${ENGINE_CPUSET:-2,3}
     command: [ "java", "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED", "-cp", "/app/application.jar",
                "org.starquake.engine.PricingMain",
                "1", "aeron:udp?control=127.0.0.1:40004|control-mode=dynamic", "1,2,3,4",
@@ -55,6 +60,8 @@ services:
 
   vendor-a:
     <<: *host
+    # Pinned to a physical core (both SMT threads), away from the engine.
+    cpuset: ${VENDOR_CPUSET:-0,1}
     # Last, and a little later, as in the bridge topology.
     command: [ "sh", "-c", "sleep 5; exec java --add-opens java.base/sun.nio.ch=ALL-UNNAMED -cp /app/application.jar
                org.starquake.vendor.VendorSimMain
