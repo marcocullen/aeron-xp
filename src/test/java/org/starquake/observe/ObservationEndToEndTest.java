@@ -15,7 +15,6 @@ import org.starquake.feed.FeedCounters;
 import org.starquake.feed.FeedHandlerAgent;
 import org.starquake.refdata.LpRegistry;
 import org.starquake.refdata.PairRegistry;
-import org.starquake.vendor.SimPair;
 import org.starquake.vendor.VendorSimAgent;
 
 import java.net.URI;
@@ -25,7 +24,6 @@ import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.Collections;
-import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -64,9 +62,8 @@ class ObservationEndToEndTest {
             // Until the service has heard from it once, what it reports may be dropped.
             awaitSnapshot(client, service, "\"name\":\"feed-handler-1\"");
 
-            VendorSimAgent sim = new VendorSimAgent(vendorOut, List.of(new SimPair("EURUSD", -5, 108_500, 2)),
-                    List.of("LPAA"), 1L, SystemNanoClock.INSTANCE, 100_000, simCounters.newCounter("sent"),
-                    simCounters.newCounter("dropped"));
+            VendorSimAgent sim = new VendorSimAgent(vendorOut, 1L, SystemNanoClock.INSTANCE, 100_000,
+                    simCounters.newCounter("sent"), simCounters.newCounter("dropped"));
             FeedHandlerAgent feed = new FeedHandlerAgent(1, in, internalOut, PairRegistry.DEFAULT, LpRegistry.DEFAULT,
                     SystemNanoClock.INSTANCE, counters, observations.feed());
             while (counters.published.get() < TICKS) {
