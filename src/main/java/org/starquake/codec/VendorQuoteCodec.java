@@ -2,6 +2,8 @@ package org.starquake.codec;
 
 import org.agrona.DirectBuffer;
 import org.agrona.MutableDirectBuffer;
+import org.starquake.sbe.GroupSizeEncodingDecoder;
+import org.starquake.sbe.InstrumentType;
 import org.starquake.sbe.MessageHeaderDecoder;
 import org.starquake.sbe.MessageHeaderEncoder;
 import org.starquake.sbe.VendorQuoteDecoder;
@@ -19,6 +21,15 @@ public final class VendorQuoteCodec {
     private final MessageHeaderDecoder headerDecoder = new MessageHeaderDecoder();
     private final VendorQuoteEncoder encoder = new VendorQuoteEncoder();
     private final VendorQuoteDecoder decoder = new VendorQuoteDecoder();
+    private final GroupSizeEncodingDecoder groupDecoder = new GroupSizeEncodingDecoder();
+
+    /** The bytes {@link #encode} writes for a quote with this many levels, header included. */
+    public static int encodedLength(int levelCount) {
+        return MessageHeaderEncoder.ENCODED_LENGTH
+                + VendorQuoteEncoder.BLOCK_LENGTH
+                + VendorQuoteEncoder.LevelsEncoder.sbeHeaderSize()
+                + levelCount * VendorQuoteEncoder.LevelsEncoder.sbeBlockLength();
+    }
 
     /**
      * Writes the message header followed by the quote, starting at {@code offset}.
@@ -50,14 +61,15 @@ public final class VendorQuoteCodec {
     }
 
     /**
-     * Reads a message that starts with its header at {@code offset}, overwriting {@code into}.
+     * Reads a message of {@code length} bytes that starts with its header at {@code offset}, overwriting {@code into}.
+     * It does not throw on bad input: that is expected data, to be counted and dropped.
      *
-     * @throws IllegalArgumentException if the message is not a VendorQuote, or has too many levels
+     * @return {@link DecodeResult#OK}, or why the message was rejected, in which case {@code into} is untouched
      */
-    public void decode(DirectBuffer buffer, int offset, LadderQuote into) {
-        headerDecoder.wrap(buffer, offset);
-        if (headerDecoder.templateId() != VendorQuoteDecoder.TEMPLATE_ID) {
-            throw new IllegalArgumentException("not a VendorQuote, templateId=" + headerDecoder.templateId());
+    public DecodeResult decode(DirectBuffer buffer, int offset, int length, LadderQuote into) {
+        DecodeResult result = check(buffer, offset, length);
+        if (result != DecodeResult.OK) {
+            return result;
         }
         decoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
 
@@ -65,12 +77,11 @@ public final class VendorQuoteCodec {
         long sourceTimeNanos = decoder.sourceTimeNanos();
         int pairId = decoder.pairId();
         int lpId = decoder.lpId();
-        var instrumentType = decoder.instrumentType();
+        InstrumentType instrumentType = decoder.instrumentType();
 
         // The group follows the fixed fields, and each next() advances the decoder's position through the message.
         VendorQuoteDecoder.LevelsDecoder levels = decoder.levels();
         int levelCount = levels.count();
-        checkLevelCount(levelCount);
 
         // Nothing is written to the target until the message has been accepted.
         into.quoteId = quoteId;
@@ -85,6 +96,46 @@ public final class VendorQuoteCodec {
             into.bids[i] = levels.bid();
             into.asks[i] = levels.ask();
         }
+        return DecodeResult.OK;
+    }
+
+    /** Everything that could make the generated decoder throw or read past the message is ruled out here. */
+    private DecodeResult check(DirectBuffer buffer, int offset, int length) {
+        if (length < MessageHeaderDecoder.ENCODED_LENGTH) {
+            return DecodeResult.TOO_SHORT;
+        }
+        headerDecoder.wrap(buffer, offset);
+        if (headerDecoder.schemaId() != VendorQuoteDecoder.SCHEMA_ID) {
+            return DecodeResult.WRONG_SCHEMA;
+        }
+        if (headerDecoder.templateId() != VendorQuoteDecoder.TEMPLATE_ID) {
+            return DecodeResult.WRONG_TEMPLATE;
+        }
+
+        // A newer schema version may have a longer block, never a shorter one.
+        int blockLength = headerDecoder.blockLength();
+        int groupStart = MessageHeaderDecoder.ENCODED_LENGTH + blockLength;
+        int entriesStart = groupStart + GroupSizeEncodingDecoder.ENCODED_LENGTH;
+        if (blockLength < VendorQuoteDecoder.BLOCK_LENGTH || length < entriesStart) {
+            return DecodeResult.TOO_SHORT;
+        }
+
+        decoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        if (decoder.instrumentTypeRaw() > InstrumentType.NDF.value()) {
+            return DecodeResult.BAD_INSTRUMENT_TYPE;
+        }
+
+        groupDecoder.wrap(buffer, offset + groupStart);
+        int levelCount = groupDecoder.numInGroup();
+        int levelLength = groupDecoder.blockLength();
+        if (levelCount > LadderQuote.MAX_LEVELS) {
+            return DecodeResult.TOO_MANY_LEVELS;
+        }
+        if (levelLength < VendorQuoteDecoder.LevelsDecoder.sbeBlockLength()
+                || length < entriesStart + levelCount * levelLength) {
+            return DecodeResult.TOO_SHORT;
+        }
+        return DecodeResult.OK;
     }
 
     private static void checkLevelCount(int levelCount) {

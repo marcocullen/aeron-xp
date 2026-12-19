@@ -50,7 +50,8 @@ arrive as recorded inputs.
 A malformed vendor message is expected data, not an exceptional event. Building an exception captures a stack trace and
 allocates, so a burst of bad messages would slow down the good ones. From the feed handler on: check, count with an
 Agrona `AtomicCounter`, and drop. Exceptions stay for programming errors, with a `CountedErrorHandler` around
-`DistinctErrorLog` as the safety net. `VendorQuoteCodec.decode` still throws today and changes in PR3.
+`DistinctErrorLog` as the safety net. `VendorQuoteCodec.decode` returns a
+`DecodeResult` for this reason.
 
 ## Roadmap
 
@@ -58,8 +59,8 @@ Agrona `AtomicCounter`, and drop. Exceptions stay for programming errors, with a
 |----|-------|-------|
 | 0 | Build groundwork | merged |
 | 1 | SBE schema and vendor quote codec | merged |
-| 2 | Topology and simulated vendor feed | in review |
-| 3 | Feed handler: vendor format to internal | |
+| 2 | Topology and simulated vendor feed | merged |
+| 3 | Feed handler: vendor format to internal | in review |
 | 4 | Ingress thread and conflating ring | |
 | 5 | Pricing thread, quote store, counters | |
 | 6 | House configuration and real pricing | |

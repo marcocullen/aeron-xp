@@ -24,7 +24,7 @@ class VendorQuoteCodecTest {
         LadderQuote received = new LadderQuote();
 
         codec.encode(sent, buffer, 0);
-        codec.decode(buffer, 0, received);
+        codec.decode(buffer, 0, buffer.capacity(), received);
 
         assertSameQuote(sent, received);
     }
@@ -41,7 +41,7 @@ class VendorQuoteCodecTest {
         LadderQuote received = new LadderQuote();
 
         codec.encode(sent, buffer, 128);
-        codec.decode(buffer, 128, received);
+        codec.decode(buffer, 128, buffer.capacity() - 128, received);
 
         assertSameQuote(sent, received);
         assertEquals(0L, buffer.getLong(0), "nothing may be written before the offset");
@@ -51,11 +51,11 @@ class VendorQuoteCodecTest {
     void reusingTheTargetWithAShorterLadderUpdatesTheLevelCount() {
         LadderQuote received = new LadderQuote();
         codec.encode(quote(4), buffer, 0);
-        codec.decode(buffer, 0, received);
+        codec.decode(buffer, 0, buffer.capacity(), received);
 
         LadderQuote topOfBookOnly = quote(1);
         codec.encode(topOfBookOnly, buffer, 0);
-        codec.decode(buffer, 0, received);
+        codec.decode(buffer, 0, buffer.capacity(), received);
 
         assertSameQuote(topOfBookOnly, received);
     }
@@ -65,7 +65,7 @@ class VendorQuoteCodecTest {
         codec.encode(quote(1), buffer, 0);
         new MessageHeaderEncoder().wrap(buffer, 0).templateId(VendorQuoteEncoder.TEMPLATE_ID + 1);
 
-        assertThrows(IllegalArgumentException.class, () -> codec.decode(buffer, 0, new LadderQuote()));
+        assertEquals(DecodeResult.WRONG_TEMPLATE, codec.decode(buffer, 0, buffer.capacity(), new LadderQuote()));
     }
 
     @Test
@@ -86,7 +86,45 @@ class VendorQuoteCodecTest {
         }
         LadderQuote target = quote(2);
 
-        assertThrows(IllegalArgumentException.class, () -> codec.decode(buffer, 0, target));
+        assertEquals(DecodeResult.TOO_MANY_LEVELS, codec.decode(buffer, 0, buffer.capacity(), target));
+        assertSameQuote(quote(2), target);
+    }
+
+    @Test
+    void rejectsAnotherSchema() {
+        codec.encode(quote(1), buffer, 0);
+        new MessageHeaderEncoder().wrap(buffer, 0).schemaId(100);
+
+        assertRejected(DecodeResult.WRONG_SCHEMA, buffer.capacity());
+    }
+
+    @Test
+    void rejectsATruncatedMessageAtEveryLength() {
+        int length = codec.encode(quote(3), buffer, 0);
+
+        for (int truncated = 0; truncated < length; truncated++) {
+            assertRejected(DecodeResult.TOO_SHORT, truncated);
+        }
+        assertEquals(DecodeResult.OK, codec.decode(buffer, 0, length, new LadderQuote()));
+    }
+
+    @Test
+    void rejectsAnUnknownInstrumentType() {
+        codec.encode(quote(1), buffer, 0);
+        buffer.putByte(MessageHeaderEncoder.ENCODED_LENGTH + VendorQuoteEncoder.instrumentTypeEncodingOffset(),
+                (byte) 9);
+
+        assertRejected(DecodeResult.BAD_INSTRUMENT_TYPE, buffer.capacity());
+    }
+
+    @Test
+    void knowsTheEncodedLengthInAdvance() {
+        assertEquals(codec.encode(quote(3), buffer, 0), VendorQuoteCodec.encodedLength(3));
+    }
+
+    private void assertRejected(DecodeResult expected, int length) {
+        LadderQuote target = quote(2);
+        assertEquals(expected, codec.decode(buffer, 0, length, target), "length " + length);
         assertSameQuote(quote(2), target);
     }
 
@@ -109,7 +147,7 @@ class VendorQuoteCodecTest {
     private void roundTrip(LadderQuote sent, LadderQuote received, int times) {
         for (int i = 0; i < times; i++) {
             codec.encode(sent, buffer, 0);
-            codec.decode(buffer, 0, received);
+            codec.decode(buffer, 0, buffer.capacity(), received);
         }
     }
 
