@@ -12,6 +12,11 @@ x-host: &host
   build: .
   # Docker gives 64 MB, and the driver keeps every stream's log buffers there.
   shm_size: 512m
+  # LOW_LATENCY=1 makes the vendor, feed handler and engine spin: 12 cores in all. On Linux, let the host allow big
+  # socket buffers first, or Aeron warns that it got less: sudo sysctl -w net.core.rmem_max=2097152 net.core.wmem_max=2097152. To turn it off, leave it out.
+  environment:
+    LOW_LATENCY: ${LOW_LATENCY:-0}
+    JAVA_TOOL_OPTIONS: ${LOW_LATENCY:+-Dagrona.disable.bounds.checks=true}
 
 services:
   observation:

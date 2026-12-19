@@ -126,6 +126,9 @@ Status: done (GitHub #14, #15)
 
 ## Feature 16: Benchmark and decisions
 Status: next
+- Done: `LOW_LATENCY=1`, for `run.sh` and Docker, off by default. Dedicated driver threads, no-op sender and receiver, spinning conductor and critical thread. See [notes/16](docs/notes/16-low-latency-mode.md).
+- Thread placement: 12 spinning threads want 12 cores. Pinning, hyper-threading, one driver shared by several processes.
+- The vendor on another machine, over a real network. `VENDOR_HOP` compares the clocks of two machines, so it needs time of day from synchronised clocks, or half a round trip.
 - Steady and burst load, with busy-spin dedicated threads. Timed from when a tick should have been sent, so that a stall is not hidden. macOS numbers indicative only.
 - The cost of observing: on against off.
 - Use it to decide: one thread or two, the fragment limit of 32, and whether the feed handler should sit on the pricing box.
