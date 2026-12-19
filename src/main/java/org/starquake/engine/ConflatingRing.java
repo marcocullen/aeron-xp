@@ -4,6 +4,7 @@ import com.lmax.disruptor.BusySpinWaitStrategy;
 import com.lmax.disruptor.EventPoller;
 import com.lmax.disruptor.InsufficientCapacityException;
 import com.lmax.disruptor.RingBuffer;
+import org.agrona.LangUtil;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
@@ -22,19 +23,20 @@ public final class ConflatingRing {
     private final RingBuffer<PairUpdated> ring;
     private final EventPoller<PairUpdated> poller;
     private final int[] pending;
-    // A field, so that draining allocates nothing.
-    private final EventPoller.Handler<PairUpdated> onEvent = this::onEvent;
-
-    private PairHandler handler;
-    private int limit;
-    private int drained;
+    private final Consumer consumer;
 
     public ConflatingRing(int slotCount) {
         // Busy spin, because nobody blocks on this ring and the blocking strategies take a lock on publish.
         ring = RingBuffer.createSingleProducer(PairUpdated::new, capacity(slotCount), new BusySpinWaitStrategy());
         poller = ring.newPoller();
         ring.addGatingSequences(poller.getSequence());
-        pending = new int[slotCount * STRIDE];
+        pending = new int[(slotCount + 1) * STRIDE];
+        consumer = new Consumer(pending);
+    }
+
+    // Skips the first stride, which shares a cache line with the array length that every access reads.
+    private static int index(int slot) {
+        return (slot + 1) * STRIDE;
     }
 
     /**
@@ -53,9 +55,10 @@ public final class ConflatingRing {
      * @return true if the slot was queued, false if it was already waiting and this update rides along with it
      */
     public boolean publish(int slot) {
-        // A full fence, paired with the one in onEvent. With anything weaker the check could move ahead of the book
-        // write, see a flag the consumer is about to clear, and the update would never be announced.
-        if ((int) PENDING.compareAndExchange(pending, slot * STRIDE, 0, 1) != 0) {
+        // Always a write, even when the flag is already set. The consumer's getAndSet then reads what we wrote, which
+        // guarantees it sees the book. A failed compareAndExchange is only a read and guarantees nothing to the
+        // consumer, so the last update could be lost.
+        if ((int) PENDING.getAndSet(pending, index(slot), 1) != 0) {
             return false;
         }
         long sequence;
@@ -71,27 +74,81 @@ public final class ConflatingRing {
     }
 
     /**
-     * Hands up to {@code maxSlots} changed slots to {@code handler}.
+     * Hands up to {@code maxSlots} changed slots to {@code handler}. If the handler throws, its slot counts as consumed,
+     * the batch stops there, and the exception is rethrown once the ring is in order. The slot is not retried: the
+     * pair's next quote announces it again.
      *
      * @return how many were handed over
      */
     public int drain(PairHandler handler, int maxSlots) {
-        this.handler = handler;
-        this.limit = maxSlots;
-        this.drained = 0;
+        consumer.start(handler, maxSlots);
         try {
-            poller.poll(onEvent);
+            poller.poll(consumer);
         } catch (Exception e) {
             throw new IllegalStateException("draining the conflating ring failed", e);
         }
-        return drained;
+        return consumer.finish();
     }
 
-    private boolean onEvent(PairUpdated event, long sequence, boolean endOfBatch) {
-        int slot = event.slot;
-        // Clear before the book is read, so a write that lands during the read announces itself again.
-        PENDING.getAndSet(pending, slot * STRIDE, 0);
-        handler.onPairUpdated(slot);
-        return ++drained < limit;
+    // The consumer writes its state on every event and the producer reads this ring's fields on every publish, so the
+    // state lives in an object of its own with 128 bytes either side. A superclass's fields are laid out first, which is
+    // what keeps the padding where it is put.
+    @SuppressWarnings("unused")
+    private abstract static class PadBefore {
+        long p1, p2, p3, p4, p5, p6, p7, p8;
+        long p9, p10, p11, p12, p13, p14, p15, p16;
+    }
+
+    private abstract static class ConsumerState extends PadBefore {
+        PairHandler handler;
+        Throwable failure;
+        int limit;
+        int drained;
+    }
+
+    @SuppressWarnings("unused")
+    private abstract static class PadAfter extends ConsumerState {
+        long q1, q2, q3, q4, q5, q6, q7, q8;
+        long q9, q10, q11, q12, q13, q14, q15, q16;
+    }
+
+    private static final class Consumer extends PadAfter implements EventPoller.Handler<PairUpdated> {
+        private final int[] pending;
+
+        Consumer(int[] pending) {
+            this.pending = pending;
+        }
+
+        void start(PairHandler handler, int limit) {
+            this.handler = handler;
+            this.limit = limit;
+            this.drained = 0;
+        }
+
+        @Override
+        public boolean onEvent(PairUpdated event, long sequence, boolean endOfBatch) {
+            int slot = event.slot;
+            drained++;
+            // Clear before the book is read, so a write that lands during the read announces itself again.
+            PENDING.getAndSet(pending, index(slot), 0);
+            try {
+                handler.onPairUpdated(slot);
+            } catch (Throwable t) {
+                // Thrown from here, the poller would keep this entry while the slot could be queued again, and repeated
+                // failures would fill the ring.
+                failure = t;
+                return false;
+            }
+            return drained < limit;
+        }
+
+        int finish() {
+            if (failure != null) {
+                Throwable thrown = failure;
+                failure = null;
+                LangUtil.rethrowUnchecked(thrown);
+            }
+            return drained;
+        }
     }
 }

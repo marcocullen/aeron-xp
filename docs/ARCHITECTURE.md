@@ -32,13 +32,16 @@ cost a cache-line transfer and buy nothing.
 The Disruptor does not conflate: it never overwrites an unread slot. Neither it nor Agrona ships a keyed conflating
 buffer, so we build one:
 
-- `CompositeBuilder`: the ingress thread keeps each LP's latest ladder privately and combines them into one composite
-  book per pair: the best bid and ask for each volume band, and which LP gave each.
+- `CompositeBuilder`: the ingress thread keeps the latest ladder of each source privately and combines them into one
+  composite book per pair: the best bid and ask for each volume band, and who gave each. A source is one LP on one feed,
+  so the same LP reached through two vendors is two separate prices.
 - `LatestBookStore`: one pre-allocated composite per pair, guarded by a sequence lock so a reader never sees half a write.
 - A ring carrying only pair slots, and a `pending` flag per pair.
 - **Writer:** update the book; publish the pair only if it was not already pending.
 - **Reader:** clear `pending` *first*, then read the book, so a write that lands afterwards announces itself again.
-- Both sides touch `pending` with a full-fence atomic. Release and acquire are not enough: an update could be lost.
+- Both sides use `getAndSet` on `pending`, which always writes. A compare-and-exchange is not enough: when it fails it is
+  only a read, and the last update could be lost.
+- If the reader throws, its pair counts as consumed, so a pricing bug cannot fill the ring and stop ingress.
 
 Each pair is queued at most once, but the poller frees entries only at the end of a batch. The ring therefore has twice
 as many slots as there are pairs, and then it can never be full.

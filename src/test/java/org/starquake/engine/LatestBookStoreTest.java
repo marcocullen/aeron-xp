@@ -58,6 +58,8 @@ class LatestBookStoreTest {
             book.volumes[i] = n + i;
             book.bids[i] = n - i;
             book.bidLpIds[i] = (int) n + i;
+            book.bidFeeds[i] = (int) n + 3 * i;
+            book.askFeeds[i] = (int) n - 3 * i;
             book.asks[i] = n + 2 * i;
             book.askLpIds[i] = (int) n - i;
         }
@@ -76,6 +78,8 @@ class LatestBookStoreTest {
             assertEquals(n + i, book.volumes[i]);
             assertEquals(n - i, book.bids[i]);
             assertEquals((int) n + i, book.bidLpIds[i]);
+            assertEquals((int) n + 3 * i, book.bidFeeds[i]);
+            assertEquals((int) n - 3 * i, book.askFeeds[i]);
             assertEquals(n + 2 * i, book.asks[i]);
             assertEquals((int) n - i, book.askLpIds[i]);
         }

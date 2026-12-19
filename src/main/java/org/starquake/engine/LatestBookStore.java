@@ -20,12 +20,17 @@ public final class LatestBookStore {
         for (int slot = 0; slot < slotCount; slot++) {
             books[slot] = new CompositeBook();
         }
-        versions = new long[slotCount * STRIDE];
+        versions = new long[(slotCount + 1) * STRIDE];
+    }
+
+    // Skips the first stride, which shares a cache line with the array length that every access reads.
+    private static int index(int slot) {
+        return (slot + 1) * STRIDE;
     }
 
     /** Single writer only. */
     public void write(int slot, CompositeBook book) {
-        int index = slot * STRIDE;
+        int index = index(slot);
         long version = versions[index];
         VERSION.setOpaque(versions, index, version + 1);
         // The odd version must be visible before any of the new data is.
@@ -40,7 +45,7 @@ public final class LatestBookStore {
      * @return how many attempts were thrown away
      */
     public int read(int slot, CompositeBook into) {
-        int index = slot * STRIDE;
+        int index = index(slot);
         int retries = 0;
         while (true) {
             long before = (long) VERSION.getAcquire(versions, index);

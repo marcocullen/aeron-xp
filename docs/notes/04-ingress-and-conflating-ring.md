@@ -3,7 +3,7 @@
 ## What changed
 
 `org.starquake.engine` is the first half of a pricing instance. `IngressAgent` reads every feed handler's stream, keeps
-the pairs in its `ShardConfig`, combines the LPs' ladders into one `CompositeBook` per pair, writes it to
+the pairs in its `ShardConfig`, combines the ladders of every LP on every feed into one `CompositeBook` per pair, writes it to
 `LatestBookStore` and announces the pair on `ConflatingRing`. There is nothing to run yet: PR5 adds the pricing thread.
 
 ```bash
@@ -19,13 +19,24 @@ the pairs in its `ShardConfig`, combines the LPs' ladders into one `CompositeBoo
   must not crash: `levelCount` is read once, cannot tear, and is never more than the array length.
 - **The store then load trap.** The writer stores the book, then loads `pending`. The reader stores `pending`, then loads
   the book. A CPU may let a load overtake an earlier store, so with only release and acquire both can see old values and
-  the last update is never announced. A full-fence atomic on each side prevents it.
+  the last update is never announced. `getAndSet` on each side prevents it: one of the two comes first, and the later
+  one reads what the earlier one wrote.
+- **Why not compare-and-exchange.** It looks natural for "set it if it is clear". But when the flag is already set it
+  fails, and a failed exchange is only a volatile read. The reader then has nothing of the writer's to read from, so
+  nothing guarantees that it sees the new book. An earlier version of this slice had that mistake, and no test on an
+  arm64 Mac ever caught it: the guarantee comes from the specification, not from a passing stress test.
+- **A reader that throws.** The poller does not move past an event whose handler threw. With `pending` already cleared the
+  pair could be queued again each time, until the ring filled and ingress failed. So `drain` consumes the event first and
+  rethrows afterwards.
 - **False sharing.** Versions and flags for different pairs are 128 bytes apart, so a write to one busy pair does not
   take the cache line another is using.
 - **Why the ring cannot fill.** A pair is queued at most once, but `EventPoller` frees entries only after a whole batch.
   While a batch of every pair is held, every pair can be queued again, hence twice as many entries as pairs.
-- **The composite.** Bands are full amount: an LP's price for size V is that of its smallest band of at least V. The book
-  has every size any LP quotes, with the best bid and ask among the LPs that can fill it. A tie goes to the lower LP id.
+- **The composite.** Bands are full amount: a source's price for size V is that of its smallest band of at least V. The book
+  has every size any source quotes, with the best bid and ask among those that can fill it. A source is one LP on one
+  feed. A tie goes to the lower feed, then the lower LP id.
+- **Ids off the wire are input too.** The LP id indexes an array that every rebuild scans. Unchecked, one quote with id
+  65535 made each later update for that pair hundreds of times slower.
 - **Shard by pair, not by vendor.** See [TOPOLOGY.md](../TOPOLOGY.md).
 
 ## Trade-offs
@@ -37,13 +48,14 @@ the pairs in its `ShardConfig`, combines the LPs' ladders into one `CompositeBoo
 | Combine in ingress | Only one finished book crosses threads | Ingress does work for updates that are later conflated |
 | Decode into a scratch quote, then copy | Codec unchanged, rejects touch nothing | One extra copy per quote |
 | Seqlock even when both agents share a thread | One code path, so replay tests the real thing | A few ordered stores for nothing |
-| LP ladders in an array indexed by LP id | No hashing, stable iteration order | Sparse if ids are large |
+| Ladders in an array indexed by feed and LP id | No hashing, stable iteration order | Sized by the highest LP id, so ids must stay dense |
+| A pair whose pricing threw is not retried | One bad pair cannot spin or block the rest | It stays unpriced until its next quote |
 
 ## Known gaps
 
 - An LP that goes quiet stays in the composite for ever.
 - The composite can be crossed (best bid above best ask), and nothing rejects it.
-- The composite is keyed by pair only, so a forward would mix with spot. The feed handler sends only spot today.
+- Books are keyed by pair only, so anything but spot is counted and dropped.
 
 ## Check your understanding
 

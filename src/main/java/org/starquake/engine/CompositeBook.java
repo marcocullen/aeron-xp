@@ -3,7 +3,7 @@ package org.starquake.engine;
 import org.starquake.codec.LadderQuote;
 
 /**
- * The best price per volume band for one pair across all LPs, and who gave it. Mutable and pre-allocated. Only the first
+ * The best price per volume band for one pair across all feeds and LPs, and who gave it. Mutable and pre-allocated. Only the first
  * {@link #levelCount} entries of each array are meaningful, in ascending volume.
  */
 public final class CompositeBook {
@@ -17,8 +17,10 @@ public final class CompositeBook {
     public int levelCount;
     public final long[] volumes = new long[MAX_LEVELS];
     public final long[] bids = new long[MAX_LEVELS];
+    public final int[] bidFeeds = new int[MAX_LEVELS];
     public final int[] bidLpIds = new int[MAX_LEVELS];
     public final long[] asks = new long[MAX_LEVELS];
+    public final int[] askFeeds = new int[MAX_LEVELS];
     public final int[] askLpIds = new int[MAX_LEVELS];
 
     public void copyFrom(CompositeBook source) {
@@ -32,8 +34,10 @@ public final class CompositeBook {
         levelCount = count;
         System.arraycopy(source.volumes, 0, volumes, 0, count);
         System.arraycopy(source.bids, 0, bids, 0, count);
+        System.arraycopy(source.bidFeeds, 0, bidFeeds, 0, count);
         System.arraycopy(source.bidLpIds, 0, bidLpIds, 0, count);
         System.arraycopy(source.asks, 0, asks, 0, count);
+        System.arraycopy(source.askFeeds, 0, askFeeds, 0, count);
         System.arraycopy(source.askLpIds, 0, askLpIds, 0, count);
     }
 }

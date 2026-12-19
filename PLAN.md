@@ -20,15 +20,15 @@ Status: done (#4)
 
 ## PR4: Pricing instance, ingress thread and conflating ring (`org.starquake.engine`)
 Status: in review
-- `ShardConfig` (instance id, owned pair ids → dense slots); `IngressAgent` polls every feed handler stream: decode → shard filter → `Cleanser` (no-op) → `CompositeBuilder` → `LatestBookStore` write → publish to ring.
-- `CompositeBuilder`: latest ladder per LP, private to ingress; composite is best bid/ask per volume band (full amount) with LP ids.
+- `ShardConfig` (instance id, owned pair ids → dense slots); `IngressAgent` polls every feed handler stream: decode → shard filter → LP id, spot and level checks → `Cleanser` (no-op) → `CompositeBuilder` → `LatestBookStore` write → publish to ring.
+- `CompositeBuilder`: latest ladder per (feed, LP), private to ingress; composite is best bid/ask per volume band (full amount) with feed and LP ids.
 - `LatestBookStore`: one pre-allocated `CompositeBook` per pair, per-slot seqlock.
-- `ConflatingRing`: Disruptor ring of slots, sized 2 × pairs, plus a per-slot `pending` flag.
+- `ConflatingRing`: Disruptor ring of slots, sized 2 × pairs, plus a per-slot `pending` flag set and cleared with `getAndSet`. A throwing reader consumes its slot.
 - Tests only, no runnable main.
 
 ## PR5: Pricing thread, quote store, counters
 Status: pending
-- `PricingAgent` (EventPoller → read slot → `Pricer` pass-through → `ClientQuoteSink`); `InMemoryQuoteStore` (Agrona `Int2ObjectHashMap`); background `CountersReporter`.
+- `PricingAgent` (EventPoller → read slot → `Pricer` pass-through → `ClientQuoteSink`); `InMemoryQuoteStore` (Agrona `Int2ObjectHashMap`); background `CountersReporter`, including seqlock read retries.
 - Add `ClientQuote` message and `ClientTier` enum to `pricing-schema.xml`.
 - `Topology.SINGLE` / `SPLIT` assembly via `AgentRunner` and `CompositeAgent`.
 - Tests: end to end in both topologies; on output back-pressure the pair stays dirty and the latest price is sent next.
@@ -58,6 +58,7 @@ Real cleanse rules, LP quote expiry (stale LP removed from the composite), cross
 - Vendor → internal mapping happens once, in the feed handler, not in each pricing instance.
 - The multi-LP composite book moved from the backlog into PR4.
 - Shards are by pair, never by vendor.
+- The same LP on two vendor feeds is two separate prices, so ladders are keyed by feed and LP.
 - `ClientQuote` and `ClientTier` were deferred from PR1 to PR5.
 - Marco reads, reviews and is quizzed; Claude writes the code.
 

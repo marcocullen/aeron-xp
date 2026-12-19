@@ -2,25 +2,30 @@ package org.starquake.engine;
 
 import org.starquake.codec.LadderQuote;
 
-import java.util.Arrays;
-
 /**
- * Keeps each LP's latest ladder per pair and combines them. Bands are full amount: an LP's price for size V is that of
+ * Keeps the latest ladder of each source per pair and combines them. A source is one LP on one feed: the same LP reached
+ * through two vendors quotes two separate prices. Bands are full amount: a source's price for size V is that of
  * its smallest band of at least V, and bands are never added together.
  *
- * <p>Belongs to the ingress thread. Allocates only the first time an LP appears for a pair.
+ * <p>Belongs to the ingress thread. Allocates only the first time a source appears for a pair.
  */
 public final class CompositeBuilder {
-    // Indexed by slot, then by LP id.
+    // Indexed by slot, then by feed and LP id together.
     private final LadderQuote[][] ladders;
+    private final int idsPerFeed;
 
-    public CompositeBuilder(int slotCount) {
-        ladders = new LadderQuote[slotCount][0];
+    /** @param maxLpId the caller must reject any quote with a higher LP id: the size of every rebuild depends on it */
+    public CompositeBuilder(int slotCount, int feedCount, int maxLpId) {
+        idsPerFeed = maxLpId + 1;
+        ladders = new LadderQuote[slotCount][feedCount * idsPerFeed];
     }
 
-    /** Replaces the LP's ladder for this pair with {@code quote}, then rebuilds the pair's composite into {@code into}. */
-    public void update(int slot, LadderQuote quote, CompositeBook into) {
-        store(slot, quote);
+    /**
+     * Replaces the source's ladder for this pair with {@code quote}, then rebuilds the pair's composite into
+     * {@code into}. A quote with no bands withdraws the source.
+     */
+    public void update(int slot, int feed, LadderQuote quote, CompositeBook into) {
+        store(slot, feed * idsPerFeed + quote.lpId, quote);
 
         into.pairId = quote.pairId;
         into.sourceTimeNanos = quote.sourceTimeNanos;
@@ -31,16 +36,11 @@ public final class CompositeBuilder {
         }
     }
 
-    private void store(int slot, LadderQuote quote) {
-        LadderQuote[] byLp = ladders[slot];
-        if (quote.lpId >= byLp.length) {
-            byLp = Arrays.copyOf(byLp, quote.lpId + 1);
-            ladders[slot] = byLp;
-        }
-        LadderQuote ladder = byLp[quote.lpId];
+    private void store(int slot, int source, LadderQuote quote) {
+        LadderQuote ladder = ladders[slot][source];
         if (ladder == null) {
             ladder = new LadderQuote();
-            byLp[quote.lpId] = ladder;
+            ladders[slot][source] = ladder;
         }
         ladder.levelCount = quote.levelCount;
         System.arraycopy(quote.volumes, 0, ladder.volumes, 0, quote.levelCount);
@@ -48,10 +48,10 @@ public final class CompositeBuilder {
         System.arraycopy(quote.asks, 0, ladder.asks, 0, quote.levelCount);
     }
 
-    /** The sorted union of every LP's band sizes, keeping the smallest if there are too many. */
-    private static void collectVolumes(LadderQuote[] byLp, CompositeBook into) {
+    /** The sorted union of every source's band sizes, keeping the smallest if there are too many. */
+    private static void collectVolumes(LadderQuote[] bySource, CompositeBook into) {
         int count = 0;
-        for (LadderQuote ladder : byLp) {
+        for (LadderQuote ladder : bySource) {
             if (ladder == null) {
                 continue;
             }
@@ -73,16 +73,17 @@ public final class CompositeBuilder {
         into.levelCount = count;
     }
 
-    // Every volume came from some ladder, so at least that LP covers it.
-    private static void fillBest(LadderQuote[] byLp, int i, CompositeBook into) {
+    // Every volume came from some ladder, so at least that source covers it.
+    private void fillBest(LadderQuote[] bySource, int i, CompositeBook into) {
         long volume = into.volumes[i];
         long bestBid = Long.MIN_VALUE;
         long bestAsk = Long.MAX_VALUE;
-        int bidLpId = 0;
-        int askLpId = 0;
-        // Ascending LP id and a strict comparison: a tie goes to the lower id, so a replay gives the same book.
-        for (int lpId = 0; lpId < byLp.length; lpId++) {
-            LadderQuote ladder = byLp[lpId];
+        int bidSource = 0;
+        int askSource = 0;
+        // Ascending order and a strict comparison: a tie goes to the lower feed, then the lower LP id, so a replay
+        // gives the same book.
+        for (int source = 0; source < bySource.length; source++) {
+            LadderQuote ladder = bySource[source];
             if (ladder == null) {
                 continue;
             }
@@ -92,20 +93,22 @@ public final class CompositeBuilder {
             }
             if (ladder.bids[band] > bestBid) {
                 bestBid = ladder.bids[band];
-                bidLpId = lpId;
+                bidSource = source;
             }
             if (ladder.asks[band] < bestAsk) {
                 bestAsk = ladder.asks[band];
-                askLpId = lpId;
+                askSource = source;
             }
         }
         into.bids[i] = bestBid;
-        into.bidLpIds[i] = bidLpId;
+        into.bidFeeds[i] = bidSource / idsPerFeed;
+        into.bidLpIds[i] = bidSource % idsPerFeed;
         into.asks[i] = bestAsk;
-        into.askLpIds[i] = askLpId;
+        into.askFeeds[i] = askSource / idsPerFeed;
+        into.askLpIds[i] = askSource % idsPerFeed;
     }
 
-    /** The smallest band of at least {@code volume}, or -1. Does not assume the LP sent its bands in order. */
+    /** The smallest band of at least {@code volume}, or -1. Does not assume the bands were sent in order. */
     private static int bandFor(LadderQuote ladder, long volume) {
         int best = -1;
         for (int level = 0; level < ladder.levelCount; level++) {

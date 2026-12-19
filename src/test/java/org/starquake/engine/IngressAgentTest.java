@@ -20,6 +20,7 @@ import org.starquake.feed.Ticks;
 import org.starquake.feed.VendorMapper;
 import org.starquake.refdata.LpRegistry;
 import org.starquake.refdata.PairRegistry;
+import org.starquake.sbe.InstrumentType;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -31,6 +32,9 @@ import static org.starquake.engine.Quotes.quote;
 
 @Timeout(20)
 class IngressAgentTest {
+    /** The test cleanser turns away quotes with this id. */
+    private static final long DIRTY = -1;
+
     private final UnsafeBuffer buffer = new UnsafeBuffer(ByteBuffer.allocateDirect(1024));
     private final IngressCounters counters = new IngressCounters(countersManager());
     private final VendorQuoteCodec codec = new VendorQuoteCodec();
@@ -54,7 +58,8 @@ class IngressAgentTest {
         Subscription inB = aeron.addSubscription("aeron:ipc", 2);
         feedA = aeron.addPublication("aeron:ipc", 1);
         feedB = aeron.addPublication("aeron:ipc", 2);
-        agent = new IngressAgent(new ShardConfig(1, 1), Cleanser.ACCEPT_ALL, store, ring, counters, inA, inB);
+        agent = new IngressAgent(new ShardConfig(1, 1), LpRegistry.DEFAULT.maxLpId(),
+                quote -> quote.quoteId != DIRTY, store, ring, counters, inA, inB);
         awaitConnected(feedA);
         awaitConnected(feedB);
     }
@@ -89,6 +94,42 @@ class IngressAgentTest {
         assertEquals(2, book.bidLpIds[0]);
         assertEquals(110, book.asks[0]);
         assertEquals(1, book.askLpIds[0]);
+    }
+
+    @Test
+    void keepsOneLpOnTwoFeedsApart() {
+        send(feedA, quote(1, 2, band(1, 101, 112)));
+        send(feedB, quote(1, 2, band(1, 100, 110)));
+
+        CompositeBook book = drain().getFirst();
+        assertEquals(101, book.bids[0]);
+        assertEquals(0, book.bidFeeds[0]);
+        assertEquals(110, book.asks[0]);
+        assertEquals(1, book.askFeeds[0]);
+    }
+
+    @Test
+    void countsAndDropsQuotesUnfitForTheBook() {
+        LadderQuote forward = quote(1, 1, band(1, 100, 110));
+        forward.instrumentType = InstrumentType.FORWARD;
+        LadderQuote dirty = quote(1, 1, band(1, 100, 110));
+        dirty.quoteId = DIRTY;
+
+        send(feedA, quote(1, 0, band(1, 100, 110)));
+        send(feedA, quote(1, 4, band(1, 100, 110)));
+        send(feedA, quote(1, 65_535, band(1, 100, 110)));
+        send(feedA, forward);
+        send(feedA, quote(1, 1, band(0, 100, 110)));
+        send(feedA, quote(1, 1, band(1, 0, 110)));
+        send(feedA, quote(1, 1, band(1, 100, 110), band(2, 100, -1)));
+        send(feedA, dirty);
+
+        assertEquals(3, counters.unknownLp.get());
+        assertEquals(1, counters.notSpot.get());
+        assertEquals(3, counters.badLevel.get());
+        assertEquals(1, counters.dirty.get());
+        assertEquals(0, counters.bookUpdates.get());
+        assertEquals(0, drain().size());
     }
 
     @Test
