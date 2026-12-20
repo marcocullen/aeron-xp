@@ -16,7 +16,7 @@ export function roundTrip(wholeNanos, { gatewayNanos, roundTripNanos = null, ser
     } else {
         parts.push(
             { id: 'gateway', label: 'In the gateway', nanos: gatewayNanos - roundTripNanos,
-                about: attempts > 1 ? 'most of it waiting for the instance asked first' : 'JSON, and from thread to thread' },
+                about: attempts > 1 ? 'with the wait for the instance asked first' : 'JSON, and from thread to thread' },
             { id: 'aeron', label: 'Gateway to service and back', nanos: roundTripNanos - serviceNanos, about: 'over Aeron' },
             { id: 'service', label: 'Inside the service', nanos: serviceNanos, about: 'finding the matches' });
     }
@@ -31,9 +31,9 @@ export function roundTripInWords({ whole, browser, parts }) {
     }
     const system = aeron.nanos + parts.find(({ id }) => id === 'service').nanos;
     const asked = `A program that asks over Aeron waits ${duration(system)}.`;
-    const largest = parts.reduce((one, other) => (other.nanos > one.nanos ? other : one));
+    const [largest, second] = parts.toSorted((one, other) => other.nanos - one.nanos);
     return largest.id === 'browser'
-        ? `The browser takes ${percent(browser / whole)} of it, ${browser > whole / 2 ? 'by far ' : ''}the largest part. ${asked}`
+        ? `The browser takes ${percent(browser / whole)} of it, ${browser > 2 * second.nanos ? 'by far ' : ''}the largest part. ${asked}`
         : `This time the largest part is not the browser's: ${percent(largest.nanos / whole)} went by ${largest.label.charAt(0).toLowerCase()}${
             largest.label.slice(1)}. ${asked}`;
 }

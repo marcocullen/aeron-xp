@@ -45,7 +45,9 @@ async function load(text) {
     if (!response.ok) {
         throw new Error(`${response.status}`);
     }
-    return response.json();
+    const answer = await response.json();
+    // A name may be empty, and then the id has to do.
+    return { ...answer, clients: answer.clients.map((each) => ({ ...each, name: each.name.trim() || `Client ${each.id}` })) };
 }
 
 let searches = 0;
@@ -95,7 +97,7 @@ function drawClients() {
     const shown = found.clients.length;
     const more = found.total === 0 ? 'None heard of yet' : found.matched === 0 ? 'None found'
         : shown < found.matched ? `First ${shown} of ${count(found.matched)}` : `${found.matched} of ${count(found.total)}`;
-    $('client-note').replaceChildren(...client ? [el('b', '', client.name), `, ${tierOf(client)}. `] : [], `${more}.`);
+    $('client-note').replaceChildren(...client ? [el('b', '', `As ${client.name}, ${tierOf(client)}`)] : [], `${more}.`);
 }
 
 function drawPairs() {
@@ -254,7 +256,8 @@ function drawAnswer() {
     write($('answer-text'), text);
     const answer = late ? null : shown?.outcome.answer;
     $('matches-box').hidden = !answer?.matches.length;
-    write($('answer-from'), answer ? `From instance ${answer.instance}${answer.attempts > 1 ? ', after another one did not answer' : ''}. Indicative: nothing can be dealt on it.` : '');
+    write($('answer-from'), answer ? `From instance ${answer.instance}${answer.attempts > 1 ? ', asked second: the first one had no answer' : ''}.${
+        answer.matches.length > 0 ? ' Indicative: nothing can be dealt on it.' : ''}` : '');
 }
 
 function drawMatches() {
@@ -340,6 +343,7 @@ function drawTrip() {
     $('trip-bar').hidden = trip === null;
     $('trip-parts').hidden = trip === null;
     write($('trip-whole'), duration(trip?.whole ?? wholeNanos));
+    $('trip-words').hidden = trip === null;
     write($('trip-words'), trip ? roundTripInWords(trip) : '');
     write($('trip-empty'), 'No instance answered, so this is only how long this page waited.');
     if (trip) {
@@ -362,19 +366,19 @@ function drawWay() {
     }
     $('way-empty').hidden = way !== null;
     write($('way-whole'), way ? duration(way.whole) : '');
-    write($('way-empty'), match ? 'The machines on the way do not share one clock, so nobody can say how long each part took. The age above was measured by one machine, and is right.'
+    write($('way-empty'), match ? 'The machines on the way do not share one clock, so nobody can say how long each part took. The age above needs no such clock.'
         : 'How old the market in a price is, and where that time went. It takes a price to show it.');
     if (!way) {
         return;
     }
-    write($('way-words'), `The market in this ${match.pair} price was ${duration(way.whole)} old when the gateway had it. ${
-        percent(way.waits / way.whole)} of that is waiting that we chose. The system itself took ${duration(way.flight)}.`);
+    write($('way-words'), `The market in this ${match.pair} price was ${duration(way.whole)} old when the gateway had it. Of that, ${
+        percent(way.waits / way.whole)} is waiting that we chose. The system itself took ${duration(way.flight)}.`);
     const className = ({ wait }) => (wait ? 'part-wait' : '');
     bar($('way-bar'), way.parts, className);
     const flying = way.parts.filter(({ wait }) => !wait);
     bar($('flight-bar'), flying, className);
-    $('way-scale').replaceChildren(el('span', '', 'All of it, to scale. Striped: waiting'), el('span', '', duration(way.whole)));
-    $('flight-scale').replaceChildren(el('span', '', 'Only the flight, enlarged'), el('span', '', duration(way.flight)));
+    $('way-scale').replaceChildren(el('span', '', 'All of it, to scale. Striped is waiting'), el('span', '', duration(way.whole)));
+    $('flight-scale').replaceChildren(el('span', '', 'The flight only, enlarged'), el('span', '', duration(way.flight)));
     partsTable($('way-parts'), [...way.parts,
         { sum: true, label: 'The two waits', nanos: way.waits, about: 'chosen, not slow' },
         { sum: true, label: 'Flight, without them', nanos: way.flight, about: 'what the system itself costs' }], className);
@@ -383,10 +387,11 @@ function drawWay() {
 function drawHistoryWords() {
     const figures = summary(asker.history);
     const pair = (each) => `${duration(each.middle)} in the middle, ${duration(each.slowest)} at most`;
-    write($('history-words'), figures === null ? 'Keep asking draws each round trip, four a second.'
+    write($('history-words'), figures === null || figures.asked < 2 ? 'Keep asking draws each round trip, four a second.'
         : [`${count(figures.asked)} asked${figures.unanswered > 0 ? `, ${count(figures.unanswered)} not answered` : ''}.`,
             figures.whole && `This page: ${pair(figures.whole)}. Over Aeron: ${pair(figures.aeron)}.`].filter(Boolean).join(' '));
     $('history').hidden = figures === null;
+    $('history-legend').hidden = figures === null;
 }
 
 // --- Start

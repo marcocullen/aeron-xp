@@ -127,7 +127,7 @@ test('the parts of a round trip add up, and the browser gets the blame it deserv
 test('when the browser is not the largest part, it says which one is', () => {
     const second = roundTrip(253_000_000, { ...sample.answer, attempts: 2, gatewayNanos: 250_410_000 });
     assert.match(roundTripInWords(second), /not the browser's: 99% went by in the gateway/);
-    assert.match(second.parts[1].about, /waiting for the instance asked first/);
+    assert.match(second.parts[1].about, /wait for the instance asked first/);
     // A coarse clock can make the whole shorter than a part of it.
     const coarse = roundTrip(400_000, sample.answer);
     assert.equal(coarse.browser, 0);

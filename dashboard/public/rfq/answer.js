@@ -101,7 +101,7 @@ const STALE_NANOS = 2.5e9;
 export function age(ageNanos, browserNanos, sinceMillis) {
     const nanos = ageNanos + browserNanos + Math.max(0, sinceMillis) * 1e6;
     const [state, level, words] = nanos < OLD_NANOS ? ['fresh', 'good', 'fresh']
-        : nanos < STALE_NANOS ? ['old', 'warning', 'there is a newer one'] : ['stale', 'critical', 'stale'];
+        : nanos < STALE_NANOS ? ['old', 'warning', 'there is a newer one'] : ['stale', 'critical', 'stale, ask again'];
     return { nanos, state, level, words, text: ageText(nanos) };
 }
 

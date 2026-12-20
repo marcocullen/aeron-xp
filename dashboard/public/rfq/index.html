@@ -100,6 +100,10 @@
         <div id="trip-bar" class="bar" aria-hidden="true"></div>
         <table id="trip-parts" class="parts"><tbody></tbody></table>
         <p id="trip-empty" class="sub">How long you wait for the answer, and where.</p>
+        <h3>One after the other</h3>
+        <p id="history-words" class="sub"></p>
+        <div id="history" class="chart" role="img" aria-label="Each round trip over time. The line above has the figures."></div>
+        <p class="legend" id="history-legend"><span><i class="page"></i>This page</span><span><i class="aeron"></i>Over Aeron</span><span><b>▲</b> Not answered</span></p>
       </section>
 
       <section class="card" aria-labelledby="way-title">
@@ -108,20 +112,13 @@
         <div id="way-bars" aria-hidden="true">
           <p class="scale" id="way-scale"></p>
           <div id="way-bar" class="bar"></div>
-          <svg id="way-zoom" viewBox="0 0 100 12" preserveAspectRatio="none"><path></path></svg>
-          <div id="flight-bar" class="bar"></div>
           <p class="scale" id="flight-scale"></p>
+          <div id="flight-bar" class="bar"></div>
         </div>
         <table id="way-parts" class="parts"><tbody></tbody></table>
         <p id="way-empty" class="sub"></p>
       </section>
     </div>
-
-    <section class="card" aria-labelledby="history-title">
-      <h2 id="history-title">Round trips</h2>
-      <p id="history-words" class="sub"></p>
-      <div id="history" class="chart" role="img" aria-label="Each round trip over time. The line above has the figures."></div>
-    </section>
   </div>
 </main>
 </body>

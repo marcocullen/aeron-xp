@@ -127,7 +127,7 @@ no timing record lost. Two thirds of the quotes were conflated instead of a quar
 | A ring of 8 MB in each process | The observer may pause for half a second | Memory, and the critical thread writes through more of the cache |
 | One client process for all tiers | Four tiers to look at, one thing to start | A slow client of one tier cannot be shown |
 | `run.sh` stops everything if one process dies | Never half a pipeline by accident | To try a restart, start the processes by hand |
-| Fixed ports, with two variables to change them | The pages find each other | With other ports, the address must say where the other page is: `?other=9081` |
+| Fixed ports, with two variables to change them | The pages find each other | With other ports, the address must say where the other page is: `?other=9081`. Since [note 29](29-rfq-page.md) by name, `?control=9081` |
 | House is left out of the dashboard's client figures | "Client quotes" means clients | `booksTaken`, in the list of every counter, is a little higher |
 
 ## Known gaps
