@@ -43,7 +43,9 @@ final class RfqLoad implements AutoCloseable {
     /** After the last request is sent. Two attempts are over long before, so what is left then is lost. */
     private static final long MAX_DRAIN_NANOS = TimeUnit.SECONDS.toNanos(5);
 
-    /** Half a term may wait to be sent, which is over 1,300 requests for each connection. The rest wait in the client. */
+    /**
+     * Half a term may wait to be sent, which is over 1,300 requests for each connection. The rest wait in the client.
+     */
     private static final String REQUEST_TERM_LENGTH = "256k";
     /** Of the echo. A service has its own. */
     private static final String ANSWER_TERM_LENGTH = "1m";
@@ -69,8 +71,8 @@ final class RfqLoad implements AutoCloseable {
     }
 
     /**
-     * Opens everything, and starts the load thread. {@link #close} may come from another thread at any time. It waits for this,
-     * so that nothing is left open, however far this got.
+     * Opens everything, and starts the load thread. {@link #close} may come from another thread at any time. It waits
+     * for this, so that nothing is left open, however far this got.
      */
     private synchronized void start(Runnable work) {
         if (stopped) {

@@ -247,8 +247,9 @@ final class AnswerChecker {
     }
 
     /**
-     * The quote that the answer names is not the one we have under that number. The time it was sent tells which one it is:
-     * no two quotes of a pair are sent at the same time. It looks through all we have, which is slow, but rarely needed.
+     * The quote that the answer names is not the one we have under that number. The time it was sent tells which one it
+     * is: no two quotes of a pair are sent at the same time. It looks through all we have, which is slow, but rarely
+     * needed.
      *
      * @return what is wrong, or null if we have no such quote
      */

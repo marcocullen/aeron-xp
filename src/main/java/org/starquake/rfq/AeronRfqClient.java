@@ -362,9 +362,9 @@ public final class AeronRfqClient implements RfqClient {
         }
 
         /**
-         * Reads on until it has caught up. A poll that brings less than it might has, except that it stops at the end of
-         * a term, so it takes two. There is an end to it even if answers come faster than we read them: no more can have
-         * been here than there are slots, with one late answer for each.
+         * Reads on until it has caught up. A poll that brings less than it might has, except that it stops at the end
+         * of a term, so it takes two. There is an end to it even if answers come faster than we read them: no more can
+         * have been here than there are slots, with one late answer for each.
          */
         private int readAllThatIsHere() {
             int read = 0;
