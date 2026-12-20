@@ -12,9 +12,9 @@ import java.util.BitSet;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Sends the clients to the RFQ instances: a change at once, the whole list evenly over 5 seconds and then again, and
- * once a second which clients have gone out so far. Like the {@link ConfigSender} it compares what there is with what it
- * has sent, so there is no queue to fill up.
+ * Sends the clients to the RFQ instances: a change at once, the whole list evenly over 5 seconds and then again,
+ * and once a second which clients have gone out so far. Like the {@link ConfigSender} it compares what there is
+ * with what it has sent, so there is no queue to fill up.
  *
  * <p>An instance is ready once it has what that last message says. So it counts only what has really gone out before it
  * on the same stream, and not a change that still waits. And it is not sent at all before the whole list has gone out
