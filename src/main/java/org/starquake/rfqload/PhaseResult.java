@@ -9,8 +9,8 @@ import java.util.StringJoiner;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Everything seen in one phase. The load thread fills it in, and hands it over when the phase is done. Every request that was
- * due is in exactly one of: not sent, answered (by status), unanswered, or lost, which must not happen.
+ * Everything seen in one phase. The load thread fills it in, and hands it over when the phase is done. Every request
+ * that was due is in exactly one of: not sent, answered (by status), unanswered, or lost, which must not happen.
  */
 final class PhaseResult {
     /** Which gave way first. Only one of them: if the simulator did, it says nothing about the service. */
@@ -137,7 +137,8 @@ final class PhaseResult {
                         + "\"moves\":%d,\"backPressured\":%d,\"late\":%d,\"unmatched\":%d,\"wrong\":%d,\"malformed\":%d,"
                         + "\"heavyClient\":{\"sent\":%d,\"BUSY\":%d},"
                         + "\"roundTripFromTimetableNanos\":%s,\"roundTripFromSendNanos\":%s,\"latenessNanos\":%s,"
-                        + "\"busy\":{\"loadThread\":%.3f,\"driverThread\":%.3f,\"driverThreadWorking\":%.3f,\"wholeProcess\":%.3f},\"machineLoad\":%.2f,"
+                        + "\"busy\":{\"loadThread\":%.3f,\"driverThread\":%.3f,\"driverThreadWorking\":%.3f,\"wholeProcess\":%.3f},"
+                        + "\"machineLoad\":%.2f,"
                         + "\"vendorToClient\":%s,\"checks\":%s,\"accountedFor\":%b,\"right\":%b,\"gaveWay\":\"%s\"}",
                 phase.name(), phase.durationNanos() / 1e9, phase.perSecond(), sentPerSecond(), due, sent, notSent,
                 answered(), statuses, unanswered, lost, timeouts, disconnected, secondAttempts, moves, backPressured, late,

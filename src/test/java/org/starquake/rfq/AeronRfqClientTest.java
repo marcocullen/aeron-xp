@@ -27,7 +27,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Over real response channels, with instances that answer as told. Time moves only when the test says so, unless it is real. */
+/**
+ * Over real response channels, with instances that answer as told. Time moves only when the test says so, unless it is
+ * real.
+ */
 @Timeout(30)
 class AeronRfqClientTest {
     private static final long TIMEOUT = AeronRfqClient.DEFAULT_TIMEOUT_NANOS;
@@ -36,7 +39,10 @@ class AeronRfqClientTest {
     private record Heard(RfqStatus status, int clientId, long amount, int instanceId, long roundTrip, int attempts) {
     }
 
+    /** Those that take their turns. */
     private final List<FakeRfqService> services = new ArrayList<>();
+    /** One that is stuck takes none, but must be closed. */
+    private FakeRfqService stuck;
     private final MediaDriver driver = MediaDriver.launch(RfqChannels.driverContext()
             // So that an instance that is gone is noticed sooner than after 5 and 10 s.
             .publicationConnectionTimeoutNs(500_000_000).imageLivenessTimeoutNs(1_000_000_000));
@@ -55,6 +61,9 @@ class AeronRfqClientTest {
         aeron.close();
         driver.close();
         services.forEach(FakeRfqService::close);
+        if (stuck != null) {
+            stuck.close();
+        }
     }
 
     @Test
@@ -331,7 +340,7 @@ class AeronRfqClientTest {
     @Test
     void whatNeverWentOutBecauseOfBackPressureIsAskedElsewhere() {
         List<FakeRfqService> both = start(2, 8_192);
-        FakeRfqService stuck = both.get(client.currentInstance());
+        stuck = both.get(client.currentInstance());
         // It is there, but it does not read, so the window stays shut.
         services.remove(stuck);
         for (int i = 1; i <= 8_000; i++) {
@@ -340,7 +349,6 @@ class AeronRfqClientTest {
         assertTrue(counters.backPressured.get() > 1_000, counters.toString());
         now += TIMEOUT;
         await(() -> heard.size() == 8_000);
-        services.add(stuck);
         assertTrue(heard.values().stream().allMatch(answer -> answer.status == RfqStatus.QUOTED));
         assertAllAccountedFor();
     }

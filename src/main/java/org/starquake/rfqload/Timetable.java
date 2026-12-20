@@ -4,8 +4,8 @@ import java.util.SplittableRandom;
 
 /**
  * When requests are due. A given number of them is spread at random over a given time, as if each had picked its moment
- * without knowing of the others. So now and then several come close together, as they do from real clients. It is fixed by the seed, and
- * nothing that happens to the requests changes it.
+ * without knowing of the others. So now and then several come close together, as they do from real clients. It is fixed
+ * by the seed, and nothing that happens to the requests changes it.
  */
 final class Timetable {
     private final SplittableRandom random;

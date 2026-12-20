@@ -20,7 +20,9 @@ public final class RfqClientCounters {
     public final AtomicCounter moves;
     /** Times that the streams to an instance were opened anew, because it had gone. */
     public final AtomicCounter reopened;
-    /** Attempts that could not go out at once, because the window was full. They are kept and sent as soon as possible. */
+    /**
+     * Attempts that could not go out at once, because the window was full. They are kept and sent as soon as possible.
+     */
     public final AtomicCounter backPressured;
 
     // Not taken by ask.

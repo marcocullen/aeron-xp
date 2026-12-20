@@ -25,8 +25,8 @@ import org.starquake.rfq.RfqStatus;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
- * Answers every request at once, with one match that has no meaning. It stands in for the service when we want to know how
- * fast the simulator itself is. It has a Media Driver and a thread of its own, as a service would.
+ * Answers every request at once, with one match that has no meaning. It stands in for the service when we want to know
+ * how fast the simulator itself is. It has a Media Driver and a thread of its own, as a service would.
  */
 final class EchoService implements Agent, AutoCloseable {
     private static final int FRAGMENT_LIMIT = 64;

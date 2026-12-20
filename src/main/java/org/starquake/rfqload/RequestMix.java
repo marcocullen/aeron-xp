@@ -10,12 +10,14 @@ import java.util.List;
 import java.util.SplittableRandom;
 
 /**
- * Who asks next, and for what. The first four clients are one of each tier (docs/RFQ.md, "Clients"), and ask often, though
- * within what they may. The rest take turns in a shuffled order, so each asks equally often and none goes over its
- * allowance, whatever its tier is.
+ * Who asks next, and for what. The first four clients are one of each tier (docs/RFQ.md, "Clients"), and ask often,
+ * though within what they may. The rest take turns in a shuffled order, so each asks equally often and none goes over
+ * its allowance, whatever its tier is.
  */
 final class RequestMix {
-    /** What the first four clients may ask for in a second, from Platinum to Bronze. Every client has at least the last. */
+    /**
+     * What the first four clients may ask for in a second, from Platinum to Bronze. Every client has at least the last.
+     */
     private static final int[] ALLOWED_PER_SECOND = {1_000, 500, 100, 50};
     static final int ACTIVE_CLIENTS = ALLOWED_PER_SECOND.length;
     /** How much of its allowance a client uses at most, as requests come at random and not evenly. */

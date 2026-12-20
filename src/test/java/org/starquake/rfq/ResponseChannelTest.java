@@ -101,7 +101,9 @@ class ResponseChannelTest {
         good.ask(7);
         await(() -> !good.received.isEmpty(), good);
         assertEquals(List.of(-7L), good.received);
-        assertEquals(Publication.BACK_PRESSURED, toStuck.offer(message), "still stuck");
+        // The driver may have sent a little more of it in the meantime, up to the window. After that it is stuck for good.
+        await(() -> toStuck.offer(message) == Publication.BACK_PRESSURED);
+        assertTrue(stuck.received.isEmpty());
     }
 
     @Test

@@ -24,8 +24,8 @@ import java.util.SplittableRandom;
 import java.util.concurrent.locks.LockSupport;
 
 /**
- * Plays the engine and the control service for a real RFQ service, on a thread of its own: quotes that keep changing for
- * every tier, a list of clients that is repeated, and changes to it.
+ * Plays the engine and the control service for a real RFQ service, on a thread of its own: quotes that keep changing
+ * for every tier, a list of clients that is repeated, and changes to it.
  */
 final class PlayedMarket implements AutoCloseable {
     private static final int[] ALLOWED = {1_000, 500, 100, 50};

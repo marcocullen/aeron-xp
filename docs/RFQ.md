@@ -219,6 +219,12 @@ which part gives way first. If the target is missed, that is a result too: repor
 - No answer in time, 250 ms unless told otherwise, no connection, or `NOT_READY`: it moves to the next instance and asks once more, with a new
   `requestId`. Asking twice is harmless, because nothing is dealt.
 - The last attempt counts: if the second instance is `NOT_READY` too, that is the answer, and if it says nothing there is none.
+- Those in flight wait out their own time, but new ones go to the next instance at once. If the connection is gone, those in flight go at once too. So a killed instance costs
+  no request more than one timeout.
+- It uses an instance again once that has answered a second attempt in time, or has connected anew. If all have failed it stays where it is. There is no time to wait before trying again.
+- **Once the connection to an instance is lost, both streams to it are opened anew.** Aeron ties a subscription for answers to one service for good, so the answers of one that was
+  started again would never arrive.
+- Back-pressure is not a lost request: it waits in the client and goes out in order. Its 250 ms run all the same.
 - A late answer to a request it has given up on is dropped.
 - It measures the round trip with its own clock: send to receive.
 

@@ -16,20 +16,22 @@ import java.util.concurrent.TimeUnit;
 import java.util.random.RandomGenerator;
 
 /**
- * One session with every instance of the RFQ service. Streams to and from all of them are open from the start, so moving to
- * another one needs no set-up.
+ * One session with every instance of the RFQ service. Streams to and from all of them are open from the start, so
+ * moving to another one needs no set-up.
  *
- * <p><b>Which instance.</b> It keeps to one until that one fails: an attempt gets no answer in time, the connection goes, or
- * it says {@link RfqStatus#NOT_READY}. New requests then go to the next one at once. Those in flight wait out their own
- * time, or go at once if the connection is gone, so all of them have reached the other instance within one timeout. An
- * instance that failed is used again when it answers a second attempt in time, or after it has connected anew. If all have
- * failed, it stays where it is, and each second attempt tries another one. So there is no time to wait before trying again.
+ * <p><b>Which instance.</b> It keeps to one until that one fails: an attempt gets no answer in time, the connection
+ * goes, or it says {@link RfqStatus#NOT_READY}. New requests then go to the next one at once. Those in flight wait out
+ * their own time, or go at once if the connection is gone, so all of them have reached the other instance within one
+ * timeout. An instance that failed is used again when it answers a second attempt in time, or after it has connected
+ * anew. If all have failed, it stays where it is, and each second attempt tries another one. So there is no time to
+ * wait before trying again.
  *
  * <p><b>Back-pressure is not a lost request.</b> A burst larger than Aeron's window is kept and sent in order as the
- * window opens. Its time to wait for an answer runs from {@link #ask}, not from then. Only with {@code maxInFlight} requests
- * waiting already does {@code ask} return {@link #NOT_SENT}, as it does with no connection to any instance.
+ * window opens. Its time to wait for an answer runs from {@link #ask}, not from then. Only with {@code maxInFlight}
+ * requests waiting already does {@code ask} return {@link #NOT_SENT}, as it does with no connection to any instance.
  *
- * <p>Nothing is allocated after the constructor, except when an instance has gone and its streams are opened anew. The listener may call {@link #ask}, but not {@link #doWork}.
+ * <p>Nothing is allocated after the constructor, except when an instance has gone and its streams are opened anew. The
+ * listener may call {@link #ask}, but not {@link #doWork}.
  */
 public final class AeronRfqClient implements RfqClient {
     public static final long DEFAULT_TIMEOUT_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
@@ -360,9 +362,9 @@ public final class AeronRfqClient implements RfqClient {
         }
 
         /**
-         * Aeron ties a subscription for answers to one service for good. If that one is started again, requests reach it, but its
-         * answers never reach us. So both streams are replaced once a connection is lost, and also when one direction
-         * has been missing for longer than it could take to connect.
+         * Aeron ties a subscription for answers to one service for good. If that one is started again, requests reach
+         * it, but its answers never reach us. So both streams are replaced once a connection is lost, and also when one
+         * direction has been missing for longer than it could take to connect.
          */
         private void lookAfterConnection(boolean connected) {
             if (connected) {
@@ -394,7 +396,10 @@ public final class AeronRfqClient implements RfqClient {
             counters.reopened.incrementOrdered();
         }
 
-        /** Looks whether the driver is done with it. If it refused, such as for a host name gone with its host, try later. */
+        /**
+         * Looks whether the driver is done with it. If it refused, such as for a host name gone with its host, try
+         * later.
+         */
         private void finishOpening() {
             if (!isOpening) {
                 if (clock.nanoTime() - openingSince >= MAX_CONNECT_NANOS) {

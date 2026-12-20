@@ -7,12 +7,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
- * Simulates all our clients asking for quotes: thousands of them over a few connections, as gateways would bring them. It
- * prints a line each second and a summary of each phase, and writes the figures to a file for a script. It is a program on its own with its
- * own Media Driver.
+ * Simulates all our clients asking for quotes: thousands of them over a few connections, as gateways would bring them.
+ * It prints a line each second and a summary of each phase, and writes the figures to a file for a script. It is a
+ * program on its own with its own Media Driver.
  *
- * <p>It shares the machine with what it measures, so it says how busy it was itself and how late it sent, and which of the
- * two gave way first.
+ * <p>It shares the machine with what it measures, so it says how busy it was itself and how late it sent, and which of
+ * the two gave way first.
  */
 public final class RfqLoadMain {
     private RfqLoadMain() {

@@ -28,15 +28,16 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Checks prices against the sources: every match must be the tier's quote with the sequence that the answer names, plus the overlay in
- * the client's record of the revision that the answer names. So a price made of half an old and half a new record is wrong.
+ * Checks prices against the sources: every match must be the tier's quote with the sequence that the answer names, plus
+ * the overlay in the client's record of the revision that the answer names. So a price made of half an old and half a
+ * new record is wrong.
  *
  * <p>It hears the quotes and the records itself, and does its own arithmetic, slowly and in the open. The service's own
- * {@code QuoteMatcher} is not used on purpose: a mistake in it would then be in both. It does not check whether a better
- * match was left out.
+ * {@code QuoteMatcher} is not used on purpose: a mistake in it would then be in both. It does not check whether a
+ * better match was left out.
  *
- * <p>It costs time on the simulator's thread, for every quote and record and for each answer checked. So it is optional, and it checks a
- * sample. It allocates for each new record, which is rare.
+ * <p>It costs time on the simulator's thread, for every quote and record and for each answer checked. So it is
+ * optional, and it checks a sample. It allocates for each new record, which is rare.
  */
 final class AnswerChecker {
     /** What became of the matches looked at in one phase. */

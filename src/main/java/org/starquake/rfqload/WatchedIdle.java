@@ -6,9 +6,9 @@ import org.starquake.rfq.RfqChannels;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Rests as every thread on a request's way does, and adds up how long the turns took in which there was work. Processor time
- * does not tell how close a thread is to its limit: a Media Driver with many sockets looks for work far more often than it
- * finds any, and that takes time as well.
+ * Rests as every thread on a request's way does, and adds up how long the turns took in which there was work. Processor
+ * time does not tell how close a thread is to its limit: a Media Driver with many sockets looks for work far more often
+ * than it finds any, and that takes time as well.
  */
 final class WatchedIdle implements IdleStrategy {
     private final IdleStrategy rest = RfqChannels.idleStrategy();

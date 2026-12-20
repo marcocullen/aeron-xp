@@ -15,8 +15,8 @@ import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
- * An RFQ instance that does what a test tells it to, over real response channels and with a Media Driver of its own. It moves only in
- * {@link #serve}.
+ * An RFQ instance that does what a test tells it to, over real response channels and with a Media Driver of its own. It
+ * moves only in {@link #serve}.
  */
 public final class FakeRfqService implements AutoCloseable {
     /** What to do with a request. */

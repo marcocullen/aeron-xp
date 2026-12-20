@@ -5,8 +5,9 @@ import org.starquake.rfq.PriceJourney;
 import java.util.SplittableRandom;
 
 /**
- * From vendor to client, for the best match of each answer of one tier. Parts of different answers do not add up to anything, so
- * besides the percentiles it keeps some whole answers, picked evenly from all, and gives the one nearest the median.
+ * From vendor to client, for the best match of each answer of one tier. Parts of different answers do not add up to
+ * anything, so besides the percentiles it keeps some whole answers, picked evenly from all, and gives the one nearest
+ * the median.
  */
 final class JourneyTimes {
     private static final int SAMPLES = 1_000;

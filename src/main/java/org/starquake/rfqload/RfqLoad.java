@@ -12,23 +12,24 @@ import org.starquake.rfq.RfqChannels;
 import org.starquake.rfq.RfqClientCounters;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.net.DatagramSocket;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.SplittableRandom;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 
 /**
- * The simulator's threads and what they share: one that sends, reads and measures, and one for the Media Driver. Neither
- * keeps a core busy for nothing. The first sleeps until the next request is due, but at most 50 us while answers are
- * awaited. Linux adds some 50 us to every sleep. So a request may go out up to about 60 us late, and an answer may lie there for about
- * 100 us before it is read. Both are in the round trip, and the first is also reported by itself, as lateness.
+ * The simulator's threads and what they share: one that sends, reads and measures, and one for the Media Driver.
+ * Neither keeps a core busy for nothing. The first sleeps until the next request is due, but at most 50 us while
+ * answers are awaited. Linux adds some 50 us to every sleep. So a request may go out up to about 60 us late, and an
+ * answer may lie there for about 100 us before it is read. Both are in the round trip, and the first is also reported
+ * by itself, as lateness.
  */
 final class RfqLoad implements AutoCloseable {
     private static final long MAX_PARK_NANOS = TimeUnit.MICROSECONDS.toNanos(50);
@@ -169,12 +170,17 @@ final class RfqLoad implements AutoCloseable {
                 none ? 0 : recent.getMaxValue() / 1_000);
     }
 
+    /** Below those that the system gives out by itself, as the echo opens one only when the first connection comes. */
     private static int freePort() {
-        try (DatagramSocket socket = new DatagramSocket(0)) {
-            return socket.getLocalPort();
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
+        for (int attempt = 0; attempt < 100; attempt++) {
+            int port = ThreadLocalRandom.current().nextInt(15_000, 32_000);
+            try (DatagramSocket socket = new DatagramSocket(port)) {
+                return socket.getLocalPort();
+            } catch (IOException e) {
+                // Taken. Try another.
+            }
         }
+        throw new IllegalStateException("no free port");
     }
 
     @Override

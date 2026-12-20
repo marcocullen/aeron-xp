@@ -19,9 +19,9 @@ import java.util.SplittableRandom;
 /**
  * Sends requests on a timetable over many connections, and keeps account of each. One thread does all of it.
  *
- * <p>A request goes out when it is due, whether or not earlier ones have been answered, and its time runs from when it was due.
- * If the service stalls, all that were due in the meantime have waited, and that shows. The same if we stall ourselves. A
- * client that sends the next request only after the answer would hide both.
+ * <p>A request goes out when it is due, whether or not earlier ones have been answered, and its time runs from when it
+ * was due. If the service stalls, all that were due in the meantime have waited, and that shows. The same if we stall
+ * ourselves. A client that sends the next request only after the answer would hide both.
  *
  * <p>It checks the {@link RfqClient} too: it has its own record of what was asked, and compares each answer with it.
  */
@@ -254,7 +254,9 @@ final class LoadAgent {
             free.push(asked);
         }
 
-        /** The first four clients are one of each tier, in order. The others' is known only from the control service. */
+        /**
+         * The first four clients are one of each tier, in order. The others' is known only from the control service.
+         */
         private int tierOf(int clientId) {
             if (clientId <= RequestMix.ACTIVE_CLIENTS) {
                 return clientId;
