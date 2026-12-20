@@ -57,8 +57,10 @@ def noise(results):
     for result in results:
         for each in result.get('states', [result]):
             if 'before' in each:
-                kinds = ', '.join(f'{name} {value}' for name, value in list(each['before']['otherProgramsByKind'].items())[:4])
-                during = (each.get('used') or {}).get('otherProgramsProcessors')
+                used = each.get('used') or {}
+                during = used.get('otherProgramsProcessors')
+                busiest_ = used.get('otherProgramsByKind') or each['before']['otherProgramsByKind']
+                kinds = ', '.join(f'{name} {value}' for name, value in list(busiest_.items())[:4])
                 name = each.get('state') or f"{result['part']}, {whole(result['rate'])}/s"
                 rows.append([name, each['before']['loadAverage'][0], each['before']['otherProgramsProcessors'],
                              '–' if during is None else during, kinds or 'nothing'])
@@ -67,8 +69,8 @@ def noise(results):
     most = max(max(row[2], 0 if row[3] == '–' else row[3]) for row in rows)
     text = '' if most <= verdict.QUIET_PROCESSORS else \
         f'\n**Not quiet:** other programs used up to {most} processors. The figures are not only ours.\n'
-    return ('## What else was running\n\nIn processors, each fully used. By kind of program, just before each run.\n' + text + '\n'
-            + table(['Run', 'Load average', 'Other programs before', 'During', 'The busiest kinds before'], rows))
+    return ('## What else was running\n\nIn processors, each fully used, just before each run and during it.\n' + text + '\n'
+            + table(['Run', 'Load average', 'Other programs before', 'During', 'The busiest kinds'], rows))
 
 
 def memory(result):

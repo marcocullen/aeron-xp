@@ -97,8 +97,9 @@ class Pipeline:
             return {name: process.pid for name, process in self.running.items() if process.poll() is None}
 
     def check_alive(self):
+        """Only the pipeline's own must live. A simulator ends by itself."""
         for name, process in list(self.running.items()):
-            if process.poll() is not None:
+            if name in self.commands and process.poll() is not None:
                 raise CannotMeasure(f'{name} has stopped with code {process.returncode}. See {self.logs}/{name}.log')
 
     def start_base(self):

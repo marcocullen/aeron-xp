@@ -49,7 +49,8 @@ Two traps either way:
 
 `docker-compose-topology.yml` runs one container per host, on a vendor, an internal and a client network. Only the feed
 handler joins the first two. The engine and the control service join the last two: the control service listens to the tiers like a
-client. A fourth network exists just to publish the dashboard and the control panel, and the panel answers on that one only. See
+client, and so do the two RFQ instances. The gateway joins all but the vendor's. A fourth network exists just to publish the pages, and the control panel and the gateway answer on
+that one only. See
 [notes/17](notes/17-docker-topology.md). Use it to check the topology, not to measure latency.
 
 ## On one machine
@@ -59,6 +60,7 @@ client. A fourth network exists just to publish the dashboard and the control pa
 | Vendor's network | `VendorSimMain`, its own process and Media Driver, UDP to `localhost:40001` |
 | Feed handler host | A process of its own, `FeedHandlerMain` (`./gradlew feedHandler`) |
 | Multicast | Aeron multi-destination cast over UDP (macOS multicast on loopback is awkward) |
+| RFQ instances | Two processes, `RfqServiceMain`, each with a Media Driver of its own. Any can answer anything, so nothing is sharded. See [RFQ.md](RFQ.md) |
 | Pricing boxes | Separate processes, one shard each (Feature 12) |
 
 ## Inside a pricing instance

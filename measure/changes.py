@@ -95,6 +95,7 @@ class Changer:
                     'changes': [as_change(client, revisions.get(client_id, client['revision']), random_)]})
             except (OSError, http.client.HTTPException) as problem:
                 status, answer = 0, type(problem).__name__
+                control.connection.close()
                 control = Control()
             with self.lock:
                 self.took.append(time.time() - began)
@@ -103,6 +104,7 @@ class Changer:
                     revisions[client_id] = answer['revision']
                 else:
                     self.refused.append(f'{status} {json.dumps(answer)[:200]}')
+        control.connection.close()
 
     def stop(self):
         self.ended = self.ended or time.time()

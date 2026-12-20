@@ -7,7 +7,8 @@ note on how it works and what was traded away.
 
 A simulated vendor sends 200,000 ticks a second, from 5 liquidity providers in 28 currency pairs. The engine combines them
 into one book per pair and prices it for four client tiers, each with its own spread, skew and throttle. A trader changes
-those live from a control panel, and a dashboard shows how long every stage takes.
+those live from a control panel, and a dashboard shows how long every stage takes. A client can also ask for a quote: two services
+keep the last prices of every tier and answer with the best matches, adjusted by what the desk has set for that client.
 
 **New here? Start with the [interactive walkthrough](https://marcocullen.github.io/aeron-xp/walkthrough.html)**: the idea in plain words,
 one tick followed from end to end, and a running model of the throttle. From a clone, `docs/walkthrough.html` opens offline too.
@@ -23,20 +24,23 @@ Needs Java 25 on the path and `lsof`, on macOS or Linux.
 ./run.sh
 ```
 
-It builds the jar, starts six processes and opens both pages if it can. Ctrl-C stops everything.
+It builds the jar, starts nine processes and opens the pages if it can. Ctrl-C stops everything. It takes about 4 GB of memory, nearly all of it shared memory.
 
 | Page | Address |
 |---|---|
-| Dashboard: latency per stage, rates, drops | http://localhost:8082 |
+| Dashboard: latency per stage, rates, drops, and how the two RFQ instances do | http://localhost:8082 |
 | Control panel: spread, skew and throttle per pair and tier | http://localhost:8081/control/ |
-| Client overlays: what the desk sets for one client. Used once the RFQ service runs | http://localhost:8081/control/clients/ |
-| Ask for a quote, and see how old it is and where the time went. Not in `run.sh` yet: `./gradlew rfqService` and `./gradlew rfqGateway` beside it | http://localhost:8083/rfq/ |
+| Client overlays: what the desk sets for one client, on top of its tier's price | http://localhost:8081/control/clients/ |
+| Ask for a quote, and see how old it is and where the time went | http://localhost:8083/rfq/ |
 
 | To | Run |
 |---|---|
 | Send fewer ticks | `./run.sh 20000` |
 | Not open a browser | `NO_OPEN=1 ./run.sh` |
-| Use other ports | `DASHBOARD_PORT=9082 CONTROL_PORT=9081 ./run.sh` |
+| Use other ports | `DASHBOARD_PORT=9082 CONTROL_PORT=9081 RFQ_PORT=9083 ./run.sh` |
+| See one RFQ instance take over from the other | Kill `rfq-1` while you keep asking. `run.sh` starts it again |
+| Have 5,000 clients ask | `./gradlew rfqLoad` beside it, 10,000 requests a second |
+| Measure how many clients it supports | `./measure-rfq.sh`, with nothing else running ([note 31](docs/notes/31-run-it-all.md)) |
 | Spin the threads on the price's path | `LOW_LATENCY=1 ./run.sh`. Needs 6 free cores. Meant for Linux: on a Mac it was slower than the default ([note 24](docs/notes/24-six-spinning-threads.md)) |
 | Go back to the standard settings | Stop it and remove `state/control`, where the desk's settings and their audit file are kept |
 
@@ -67,6 +71,10 @@ flowchart LR
     F -.->|"timings"| O["observation service"]
     E -.->|"timings"| O
     O -.->|HTTP| B["dashboard"]
+    E -->|"a stream per tier"| R["2 x RFQ service<br/>last quotes, match"]
+    D -->|"clients and overlays"| R
+    G["gateway and its page"] <-->|"request, answer"| R
+    R -.->|"timings"| O
 ```
 
 - **One thread per shard.** Work is split by currency pair, not by stage, so a price never waits for a lock or a hop between
@@ -92,6 +100,7 @@ out the way from the vendor to the feed handler. A proper benchmark, with pinned
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | The phases of a price, and why they are where they are |
 | [TOPOLOGY](docs/TOPOLOGY.md) | Which process runs where, and sharding |
 | [CONTROL](docs/CONTROL.md) | Client tiers, what a price is and when it is sent |
+| [RFQ](docs/RFQ.md) | Asking for a quote: clients, overlays, matching, and how many clients we size for |
 | [OBSERVATION](docs/OBSERVATION.md) | What each latency stage measures |
 | [GLOSSARY](docs/GLOSSARY.md) | FX and low-latency terms |
 | [notes/](docs/notes) | One per feature: what to understand, trade-offs, questions to test yourself |
@@ -108,7 +117,8 @@ Java is in `src/main/java/org/starquake`, the message schemas in `src/main/resou
 | `feed` | Feed handler: vendor format to ours, cleansing |
 | `engine` | Conflation, aggregation, tier pricing, throttle |
 | `config`, `control` | The desk's settings on their way to the engine, and the service behind the control panel |
-| `rfq` | Request for quote: last quotes, matching, and the service that answers. Not in `run.sh` yet |
+| `rfq` | Request for quote: last quotes, matching, and the service that answers and the client library |
+| `rfqload` | 5,000 simulated clients that ask for quotes, and what they measure |
 | `gateway` | HTTP for the page that asks for quotes, and an RFQ client behind it |
 | `observe` | Timings, histograms and the service behind the dashboard |
 | `client` | A stand-in client of every tier |
@@ -120,6 +130,7 @@ Java is in `src/main/java/org/starquake`, the message schemas in `src/main/resou
 ```bash
 ./gradlew test
 node --test dashboard/test/*.mjs
+python3 -B measure/test_measure.py
 ```
 
 [AGENTS.md](AGENTS.md) has the conventions for working in this repository.

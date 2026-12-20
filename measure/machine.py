@@ -104,14 +104,6 @@ def thread_seconds(pid):
     return threads
 
 
-def busy_seconds():
-    """Processor time that was not idle, of the whole machine. None on a Mac."""
-    if not LINUX:
-        return None
-    fields = [int(each) for each in read('/proc/stat').split('\n', 1)[0].split()[1:9]]
-    return (sum(fields) - fields[3] - fields[4]) / TICKS
-
-
 def waiting_seconds():
     """Time in which something had to wait for a processor. None where the system does not say."""
     some = re.search(r'some .*total=(\d+)', read('/proc/pressure/cpu'))
@@ -197,6 +189,9 @@ class Sampler(threading.Thread):
         self.pipeline = pipeline
         self.samples = []
         self.peak_memory = {'totalMB': 0}
+        self.known = {}
+        #: Processor time that others used since the start, by kind.
+        self.others = {}
         self.stopped = threading.Event()
 
     def run(self):
@@ -209,11 +204,19 @@ class Sampler(threading.Thread):
 
     def look(self):
         own = self.pipeline.pids()
+        ours = {os.getpid(), *own.values()}
         drops = drops_by_socket() if LINUX else {}
         times = cpu_seconds()
+        # Added up from every program. The system's own total is too low: Linux takes a look now and then, and a thread that
+        # sleeps and wakes thousands of times a second is mostly missed.
+        for pid, (name, spent) in times.items():
+            if pid not in ours and self.known:
+                used = spent - self.known.get(pid, ('', spent))[1]
+                self.others[kind(name)] = self.others.get(kind(name), 0) + max(0, used)
+        self.known = times
         self.samples.append({
             'time': time.time(),
-            'busy': busy_seconds(),
+            'others': dict(self.others),
             'waiting': waiting_seconds(),
             'udpDrops': udp_drops(),
             'processes': {name: {
@@ -252,12 +255,13 @@ class Sampler(threading.Thread):
                 'udpDrops': None if after['udpDrops'] is None else max(0, after['udpDrops'] - before['udpDrops']),
             }
         ours = sum(each['processors'] for each in processes.values()) + (last['self'] - first['self']) / took
-        known = last['busy'] is not None
-        busy = (last['busy'] - first['busy']) / took if known else None
+        others = {name: (spent - first['others'].get(name, 0)) / took for name, spent in last['others'].items()}
+        kinds = sorted(others.items(), key=lambda each: -each[1])
         return {
             'seconds': round(took, 1),
-            'machineBusy': round(busy / PROCESSORS, 3) if known else None,
-            'otherProgramsProcessors': round(max(0, busy - ours), 2) if known else None,
+            'machineBusy': round((ours + sum(others.values())) / PROCESSORS, 3),
+            'otherProgramsProcessors': round(sum(others.values()), 2),
+            'otherProgramsByKind': {name: round(each, 2) for name, each in kinds if each >= 0.01},
             'somethingWaitedForAProcessor': None if last['waiting'] is None
             else round((last['waiting'] - first['waiting']) / took, 3),
             'udpDrops': None if last['udpDrops'] is None else last['udpDrops'] - first['udpDrops'],

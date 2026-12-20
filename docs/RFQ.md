@@ -300,11 +300,16 @@ Both services answer only their own pages, and report mistakes as the control pa
 
 | | Native | Docker |
 |---|---|---|
-| Requests to instance 1 and 2, stream 5001 | `localhost:40031`, `localhost:40032` | on the client network |
-| Answers from instance 1 and 2, stream 5002, `control-mode=response` | control `localhost:40041`, `localhost:40042` | the same |
-| Clients and overlays, stream 4002 | on the channel of the tier settings | the same |
-| What an instance has, stream 4003 | to `localhost:40023`, where the control service listens | on the internal network |
-| Page, `./gradlew rfqGateway` | `127.0.0.1:8083`, `RFQ_PORT` to change it | on the network that publishes ports, and published on `127.0.0.1` only |
+| Requests to instance 1 and 2, stream 5001 | `localhost:40031`, `localhost:40032` | `10.77.3.51:40031`, `10.77.3.52:40031`, on the client network |
+| Answers from instance 1 and 2, stream 5002, `control-mode=response` | control `localhost:40041`, `localhost:40042` | control `10.77.3.51:40041`, `10.77.3.52:40041` |
+| Prices to the instances, streams 2101 to 2104 | control `localhost:40004`, as for any client | control `10.77.3.20:40004`, to port 40005 of each |
+| Clients and overlays, stream 4002 | control `localhost:40020`, the channel of the tier settings | control `10.77.2.40:40020`, to port 40022 of each instance and the gateway |
+| What an instance has, stream 4003 | to `localhost:40023`, where the control service listens | to `10.77.2.40:40023` |
+| What an instance did, stream 3001 | to `localhost:40010`, the observation service | to `10.77.2.30:40010` |
+| Page, the gateway | `127.0.0.1:8083`, `RFQ_PORT` to change it | `10.77.4.50:8083`, on the network that publishes ports, and published on `127.0.0.1` only |
+
+`./run.sh` starts both instances and the gateway, and starts an instance again if it is killed. In Docker a stand-in client shares the client network with the instances, so it could ask as
+anybody. A real network must not allow that.
 
 Aeron maps three terms for each stream, 16 MB each unless told. So `RfqChannels` makes them 4 MB for answers and 1 MB for requests: 15 MB of shared memory for a connection instead of 96,
 in the instance's driver. The client's driver has the same.
@@ -313,6 +318,10 @@ in the instance's driver. The client's driver has the same.
 in the same order.
 
 Requests and answers are in `rfq-schema.xml`, schema 400. Client records and what an instance has are in `config-schema.xml`. Port 8080 stays free: the owner uses it.
+
+## Measuring
+
+`./measure-rfq.sh` starts the pipeline of `run.sh` by itself and does everything that is listed under "Feature 31 is done when". [Note 31](notes/31-run-it-all.md) says how.
 
 ## Features
 

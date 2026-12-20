@@ -188,7 +188,7 @@ class Measurement:
         watch('two idle instances')
         loaded = self.load(verdict.BUSIEST_SECOND, self.minute)
         run = loaded['runs'][-1]
-        states.append({'state': f'{verdict.BUSIEST_SECOND} requests a second', 'before': loaded['before'], 'used': run['used'],
+        states.append({'state': f'{verdict.BUSIEST_SECOND:,} requests a second', 'before': loaded['before'], 'used': run['used'],
                        **run['engine']})
         self.keep({'part': 'engine', 'states': states,
                    'lostTimingRecords': (self.pipeline.heard('engine-1') or {}).get('lostRecords')})
@@ -254,10 +254,12 @@ class Measurement:
             pipeline.start('rfq-1')
 
             def ask():
-                prober['code'] = pipeline.start('prober', pipeline.java(
+                asking = pipeline.start('prober', pipeline.java(
                     'prober', '256m', 'org.starquake.rfqload.RfqLoadMain', 'scenario=calm', 'rate=100', 'seconds=15', 'warmup=0',
                     'connections=1', 'requests=aeron:udp?endpoint=localhost:40031',
-                    'answers=aeron:udp?control-mode=response|control=localhost:40041')).wait()
+                    'answers=aeron:udp?control-mode=response|control=localhost:40041'))
+                prober['code'] = asking.wait()
+                pipeline.forget('prober')
 
             def is_new(each):
                 return each['heard'] > moments['started'] and each['counters']['quotesReceived'] < last['counters']['quotesReceived']
@@ -280,7 +282,6 @@ class Measurement:
         give_up = time.time() + 45
         while 'code' not in prober and time.time() < give_up:
             time.sleep(0.2)
-        pipeline.forget('prober')
         run = loaded['runs'][-1]
         phase = run['phase']
         since = lambda name, start: round(moments[name] - moments[start], 1) if name in moments else None
