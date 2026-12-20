@@ -93,6 +93,7 @@ All were answered, and none with `BUSY`. It is slower when there is less to do, 
 - The number of sessions is not limited, as only our own gateways may connect. Each one takes 15 MB of shared memory once its buffers have been used.
 - A session whose answer stream Aeron refused is not tried again. Its client hears nothing and must connect anew.
 - If the newest engine dies without a word, an older one that is still there takes over only once Aeron has given up the image, after 10 s.
+- Thousands of requests at once on one session, each for ten matches, cause more answers than may wait. The rest are dropped and counted in `answersDropped`. See note 28 for figures.
 - Time that a request spends in the socket or the driver before it is read does not count as waiting.
 
 ## Check your understanding
