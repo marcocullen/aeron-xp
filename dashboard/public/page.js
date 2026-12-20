@@ -1,4 +1,5 @@
-// What the dashboard and the control panel have in common.
+// What all pages have in common.
+import { addressOf } from './ports.js';
 
 export const $ = (id) => document.getElementById(id);
 
@@ -12,22 +13,8 @@ export function el(tag, className = '', ...children) {
     return element;
 }
 
-// The pages come from several services, on the same host. If they are not on their usual ports, the address says where the
-// other one is: ?other=9081. A link to a page of the same service, `data-keep`, hands that on.
-const other = new URLSearchParams(location.search).get('other');
-for (const link of document.querySelectorAll('a[data-port]')) {
-    const url = new URL(link.dataset.path, location.href);
-    url.port = other ?? link.dataset.port;
-    if (other) {
-        url.search = `other=${location.port}`;
-    }
-    link.href = url.href;
-}
-
-for (const link of other ? document.querySelectorAll('a[data-keep]') : []) {
-    const url = new URL(link.href);
-    url.search = `other=${other}`;
-    link.href = url.href;
+for (const link of document.querySelectorAll('a[data-service]')) {
+    link.href = addressOf(link.dataset.service, link.dataset.path, document.documentElement.dataset.service, location);
 }
 
 $('theme').value = document.documentElement.dataset.theme;

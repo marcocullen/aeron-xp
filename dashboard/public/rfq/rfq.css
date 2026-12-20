@@ -1,0 +1,107 @@
+/* On top of ../style.css. What is asked on the left, what came back on the right. */
+main { grid-template-columns: 290px minmax(0, 1fr); align-items: start; }
+.results, .pictures { display: grid; gap: 12px; min-width: 0; }
+.pictures { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.sub { font-size: 12px; }
+
+/* --- The question */
+#form { position: sticky; top: 12px; display: grid; gap: 12px; }
+.field { display: grid; gap: 4px; align-content: start; min-width: 0; border: 0; padding: 0; margin: 0; }
+.field label, legend { font-size: 12px; color: var(--ink-2); padding: 0; }
+.field > input, .field > select {
+  font: inherit; width: 100%; margin: 0; padding: 6px 8px; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px;
+}
+.field > select[size] { padding: 2px; overflow-y: auto; }
+#client option { padding: 2px 6px; border-radius: 4px; }
+.field > .wrong { border-color: var(--critical); box-shadow: inset 0 -2px 0 var(--critical); }
+.problem { font-size: 12px; font-weight: 600; }
+.problem:empty { display: none; }
+.problem::before { content: '■ '; color: var(--critical); }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.sides { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 4px; }
+.sides input { position: absolute; opacity: 0; pointer-events: none; }
+.sides label { position: relative; }
+.sides span { display: block; text-align: center; padding: 6px 4px; border: 1px solid var(--axis); color: var(--ink); font-size: 13px; cursor: pointer; margin-left: -1px; }
+.sides label:first-child span { border-radius: 6px 0 0 6px; margin-left: 0; }
+.sides label:last-child span { border-radius: 0 6px 6px 0; }
+.sides span:hover { background: var(--wash); }
+.sides input:checked + span { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; font-weight: 600; }
+.sides input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; z-index: 1; position: relative; }
+#form .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#form .buttons button { padding: 7px 10px; }
+#keep[aria-pressed=true] { background: var(--wash); border-color: var(--accent); font-weight: 600; }
+
+/* --- The answer. It keeps its height, so that asking again moves nothing. */
+#answer { min-height: 184px; }
+#answer h2 { font-size: 17px; margin: 2px 0; }
+#answer-text { max-width: 75ch; }
+#matches { margin-top: 2px; }
+#matches th, #matches td { padding: 6px 14px; }
+#matches th:first-child { padding-left: 10px; }
+#matches thead th { font-weight: 400; color: var(--ink-2); font-size: 12px; }
+#matches tbody th { font-weight: 600; }
+#matches tbody tr { cursor: pointer; }
+#matches tbody tr:hover { background: var(--wash); }
+#matches tbody tr.picked { background: var(--wash); box-shadow: inset 3px 0 0 var(--accent); }
+#matches tbody tr.picked th { box-shadow: inset 3px 0 0 var(--accent); }
+#matches tbody th { background: none; }
+#matches button { border: 0; padding: 2px 0; background: none; font-weight: 600; }
+#matches .price { color: var(--ink-2); font-size: 13px; }
+#matches .price.asked { color: var(--ink); font-size: 14px; }
+#matches .price.asked b { font-size: 20px; font-weight: 650; }
+#matches .price b { font-weight: 400; }
+#matches thead th.asked { color: var(--ink); font-weight: 600; }
+#matches .age { text-align: left; min-width: 178px; }
+#matches thead th:last-child { text-align: left; }
+#matches tr.old .price.asked { opacity: 0.7; }
+#matches tr.stale .price { opacity: 0.45; text-decoration: line-through; text-decoration-thickness: 1px; }
+#matches tr.stale .age { font-weight: 600; }
+#answer-from { margin-top: 8px; }
+
+/* --- Where the time went */
+.whole { float: right; font-size: 17px; font-variant-numeric: tabular-nums; }
+#trip-words, #way-words { margin-top: 4px; }
+#client-note b { display: block; color: var(--ink); }
+.bar { display: flex; gap: 2px; height: 26px; margin: 10px 0 8px; }
+.bar i { display: block; min-width: 2px; border-radius: 2px; background: var(--accent); }
+.part-browser { background: var(--axis) !important; }
+.part-gateway { background: var(--p50) !important; }
+.part-aeron { background: var(--p99) !important; }
+.part-service { background: var(--p999) !important; }
+.part-wait {
+  background: repeating-linear-gradient(135deg, var(--axis) 0 2px, transparent 2px 6px) !important; border: 1px solid var(--axis);
+}
+.parts td, .parts th { padding: 3px 0 3px 10px; border: 0; white-space: normal; }
+.parts th { font-weight: 400; text-align: left; padding-left: 0; position: static; white-space: nowrap; }
+.parts th i { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 7px; vertical-align: -1px; background: var(--accent); }
+.parts td { white-space: nowrap; }
+.parts td.about { color: var(--ink-2); font-size: 12px; text-align: left; white-space: normal; width: 99%; }
+.parts .sum > * { border-top: 1px solid var(--grid); font-weight: 600; }
+.parts .sum td.about { font-weight: 400; }
+.scale { font-size: 11px; color: var(--ink-2); display: flex; justify-content: space-between; gap: 12px; }
+#way-bars { margin-top: 8px; }
+#way-bars .bar { margin: 3px 0 0; }
+#flight-scale { margin-top: 8px; }
+#way-parts { margin-top: 8px; }
+
+#history { height: 170px; margin-top: 6px; }
+#history-legend .page { background: var(--line); }
+#history-legend .aeron { background: var(--accent); }
+#history-legend b { color: var(--critical); margin-right: 3px; }
+
+@media (max-width: 1150px) {
+  .pictures { grid-template-columns: minmax(0, 1fr); }
+  }
+@media (max-width: 760px) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  #form { position: static; }
+  header .spacer { display: none; }
+  header h1 { flex: 1 0 100%; }
+  /* Both prices and the age are in sight without moving the table. */
+  #matches :is(th, td):is(:nth-child(4), :nth-child(5), :nth-child(6)) { display: none; }
+  #matches th, #matches td { padding: 6px 6px; }
+  #matches .age { min-width: 0; }
+  #matches .age .words { display: none; }
+  #matches .price.asked b { font-size: 18px; }
+  .parts td.about { display: none; }
+}

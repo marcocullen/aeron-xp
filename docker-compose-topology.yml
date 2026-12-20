@@ -6,8 +6,8 @@
 # The dashboard is at http://localhost:8082, the control panel at http://localhost:8081/control/. For latency numbers use
 # ./run.sh instead: on a Mac, this is a virtual machine.
 #
-# If a port is taken, set DASHBOARD_PORT or CONTROL_PORT. Then tell each page where the other one is, or its link goes to the
-# usual port: http://localhost:9082/?other=8081 and http://localhost:8081/control/?other=9082
+# If a port is taken, set DASHBOARD_PORT or CONTROL_PORT. Then tell the other page, or its link goes to the usual port. With the
+# dashboard on 9082: http://localhost:8081/control/?dashboard=9082
 
 name: aeron-topology
 

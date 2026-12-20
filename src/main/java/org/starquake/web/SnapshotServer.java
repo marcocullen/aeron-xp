@@ -8,6 +8,7 @@ import com.sun.net.httpserver.SimpleFileServer;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -43,6 +44,7 @@ public final class SnapshotServer implements AutoCloseable {
     /**
      * @param address   port 0 for any free one
      * @param staticDir need not exist, in which case only the data is served
+     * @param snapshots null for a service that has none, and then there is no {@code /snapshot} and no {@code /events}
      * @param home      where {@code /} leads, or {@code /} itself for the files' own index
      * @param access    who may read it
      * @param more      further handlers by path. They win over a file of the same name
@@ -53,8 +55,10 @@ public final class SnapshotServer implements AutoCloseable {
         this.access = access;
         server = HttpServer.create(address, 0);
         server.setExecutor(executor);
-        serve("/events", events(snapshots));
-        serve("/snapshot", this::snapshot);
+        if (snapshots != null) {
+            serve("/events", events(snapshots));
+            serve("/snapshot", this::snapshot);
+        }
         HttpHandler files = Files.isDirectory(staticDir)
                 ? SimpleFileServer.createFileHandler(staticDir.toAbsolutePath().normalize())
                 : exchange -> reply(exchange, 404, "text/plain", "No dashboard files in " + staticDir + "\n");
@@ -125,6 +129,21 @@ public final class SnapshotServer implements AutoCloseable {
                 // The browser has gone, or we are shutting down. Either way this stream is over.
             }
         };
+    }
+
+    /**
+     * One value of the query, or null if it is not there. The URI has been parsed by now, so what is in it can be
+     * decoded.
+     */
+    public static String parameter(HttpExchange exchange, String name) {
+        String query = exchange.getRequestURI().getRawQuery();
+        for (String each : query == null ? new String[0] : query.split("&")) {
+            String[] parts = each.split("=", 2);
+            if (parts.length == 2 && parts[0].equals(name)) {
+                return URLDecoder.decode(parts[1], StandardCharsets.UTF_8);
+            }
+        }
+        return null;
     }
 
     /** Answers and closes the exchange. */

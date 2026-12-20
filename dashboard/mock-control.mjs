@@ -8,7 +8,7 @@
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { MockClients } from './mock-clients.mjs';
-import { faultsPage, servePublic } from './mock-pages.mjs';
+import { faultsPage, ours, servePublic } from './mock-pages.mjs';
 import { FIELDS, check, showWithUnit, valueOf } from './public/control/fields.js';
 import { priceOf } from './public/control/price.js';
 
@@ -333,12 +333,6 @@ export class MockControl {
 }
 
 const problem = (text, pair = null, tier = null, field = null) => ({ pair, tier, field, text });
-
-function ours({ headers }) {
-    const host = headers.host ?? '';
-    return ['localhost', '127.0.0.1', '[::1]'].includes(host.replace(/:\d+$/, ''))
-        && (!headers.origin || headers.origin === `http://${host}`);
-}
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     const args = Object.fromEntries(process.argv.slice(2).map((arg) => arg.replace(/^--/, '').split('=')));

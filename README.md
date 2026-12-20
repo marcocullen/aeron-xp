@@ -30,6 +30,7 @@ It builds the jar, starts six processes and opens both pages if it can. Ctrl-C s
 | Dashboard: latency per stage, rates, drops | http://localhost:8082 |
 | Control panel: spread, skew and throttle per pair and tier | http://localhost:8081/control/ |
 | Client overlays: what the desk sets for one client. Used once the RFQ service runs | http://localhost:8081/control/clients/ |
+| Ask for a quote, and see how old it is and where the time went. Not in `run.sh` yet: `./gradlew rfqService` and `./gradlew rfqGateway` beside it | http://localhost:8083/rfq/ |
 
 | To | Run |
 |---|---|
@@ -98,7 +99,7 @@ out the way from the vendor to the feed handler. A proper benchmark, with pinned
 
 ## The code
 
-Java is in `src/main/java/org/starquake`, the message schemas in `src/main/resources/sbe`, and the two web pages in
+Java is in `src/main/java/org/starquake`, the message schemas in `src/main/resources/sbe`, and the web pages in
 `dashboard/public`.
 
 | Package | Role |
@@ -108,9 +109,10 @@ Java is in `src/main/java/org/starquake`, the message schemas in `src/main/resou
 | `engine` | Conflation, aggregation, tier pricing, throttle |
 | `config`, `control` | The desk's settings on their way to the engine, and the service behind the control panel |
 | `rfq` | Request for quote: last quotes, matching, and the service that answers. Not in `run.sh` yet |
+| `gateway` | HTTP for the page that asks for quotes, and an RFQ client behind it |
 | `observe` | Timings, histograms and the service behind the dashboard |
 | `client` | A stand-in client of every tier |
-| `codec`, `refdata`, `runtime`, `web` | Shared pieces |
+| `codec`, `refdata`, `runtime`, `web`, `json` | Shared pieces |
 | `archive`, `producer`, `consumer`, `recording` | The Aeron Archive demo this repository began as. Not part of the pipeline |
 
 ## Test it
