@@ -1,7 +1,7 @@
 # 31: Run it all
 
-> **In short:** on a shared desktop, one instance answers 10,000 requests a second from 5,000 clients, the busiest second we size for, with a p99 of 0.31 ms. The target was 1 ms. It also held 190,000 a second, 19 times as many. That is where our
-> simulator ends, not the instance. The engine pays a little for it: its rates are the same, but a price takes longer to make.
+> **In short:** on a shared desktop, one instance answers 10,000 requests a second from 5,000 clients, the busiest second we size for, with a p99 of 0.31 ms. The target was 1 ms. It also held 190,000 a second, 19 times as many. That is the most our
+> simulator asks for, so the instance may well carry more. The engine pays a little for it: its rates are the same, but a price takes longer to make.
 
 ## What changed
 
