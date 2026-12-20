@@ -36,6 +36,9 @@ flowchart LR
 - **Unknown must not look like right.** The checker finds a price of another tier by the time it was sent. It says "unknown" only if it never heard the quote or the record, or if two
   engines used the same number. The summary counts each of these and gives their share. More than 0.1% in a phase, or a run in which nothing could be checked, is not right: the pairs asked for
   least get 0.5% of the requests, so a fault in one whole pair cannot hide there. A price stored 2.5 s or sent 3 s before the request is wrong even if its quote is long forgotten.
+- **A test can block itself.** With service and client on one thread, the service may not wait for room: only the client, in its next turn, can make it. The real ones cannot: the
+  service drops an answer that does not fit, and counts it, and the client never waits. If it stops reading for 100 ms with 8,000 requests under way on one session, some of the
+  answers are dropped, and those requests are given up on after 250 ms.
 - **From when it should have gone.** A simulator that waits for answers before it asks again sends less when the service is slow, and so hides it. Here 1,000 requests were due
   in a stall of a second whether or not anyone answered, and each has waited since it was due.
 - **How far is a thread from its limit?** Processor time does not say. The Media Driver looks at 32 sockets again and again, and is at 98% long before it is at its limit. So `WatchedIdle`

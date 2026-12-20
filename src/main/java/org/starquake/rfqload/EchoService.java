@@ -48,14 +48,26 @@ final class EchoService implements Agent, AutoCloseable {
     private final RfqAnswer answer = new RfqAnswer();
     private final UnsafeBuffer buffer = new UnsafeBuffer(new byte[RfqAnswerCodec.MAX_ENCODED_LENGTH]);
 
+    private volatile Throwable failure;
+
     /** @param aeron of a Media Driver of its own. The caller closes it */
     EchoService(int instanceId, AeronRfqClient.Instance at, Aeron aeron) {
         this.aeron = aeron;
         this.instanceId = instanceId;
         answerChannel = at.answerChannel();
         requests = aeron.addSubscription(at.requestChannel(), RfqChannels.REQUEST_STREAM_ID, arrived::add, gone::add);
-        runner = new AgentRunner(RfqChannels.idleStrategy(), Throwable::printStackTrace, null, this);
+        runner = new AgentRunner(RfqChannels.idleStrategy(), this::onError, null, this);
         AgentRunner.startOnThread(runner);
+    }
+
+    private void onError(Throwable error) {
+        error.printStackTrace();
+        failure = error;
+    }
+
+    /** The latest error on its thread, or null if there was none. */
+    Throwable failure() {
+        return failure;
     }
 
     @Override
