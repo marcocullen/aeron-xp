@@ -2,6 +2,7 @@
 // can be tested.
 import { FIELD, FIELDS, check, parse, sameValues, stepped, valueOf, withValue } from './fields.js';
 import { priceOf } from './price.js';
+import { Staging } from './staging.js';
 
 /** Every cell is sent at least this often, unless its interval is longer. */
 const REFRESH_MILLIS = 1000;
@@ -13,7 +14,6 @@ const BELIEVE_MILLIS = 5000;
 export const SLOW_MILLIS = 3000;
 /** A pull sooner. */
 const LATE_PULL_MILLIS = 1000;
-const MAX_LOG = 20;
 
 export const isStale = (ageMillis, intervalMicros) =>
     ageMillis > Math.max(REFRESH_MILLIS, intervalMicros / 1000) + STALE_MARGIN_MILLIS;
@@ -46,8 +46,8 @@ class Cell {
     inFlight = 0;
     believeUntil = 0;
     /**
-     * A pull that no engine has confirmed, else null: its number, when the first of them was asked for, and its revision once the
-     * service took it.
+     * A pull that no engine has confirmed, else null: its number, when the first of them was asked for, the time of the newest
+     * message by then, and its revision once the service took it.
      */
     pulling = null;
 
@@ -112,26 +112,18 @@ class Cell {
     }
 }
 
-export class Desk {
+export class Desk extends Staging {
+    /** What the sender calls one of them. */
+    noun = 'cell';
     time = 0;
     bandVolumes = [];
     tiers = [];
     limits = null;
     /** `{ symbol, tickUnits, market, cells }`, with the cells in the order of the tiers. */
     pairs = [];
-    /** What was sent, newest first. */
-    log = [];
-    /** The staged edits are on their way, and cannot be changed until we know the answer. */
-    sending = false;
     #bySymbol = new Map();
-    /** Numbers what is sent, in the order in which the trader asked for it. Answers come in any order. */
-    #asked = 0;
     /** What the last pull from this page switched off, and nobody has switched on since. */
     #lastPulled = new Set();
-
-    constructor(now = Date.now) {
-        this.now = now;
-    }
 
     /** Returns false for a message already seen, which a reconnect can repeat. */
     ingest(message) {
@@ -214,7 +206,8 @@ export class Desk {
         if (!streamLive) {
             return { id: 'stale', level: 'critical', text: 'Stale' };
         }
-        if (this.isPending(cell)) {
+        // While a pull is open, what we have may be from before someone resumed the cell.
+        if (this.isPending(cell) || (!cell.config.enabled && cell.pulling !== null)) {
             return { id: 'pending', level: 'warning', text: cell.config.enabled ? 'Pending' : 'Pulling' };
         }
         if (this.isOld(cell)) {
@@ -318,12 +311,9 @@ export class Desk {
         return changed;
     }
 
-    stagedCells() {
-        return this.cells().filter((cell) => cell.staged);
-    }
-
-    conflicts() {
-        return this.cells().filter((cell) => cell.conflicted);
+    /** A line of the summary. */
+    drop({ cells, field }) {
+        cells.forEach((cell) => this.unstage(cell, field.id));
     }
 
     /** What stops this cell from being sent, as `{ field, text }`. */
@@ -356,28 +346,37 @@ export class Desk {
         return [...lines.values()];
     }
 
-    /** Why the staged edits cannot go now, in a word or two, or null. */
-    whyNotSend(streamLive = true) {
-        if (this.sending) {
-            return 'Sending';
-        }
-        if (!streamLive) {
-            return 'Not live';
-        }
-        if (this.conflicts().length > 0) {
-            return 'Conflict';
-        }
-        if (this.problems().length > 0) {
-            return 'Not valid';
-        }
-        return this.stagedCells().length === 0 ? 'Nothing staged' : null;
-    }
-
     // --- Sending
 
-    toPull(cells, streamLive = true) {
-        // If we cannot be sure that a cell is off, it is pulled again. That costs nothing.
-        return cells.filter((cell) => cell.config.enabled || this.isPending(cell) || cell.inFlight > 0 || !streamLive);
+    /** A change as the service wants it. */
+    toChange({ cell, config }) {
+        const { revision, ...values } = config;
+        return { pair: cell.pair.symbol, tier: cell.tier, basedOnRevision: revision, config: values };
+    }
+
+    switched(cell, enabled) {
+        return { ...cell.config, enabled };
+    }
+
+    isOff(cell) {
+        return !cell.config.enabled;
+    }
+
+    /** The cell that a problem or a conflict is about. */
+    find({ pair, tier }) {
+        return this.cell(pair, tier);
+    }
+
+    /** What a problem is about, in words. */
+    whatIs({ pair, tier, field }) {
+        return [pair, tier === null ? null : this.tierLabel(tier), field].filter(Boolean);
+    }
+
+    /** A message that was asked for. The stream may have brought a newer one. */
+    catchUp(message) {
+        if (message.time > this.time) {
+            this.ingest(message);
+        }
     }
 
     toResume(cells) {
@@ -395,15 +394,14 @@ export class Desk {
             && ((inFlight === 0 && pulling.revision === null) || this.now() - pulling.since > LATE_PULL_MILLIS));
     }
 
-    /** A line in the log, and the cells marked as on their way. */
     begin(kind, cells) {
-        const entry = { number: ++this.#asked, kind, cells, at: this.now(), state: 'sending', text: '', waiting: new Map() };
-        this.log = [entry, ...this.log].slice(0, MAX_LOG);
-        cells.forEach((cell) => { cell.inFlight++; });
+        const entry = this.open(kind, cells);
         if (kind === 'pull') {
             this.#lastPulled = new Set(cells.filter((cell) => cell.config.enabled || this.#lastPulled.has(cell)));
             cells.forEach((cell) => {
-                cell.pulling = { number: entry.number, since: cell.pulling?.since ?? this.now(), revision: null };
+                cell.pulling = {
+                    number: entry.number, since: cell.pulling?.since ?? this.now(), messageTime: this.time, revision: null,
+                };
             });
         }
         return entry;
@@ -443,9 +441,8 @@ export class Desk {
 
     /** Now each cell waits for an engine to confirm its revision. */
     #taken(entry, revisionOf) {
-        entry.state = 'pending';
+        this.taken(entry, revisionOf);
         for (const cell of entry.cells) {
-            entry.waiting.set(cell, revisionOf(cell));
             if (cell.pulling?.number === entry.number) {
                 cell.pulling.revision = revisionOf(cell);
             }
@@ -469,20 +466,11 @@ export class Desk {
 
     #settle() {
         for (const cell of this.cells().filter((each) => each.pulling !== null && each.inFlight === 0)) {
-            const off = !cell.config.enabled && !this.isPending(cell);
+            const off = !cell.config.enabled && !this.isPending(cell) && this.time !== cell.pulling.messageTime;
             if (off || (cell.pulling.revision !== null && cell.liveRevision >= cell.pulling.revision)) {
                 cell.pulling = null;
             }
         }
-        for (const entry of this.log.filter((each) => each.state === 'pending')) {
-            for (const [cell, revision] of entry.waiting) {
-                if (cell.liveRevision !== null && cell.liveRevision >= revision) {
-                    entry.waiting.delete(cell);
-                }
-            }
-            if (entry.waiting.size === 0) {
-                Object.assign(entry, { state: 'live', tookMillis: this.now() - entry.at });
-            }
-        }
+        this.settleLog((cell, revision) => cell.liveRevision !== null && cell.liveRevision >= revision);
     }
 }

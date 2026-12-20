@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Client overlays</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../../style.css">
+<link rel="stylesheet" href="../control.css">
+<link rel="stylesheet" href="clients.css">
+<script>
+  // Before the first paint, so that the page never flashes in the wrong theme.
+  document.documentElement.dataset.theme = localStorage.getItem('theme') ?? '';
+</script>
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <h1>Client overlays</h1>
+  <span id="status" class="status" role="status"></span>
+  <span class="spacer"></span>
+  <a href="../" data-keep>Price control</a>
+  <a href="#" data-port="8082" data-path="/">Dashboard</a>
+  <label>Theme
+    <select id="theme">
+      <option value="">System</option>
+      <option value="light">Light</option>
+      <option value="dark">Dark</option>
+    </select>
+  </label>
+</header>
+
+<!-- Always there and always one line, so that an alarm moves nothing. -->
+<div id="notice">
+  <p id="alarm" role="alert"></p>
+  <p id="keys">
+    <span><kbd>/</kbd> find</span>
+    <span><kbd>↑</kbd><kbd>↓</kbd> next client</span>
+    <span><kbd>Enter</kbd> edit, and back</span>
+    <span><kbd>P</kbd> pull</span>
+    <span><kbd>R</kbd> resume</span>
+    <span class="in-field">In a field: <kbd>↑</kbd><kbd>↓</kbd> step, <kbd>Shift</kbd> ten steps</span>
+    <span class="in-field"><kbd>Alt</kbd> <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> next field</span>
+    <span><kbd>Esc</kbd> cancel</span>
+    <span><kbd>Ctrl</kbd> or <kbd>⌘</kbd> <kbd>Enter</kbd> send</span>
+  </p>
+</div>
+
+<main>
+  <section class="card finder" aria-label="Clients">
+    <div class="title">
+      <input id="find" type="search" placeholder="Name or id" aria-label="Find clients by name or id" autocomplete="off" spellcheck="false">
+      <span id="found-count" class="sub" role="status"></span>
+    </div>
+    <div class="rows">
+      <table>
+        <thead><tr>
+          <th scope="col">Id</th><th scope="col">Client</th><th scope="col">Tier</th><th scope="col">State</th>
+          <th scope="col">Markup</th><th scope="col">Skew</th><th scope="col" title="Pairs with a setting of their own">Own</th><td></td>
+        </tr></thead>
+        <tbody id="found"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card ticket" aria-labelledby="client-name">
+    <div class="title">
+      <h2 id="client-name"></h2>
+      <span id="client-about" class="sub"></span>
+      <span class="state"><span id="client-mark" class="mark"></span><span id="client-state"></span></span>
+      <span class="spacer"></span>
+      <button type="button" id="pull-client" class="pull">Pull client</button>
+      <button type="button" id="resume-client">Resume client</button>
+    </div>
+    <div id="rate"><span class="sub">At most</span> <span class="sub after">requests a second, over all pairs</span></div>
+    <div class="rows"><table id="ticket"></table></div>
+    <div id="field-bar"><p id="field-note" role="status"></p></div>
+  </section>
+
+  <div class="side">
+    <section class="card" aria-labelledby="instances-title">
+      <div class="title"><h2 id="instances-title">RFQ instances</h2></div>
+      <ul id="instances"></ul>
+    </section>
+    <section class="card tray" aria-labelledby="tray-title">
+      <div class="title">
+        <h2 id="tray-title">Staged</h2>
+        <span id="why-not" class="sub"></span>
+        <span class="spacer"></span>
+        <button type="button" id="discard">Discard all</button>
+        <button type="button" id="send">Send</button>
+      </div>
+      <p id="sent" role="status"></p>
+      <ul id="staged"></ul>
+    </section>
+  </div>
+</main>
+
+<dialog id="ask" aria-labelledby="ask-title">
+  <h2 id="ask-title"></h2>
+  <ul id="ask-list"></ul>
+  <div class="buttons">
+    <button type="button" id="ask-no">Cancel</button>
+    <button type="button" id="ask-yes"></button>
+  </div>
+</dialog>
+</body>
+</html>

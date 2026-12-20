@@ -1,0 +1,107 @@
+/* On top of ../control.css. Three columns on a 1440 x 900 screen: who, what is set, and what is about to change. */
+:root { --row: clamp(21px, calc((100vh - 262px) / 29), 28px); }
+
+main { grid-template-columns: minmax(0, 1fr) minmax(0, 590px) minmax(0, 330px); }
+main > .card { height: calc(100vh - 92px); display: flex; flex-direction: column; }
+.rows { overflow: auto; min-height: 0; margin-top: 6px; }
+thead { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+thead td { border: 0; }
+.state { font-size: 12px; }
+td.state .mark, .title .state .mark { width: 1.1em; margin: 0; }
+
+.finder .title { flex-wrap: wrap; }
+#find {
+  font: inherit; flex: 1; min-width: 110px; padding: 5px 8px; color: var(--ink); background: var(--surface); border: 1px solid var(--axis);
+  border-radius: 6px;
+}
+#found-count { white-space: nowrap; }
+.finder th, .finder td { padding: 0 8px 0 0; height: 26px; }
+.finder thead th { font-size: 12px; font-weight: 400; color: var(--ink-2); text-align: right; }
+.finder th:nth-child(-n+4), .finder td:nth-child(-n+4) { text-align: left; }
+.finder thead th:first-child, .finder td.id { padding-left: 6px; }
+/* Wide enough for every state, or the columns would move with each change. */
+.finder thead th:nth-child(4) { min-width: 76px; }
+.finder td.id { color: var(--ink-2); }
+.finder tbody th { position: static; background: none; width: 99%; max-width: 0; }
+.finder tbody th button { width: 100%; white-space: nowrap; }
+.finder tbody tr { cursor: default; }
+.finder tr.selected { background: var(--wash); box-shadow: inset 3px 0 0 var(--accent); }
+.finder tr.selected th button { font-weight: 600; }
+.finder tr.staged td.state { box-shadow: inset 0 -2px 0 var(--line); }
+.finder tr.conflicted td.state { box-shadow: inset 0 -2px 0 var(--critical); }
+.finder tr.off :is(.number, .of) { opacity: 0.5; }
+.finder td:last-child { padding: 0; }
+
+.ticket .title { flex-wrap: wrap; row-gap: 4px; }
+#client-name { overflow: hidden; text-overflow: ellipsis; }
+.ticket .title .state { color: var(--ink); }
+#rate { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; }
+#rate .field { width: 64px; }
+.field { display: block; padding: 0 4px; }
+#rate .field { padding: 0; margin: 0; }
+.field input { height: calc(var(--row) - 3px); max-height: 22px; border-radius: 5px; }
+#ticket { margin: 0; }
+#ticket th, #ticket td { height: var(--row); padding: 0; }
+#ticket thead th { padding: 0 4px 3px; text-align: center; color: var(--ink-2); font-size: 11.5px; font-weight: 400; border-radius: 0;
+  white-space: nowrap; vertical-align: bottom; line-height: 1.2; }
+#ticket thead .unit { display: block; margin: 0; }
+#ticket thead th:first-child { text-align: left; padding-left: 0; width: 70px; }
+#ticket thead th:nth-last-child(2) { text-align: left; padding-left: 8px; width: 78px; }
+#ticket thead td { width: 158px; }
+#ticket tbody th { color: var(--ink); }
+#ticket tr.all > * { border-bottom: 1px solid var(--axis); font-weight: 600; }
+#ticket tr.follows th, #ticket tr.follows input:not(:focus) { color: var(--ink-2); }
+/* It can be typed in like the rest, and looks like what it is: borrowed. */
+#ticket tr.follows input:not(:focus):not(:hover) { background: none; border-color: transparent; }
+#ticket tr.own th { font-weight: 600; }
+#ticket tr.own th::after { content: ' ●'; color: var(--accent); font-size: 9px; vertical-align: 1px; }
+#ticket tr.changed-own th::after { color: var(--line); }
+#ticket td.state { text-align: left; padding-left: 6px; color: var(--ink-2); font-weight: 400; }
+#ticket .acts { text-align: right; white-space: nowrap; }
+#ticket .acts button { padding: 0 6px; font-size: 11px; height: calc(var(--row) - 4px); max-height: 21px; margin-left: 3px; line-height: 1; }
+#ticket .acts .pull { font-weight: 400; }
+/* It keeps its place, so that no other button moves under a finger. */
+#ticket .acts .unused { visibility: hidden; }
+#field-note { height: auto; min-height: 1.25em; }
+#field-bar { margin-top: auto; }
+
+/* The buttons get a line of their own. */
+.tray .title { flex-wrap: wrap; gap: 4px 8px; }
+.tray .title h2 { flex: 1 0 100%; }
+
+#instances { list-style: none; font-size: 12px; margin-top: 4px; }
+#instances li { padding: 2px 0 2px 1.2em; text-indent: -1.2em; }
+#instances .mark { text-indent: 0; }
+/* Two buttons of the width of the column. */
+#staged .conflict { flex-wrap: wrap; }
+.conflict .what { flex-basis: 80%; }
+.conflict .buttons { display: flex; padding-left: 1.2em; }
+#staged li .plain { white-space: normal; }
+
+@media (max-width: 1380px) {
+  :root { --row: 26px; }
+  main > .card { height: auto; }
+  .finder .rows { max-height: 290px; }
+  .tray { order: 1; }
+  .tray .title h2 { flex: none; }
+}
+@media (max-width: 620px) {
+  body { padding: 10px 8px 24px; }
+  .finder :is(th, td):is(:nth-child(5), :nth-child(6)) { display: none; }
+  .finder :is(th, td) { padding-right: 6px; }
+  .ticket .title .spacer { flex: 1 0 100%; }
+  .tray .title h2 { flex: 1 0 100%; }
+  /* The icon says it. The words stay for whoever has the page read out. */
+  #ticket td.state span:last-child, #ticket thead th:nth-last-child(2) { font-size: 0; }
+  #ticket thead th:nth-last-child(2) { width: 24px; }
+  #ticket td.state { padding-left: 4px; }
+  #ticket td.state .mark { font-size: 12px; }
+  #ticket thead th { white-space: normal; }
+  /* Pull is in sight, and the rest when the table is moved. The pair stays. */
+  #ticket { min-width: 412px; }
+  #ticket thead td { width: 148px; }
+  #ticket :is(thead, tbody) th:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+  #ticket thead th:first-child { width: 62px; }
+  #keys { display: none; }
+  #notice:not(.alarmed) { display: none; }
+}

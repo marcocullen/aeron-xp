@@ -45,6 +45,7 @@ services:
                "aeron:udp?control=10.77.2.40:40020|control-mode=dynamic",
                "aeron:udp?endpoint=10.77.2.40:40021",
                "aeron:udp?endpoint=10.77.3.40:40005|control=10.77.3.20:40004|control-mode=dynamic",
+               "aeron:udp?endpoint=10.77.2.40:40023",
                "10.77.4.40", "8081", "/dashboard", "/state" ]
     volumes:
       - ./dashboard/public:/dashboard:ro
