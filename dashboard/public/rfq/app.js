@@ -3,6 +3,7 @@ import { count, duration } from '../format.js';
 import { age, keyOf, placeOf, row } from './answer.js';
 import { Asker, elapsed, instant, postTo, summary } from './asker.js';
 import { RoundTripChart } from './chart.js';
+import { headline } from './headline.js';
 import { journeyOf, percent, roundTrip, roundTripInWords, shares } from './parts.js';
 import { ANYTHING, baseCurrencies, idIn, ofBase, ofPair, question, read } from './request.js';
 
@@ -72,6 +73,7 @@ async function search() {
         found = answer;
         drawClients();
         drawPairs();
+        redraw();
     }
     drawStatus();
     if (!document.hidden) {
@@ -145,18 +147,21 @@ function choose(id) {
     client = found.clients.find((each) => each.id === id) ?? client;
     history.replaceState(null, '', `#${client.id}`);
     drawClients();
+    redraw();
 }
 $('client').addEventListener('change', () => choose(Number($('client').value)));
 
 // --- Asking
 
+/** As from `read`. */
+const readForm = () => read({
+    client, side: $('form').elements.side.value,
+    about: $('about').value || ANYTHING, amount: $('amount').value, spread: $('spread').value, count: $('count').value,
+});
+
 /** The question as the form has it now, or null. What is wrong with it is shown next to the field. */
 function current() {
-    const form = {
-        client, side: $('form').elements.side.value,
-        about: $('about').value || ANYTHING, amount: $('amount').value, spread: $('spread').value, count: $('count').value,
-    };
-    const { request, problems: wrong } = read(form);
+    const { request, problems: wrong } = readForm();
     problems = wrong;
     drawProblems();
     return Object.keys(wrong).length > 0 ? null : { request, text: question(request, client.name) };
@@ -171,6 +176,8 @@ function drawProblems() {
     }
 }
 
+// The answer on the page may not be to what the form says now.
+$('form').addEventListener('input', redraw);
 $('form').addEventListener('submit', (event) => {
     event.preventDefault();
     const asking = current();
@@ -216,7 +223,8 @@ function draw() {
         } else if (shown.outcome.kind !== 'STRANGE') {
             reachable = true;
         }
-        if (Object.keys(shown.outcome.problems).length > 0) {
+        // Those of an earlier question are not about what is in the fields now.
+        if (Object.keys(shown.outcome.problems).length > 0 && !headlineNow().earlier) {
             problems = shown.outcome.problems;
             drawProblems();
         }
@@ -243,16 +251,15 @@ function drawStatus() {
     }
 }
 
+const headlineNow = () => headline(asker, readForm().request, asker.isLate());
+
 function drawAnswer() {
-    const { shown, waiting } = asker;
-    const late = asker.isLate();
-    const { level, title, text } = late ? { level: 'info', title: 'Waiting for an answer', text: '' }
-        : shown ? shown.outcome : { level: '', title: 'Nothing asked yet', text: 'Pick a client and what it wants, and press Ask.' };
-    write($('asked'), (late ? waiting : shown)?.question.text ?? '');
+    const { earlier, asked, level, title, text, answer } = headlineNow();
+    $('results').classList.toggle('earlier', earlier);
+    write($('asked'), asked);
     $('answer-mark').className = `mark ${level}`;
     write($('answer-title'), title);
     write($('answer-text'), text);
-    const answer = late ? null : shown?.outcome.answer;
     $('matches-box').hidden = !answer?.matches.length;
     write($('answer-from'), answer ? `From instance ${answer.instance}${answer.attempts > 1 ? ', asked second: the first one could not answer' : ''}.${
         answer.matches.length > 0 ? ' Indicative: nothing can be dealt on it.' : ''}` : '');

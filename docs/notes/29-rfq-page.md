@@ -34,7 +34,7 @@ flowchart LR
 | `RequestReader`, `QuoteAnswer` | What the page may send, and what it gets: names for ids, and no number that a browser would round |
 | `ClientNames` | Names and tiers, without what the desk has set |
 | `QuietIdleStrategy` | When to sleep |
-| `rfq/request.js`, `answer.js`, `parts.js`, `asker.js` | The page without its DOM |
+| `rfq/request.js`, `answer.js`, `headline.js`, `parts.js`, `asker.js` | The page without its DOM |
 | `ports.js` | Links between pages of three services |
 
 `StrictJson` and `JsonPost` moved from `control` to `json`, as two services use them now.
@@ -48,6 +48,7 @@ flowchart LR
 - **A price never looks younger than it is.** Where we do not know how long something took, such as the way back to the browser, the longest it can be is added.
   The browser's fine clock may stand still while the machine sleeps, so the wall clock counts too, and the larger one wins.
 - **A late answer.** Each question has a number, and an answer is shown unless a newer one already is. It always stands under its own question.
+  If that is not the one in the form, or not the newest one asked, the answer is dimmed and the heading says "Earlier question" (`headline.js`). Nobody may take a seller's price for a buyer's.
 - **Keep asking, when answers are slow.** The next question is out as soon as an answer is there, so the page is always waiting. The last answer stays meanwhile, and its age tells. Saying "waiting" in
   between would hide every answer, and a screen reader would never stop.
 - **Rows are kept, and only their text changes.** A click is a press and a release on the same element, and the focus belongs to an element too. Four times a second new rows would lose both.

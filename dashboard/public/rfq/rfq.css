@@ -57,6 +57,9 @@ main { grid-template-columns: 290px minmax(0, 1fr); align-items: start; }
 #matches tr.stale .price { opacity: 0.45; text-decoration: line-through; text-decoration-thickness: 1px; }
 #matches tr.stale .age { font-weight: 600; }
 #answer-from { margin-top: 8px; }
+/* The answer to another question than the one in the form. The heading says so, and it stays clear. */
+.earlier :is(#answer-text, #matches-box, #answer-from, #trip-whole, #trip-words, #trip-bar, #trip-parts, #way-whole, #way-words, #way-bars, #way-parts) { opacity: 0.5; }
+.earlier #matches tr .price { opacity: 1; }
 
 /* --- Where the time went */
 .whole { float: right; font-size: 17px; font-variant-numeric: tabular-nums; }

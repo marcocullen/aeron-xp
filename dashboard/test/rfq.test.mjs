@@ -7,6 +7,7 @@ import { age, ageText, keyOf, outcomeOf, placeOf, row } from '../public/rfq/answ
 import { Asker, elapsed, postTo, summary } from '../public/rfq/asker.js';
 import { points } from '../public/rfq/chart.js';
 import { journeyOf, roundTrip, roundTripInWords, shares } from '../public/rfq/parts.js';
+import { headline } from '../public/rfq/headline.js';
 import { amountText, baseCurrencies, idIn, parseAmount, parseSpread, question, read } from '../public/rfq/request.js';
 
 const sample = JSON.parse(readFileSync(new URL('../sample-rfq.json', import.meta.url)));
@@ -232,7 +233,7 @@ test('an answer that comes while a newer question is out is shown, over its own 
     assert.equal(asker.shown.question.request, 'old');
     assert.equal(asker.waiting.question.request, 'new');
     pass(400);
-    assert.ok(!asker.isLate(), 'it came after the newer question, so it stays until the next one');
+    assert.ok(asker.isLate(), 'the newer one has waited as long as before');
     asked[1].answer();
     await settle();
     assert.equal(asker.shown.question.request, 'new');
@@ -251,7 +252,7 @@ test('each question waits from when it was asked itself', async () => {
     pass(300);
     assert.ok(!asker.isLate());
     pass(1);
-    assert.ok(asker.isLate(), 'asked by hand, so the old answer makes room');
+    assert.ok(asker.isLate());
 });
 
 test('while it keeps asking, slow answers are all shown, and nothing comes between them', async () => {
@@ -268,7 +269,8 @@ test('while it keeps asking, slow answers are all shown, and nothing comes betwe
             assert.deepEqual(fire(), [0]);
             pass(1500);
             assert.equal(asker.waiting.question.request, 'x');
-            assert.ok(!asker.isLate());
+            assert.equal(headline(asker, 'x', asker.isLate()).title, asker.shown.outcome.title);
+            assert.ok(!headline(asker, 'x', asker.isLate()).earlier);
         }
     }
 });
@@ -388,4 +390,108 @@ test('a port that is none is the usual one', () => {
         const here = new URL(`http://127.0.0.1:8083/rfq/?control=${encodeURIComponent(wrong)}`);
         assert.equal(addressOf('control', '/control/', 'rfq', here), 'http://127.0.0.1:8081/control/', wrong);
     }
+});
+
+// --- Whose answer it is
+
+const FORM = { client: { id: 2, name: 'Gold client 2' }, about: 'base:EUR', side: 'SELL', amount: '10M', spread: '', count: '3' };
+const asking = (form) => {
+    const { request } = read({ ...FORM, ...form });
+    return { request, text: question(request, 'Gold client 2') };
+};
+const SELLS = 'Earlier question: Gold client 2 sells 10M EUR, against anything. ';
+
+test('an answer to anything else than what the form says is marked, until the new one is asked and answered', async () => {
+    const { asker, asked, settle } = start();
+    asker.ask(asking());
+    asked[0].answer();
+    await settle();
+    const head = (form) => headline(asker, read({ ...FORM, ...form }).request, asker.isLate());
+    const others = [{ client: { id: 3 } }, { client: null }, { about: 'pair:EURUSD' }, { about: 'base:GBP' }, { about: 'any' }, { side: 'BUY' },
+        { side: 'TWO_WAY' }, { amount: '11M' }, { amount: '' }, { spread: '2' }, { spread: 'x' }, { count: '4' }];
+    for (const other of others) {
+        const { earlier, title, asked: small, answer } = head(other);
+        assert.ok(earlier, JSON.stringify(other));
+        assert.equal(title, `${SELLS}Press Ask for the new one`);
+        assert.equal(small, asker.shown.outcome.title);
+        assert.equal(answer, sample.answer);
+    }
+    for (const same of [{}, { amount: '10,000,000' }, { spread: ' ' }]) {
+        assert.ok(!head(same).earlier, JSON.stringify(same));
+        assert.equal(head(same).title, asker.shown.outcome.title);
+    }
+    asker.ask(asking({ side: 'BUY' }));
+    assert.equal(head({ side: 'BUY' }).title, `${SELLS}Waiting for the new one`);
+    assert.ok(head({}).earlier, 'the newest one asked counts, also if the form was set back');
+    asked[1].answer();
+    await settle();
+    assert.ok(!head({ side: 'BUY' }).earlier);
+    assert.match(head({ side: 'BUY' }).asked, / buys /);
+});
+
+test('a seller is answered while the buyer is still out: it says whose answer it is, once, until the buyer has one', async () => {
+    const { asker, asked, settle, pass } = start();
+    const titles = [];
+    const look = () => {
+        const { title } = headline(asker, asking({ side: 'BUY' }).request, asker.isLate());
+        if (titles.at(-1) !== title) {
+            titles.push(title);
+        }
+    };
+    asker.ask(asking());
+    pass(400);
+    asker.ask(asking({ side: 'BUY' }));
+    pass(400);
+    look();
+    asked[0].answer();
+    await settle();
+    for (let i = 0; i < 20; i++) {
+        look();
+        pass(100);
+    }
+    asked[1].answer({ failed: 'timeout', status: undefined, body: undefined });
+    await settle();
+    look();
+    assert.deepEqual(titles, ['Waiting for an answer', `${SELLS}Waiting for the new one`, asker.shown.outcome.title]);
+});
+
+test('while it keeps asking, another question in the form is said once, also while answers to the earlier one come in', async () => {
+    const { asker, asked, settle, fire, pass } = start();
+    let form = {};
+    const titles = [];
+    const look = () => {
+        const { title } = headline(asker, asking(form).request, asker.isLate());
+        if (titles.at(-1) !== title) {
+            titles.push(title);
+        }
+    };
+    asker.keep(() => asking(form));
+    asker.changed = look;
+    for (let i = 0; i < 6; i++) {
+        pass(1500);
+        look();
+        if (i === 3) {
+            form = { side: 'BUY' };
+            look();
+        }
+        asked[i].answer();
+        await settle();
+        fire();
+    }
+    const answered = asker.shown.outcome.title;
+    assert.deepEqual(titles, ['Waiting for an answer', answered, `${SELLS}Waiting for the new one`, answered]);
+    assert.match(asker.shown.question.text, / buys /);
+});
+
+test('asking the same again by hand leaves the answer, and says so in the small line only', async () => {
+    const { asker, asked, settle, pass } = start();
+    asker.ask(asking());
+    asked[0].answer();
+    await settle();
+    asker.ask(asking());
+    const head = () => headline(asker, asking().request, asker.isLate());
+    const before = head();
+    assert.equal(before.asked, 'Gold client 2 sells 10M EUR, against anything');
+    pass(301);
+    assert.deepEqual(head(), { ...before, asked: `${before.asked}. Asked again, waiting` });
 });

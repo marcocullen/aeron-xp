@@ -131,13 +131,9 @@ export class Asker {
         }
     }
 
-    /**
-     * Whether to say that we are waiting instead of showing the last answer. Not while we keep asking: the last answer stays until the
-     * next one is there, and its age says how old it is. Nor once there is an answer that came after the question.
-     */
+    /** Whether the newest question has been out for so long that it is worth saying. */
     isLate() {
-        return this.waiting !== null && !(this.keeping && this.shown) && elapsed(this.waiting.asked, this.now()) > PATIENCE_MILLIS
-            && !(this.shown?.received.fine >= this.waiting.asked.fine);
+        return this.waiting !== null && elapsed(this.waiting.asked, this.now()) > PATIENCE_MILLIS;
     }
 
     #againIn(millis) {

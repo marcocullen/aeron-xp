@@ -258,6 +258,7 @@ dashboard's stylesheet, themes and links.
 - "Keep asking" repeats the request a few times a second and draws the round trips.
 - `POST /quotes` takes and returns JSON. Jackson is allowed here, as in the control service, and nowhere near the service's thread.
 - **A late answer to an older question never replaces a newer one.** If nothing newer is there yet it is shown, over its own question.
+- **An answer to another question than the one in the form, or the newest one asked, is marked:** dimmed, with "Earlier question: ..." in the heading. Asking the same again marks nothing.
 - While it keeps asking, the last answer stays until the next one is there, also if that takes long: its age says how old it is. In a hidden tab it does not ask.
 - An age counts from what the gateway said, plus the whole of the browser's part, as nobody knows how much of that was the way back. It counts on by two clocks, and the
   larger one wins, as one of them may stand still while the machine sleeps. So no price looks younger than it is. From 1 s on there is a newer one at the engine, and from 2.5 s on it is stale: the service would not use it either.
