@@ -48,8 +48,8 @@ Logs are in `build/run/`. Run one pipeline at a time: the UDP ports are fixed.
 
 ### In Docker
 
-One container per host, each with its own Media Driver, on separate vendor, internal and client networks. It shows the
-topology; use `run.sh` for latency.
+One container per host, each with its own Media Driver, on separate vendor, internal and client networks. It starts the
+same nine processes, with both RFQ instances and their page. It shows the topology; use `run.sh` for latency.
 
 ```bash
 ./gradlew shadowJar
@@ -92,6 +92,10 @@ The conditions, and the latency figures so far, are in [note 22](docs/notes/22-t
 On a Linux desktop with 8 cores (9800X3D), with `LOW_LATENCY=1` and no pinned threads, tick to quote was 5.0 µs at p50 and 13.8 µs at
 p99 with 1,000,000 ticks a second coming in. That is one window of 10 seconds, counts only prices the throttle did not hold, and leaves
 out the way from the vendor to the feed handler. A proper benchmark, with pinned threads, is still to come.
+
+**Asking for a quote:** on the same desktop in normal mode, with everything on one machine, one RFQ instance answered 10,000 requests a second with a
+round trip of 0.13 ms at p50 and 0.31 ms at p99. It held 190,000 a second for a minute, where the simulated clients' allowances end, so it supports at least
+95,000 clients. With an instance killed under load, every request was answered, the slowest after 0.25 s. See [note 31](docs/notes/31-run-it-all.md).
 
 ## Where to read on
 

@@ -36,6 +36,23 @@ Everything on the latency path is a plain method call on one thread. A backgroun
 everything else that must stay off it. The flow is followed step by step, with diagrams, in
 [notes/05](notes/05-single-threaded-engine.md).
 
+## Asking for a quote
+
+The stream per tier is also the input of the RFQ service, so a request costs the engine nothing:
+
+```
+ RFQ INSTANCE, one thread for prices and requests (RfqServiceAgent). Two or more run side by side
+   every tier's stream   → LastQuotes: the newest price of each pair, size and tier
+   the desk's clients    → ClientBook: tier, allowance and overlay of each client
+   a request             → known? within its allowance? → QuoteMatcher: filter, add the overlay, cheapest first → answer
+```
+
+- **Nothing is shared between instances.** Each hears all prices and all clients, so any of them can answer anyone, and a client library moves to the next one if an answer does not come within 250 ms.
+- **The price is the tier's, plus what the desk has set for that client.** The overlay is applied when the request comes, not stored for every client.
+- **Not sure means no price.** An instance says `NOT_READY` until it knows every client the control service knows, and leaves out a price that has gone silent.
+
+The contract, with all rules, is in [RFQ.md](RFQ.md).
+
 ## Why one thread
 
 Work is split by pair, across shards, not by stage, across threads. Splitting by stage needs a lock and a queue between

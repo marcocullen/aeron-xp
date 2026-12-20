@@ -174,7 +174,7 @@ The design, the contract and what done means for each feature are in [docs/RFQ.m
 | 28 | RFQ client with failover, and a simulation of 5,000 clients | done (GitHub #40) |
 | 29 | RFQ page, with the live age of a price and the round trip | done (GitHub #41) |
 | 30 | Client overlays: set by the desk, for one named client | done (GitHub #38) |
-| 31 | Run it all with two instances, and show how many clients it carries and the time from vendor to client | built, to be measured (GitHub #43) |
+| 31 | Run it all with two instances, and show how many clients it carries and the time from vendor to client | done (GitHub #43) |
 
 ## Backlog
 Before a second feed handler joins one subscription: tell feeds apart by the `feedId` in the message. Today they would replace each other's prices ([review C1](docs/reviews/2026-12-19-tier-1-review.md)).
