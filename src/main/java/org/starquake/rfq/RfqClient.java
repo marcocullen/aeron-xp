@@ -13,6 +13,9 @@ public interface RfqClient extends AutoCloseable {
     /** Hears exactly one of these for each ticket. */
     interface Listener {
         /**
+         * The last attempt counts. So a {@link RfqStatus#NOT_READY} is heard only if it came from the last instance that could
+         * be asked.
+         *
          * @param ticket         from {@link #ask}
          * @param answer         reused, so read it before returning
          * @param receivedNanos  when it was read, on the client's clock
@@ -22,8 +25,12 @@ public interface RfqClient extends AutoCloseable {
          */
         void onAnswer(long ticket, RfqAnswer answer, long receivedNanos, long roundTripNanos, int attempts);
 
-        /** Nobody has answered in time, and nobody will be asked again. An answer that still comes is dropped. */
-        void onNoAnswer(long ticket);
+        /**
+         * Nobody has answered in time, and nobody will be asked again. An answer that still comes is dropped.
+         *
+         * @param attempts 1 if there was no other instance to ask, else 2
+         */
+        void onNoAnswer(long ticket, int attempts);
     }
 
     /**
