@@ -175,12 +175,9 @@ function send() {
         'Send anyway', 'primary', sendNow);
 }
 
-async function pull(cells) {
-    if (desk.toPull(cells, isLive()).length === 0) {
-        say(`${nameCells(desk, cells)}: already off`);
-        return;
-    }
-    await run(sender.pull(cells, isLive()));
+/** Also what looks off: someone may have resumed it since the last message. */
+function pull(cells) {
+    run(sender.pull(cells));
 }
 
 /** One cell at once. More than one always asks, and then does what it asked about and nothing else. */

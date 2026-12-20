@@ -60,16 +60,16 @@ export class Sender {
         return off.length;
     }
 
-    async pull(cells, streamLive = true) {
-        const on = this.desk.toPull(cells, streamLive);
-        if (on.length === 0) {
+    /** All of them are sent, also those that look off: only the service knows, and what we have may be old. */
+    async pull(cells) {
+        if (cells.length === 0) {
             return;
         }
-        const entry = this.desk.begin('pull', on);
+        const entry = this.desk.begin('pull', cells);
         const giveUpAt = this.now() + KEEP_TRYING_MILLIS;
         while (true) {
             // Read again each time: someone may have changed them.
-            const changes = this.#switched(on, false);
+            const changes = this.#switched(cells, false);
             const answer = await this.#ask(changes, PULL_ANSWER_MILLIS);
             if (answer.status === 200) {
                 this.desk.accepted(entry, changes, answer.body.revision);
@@ -82,8 +82,10 @@ export class Sender {
             }
             entry.text = answer.status === 409 ? 'Changed meanwhile, trying again' : 'No answer, trying again';
             await this.sleep(RETRY_MILLIS);
-            // An answer that came too late may have been a yes.
-            if (await this.#catchUp(on) && on.every((cell) => this.desk.isOff(cell) && cell.inFlight === 1)) {
+            // An answer that came too late may have been a yes. What we read may be older than our request, so it only counts for
+            // cells that have changed since, and not if it lacks what we were in conflict with.
+            if (await this.#catchUp(cells) && !this.#lacks(answer.body.conflicts) && changes.every(({ cell, config }) =>
+                this.desk.isOff(cell) && cell.inFlight === 1 && cell.config.revision > config.revision)) {
                 this.desk.foundOff(entry);
                 return;
             }
@@ -133,14 +135,18 @@ export class Sender {
     }
 
     /** The stream brings what they changed within a quarter of a second. Ask, so as not to depend on it. */
-    async #seeConflicts(cells, conflicts = []) {
-        const unseen = () => conflicts.some((each) => this.desk.find(each)?.config.revision < each.revision);
-        for (let i = 0; i < 4 && unseen(); i++) {
+    async #seeConflicts(cells, conflicts) {
+        for (let i = 0; i < 4 && this.#lacks(conflicts); i++) {
             await this.#catchUp(cells);
-            if (unseen()) {
+            if (this.#lacks(conflicts)) {
                 await this.sleep(RETRY_MILLIS);
             }
         }
+    }
+
+    /** Whether the desk has not seen these changes yet. */
+    #lacks(conflicts = []) {
+        return conflicts.some((each) => this.desk.find(each)?.config.revision < each.revision);
     }
 
     /** Returns false if there was no message to be had. */

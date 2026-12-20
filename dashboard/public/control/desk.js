@@ -46,8 +46,8 @@ class Cell {
     inFlight = 0;
     believeUntil = 0;
     /**
-     * A pull that no engine has confirmed, else null: its number, when the first of them was asked for, and its revision once the
-     * service took it.
+     * A pull that no engine has confirmed, else null: its number, when the first of them was asked for, the time of the newest
+     * message by then, and its revision once the service took it.
      */
     pulling = null;
 
@@ -206,7 +206,8 @@ export class Desk extends Staging {
         if (!streamLive) {
             return { id: 'stale', level: 'critical', text: 'Stale' };
         }
-        if (this.isPending(cell)) {
+        // While a pull is open, what we have may be from before someone resumed the cell.
+        if (this.isPending(cell) || (!cell.config.enabled && cell.pulling !== null)) {
             return { id: 'pending', level: 'warning', text: cell.config.enabled ? 'Pending' : 'Pulling' };
         }
         if (this.isOld(cell)) {
@@ -378,11 +379,6 @@ export class Desk extends Staging {
         }
     }
 
-    toPull(cells, streamLive = true) {
-        // If we cannot be sure that a cell is off, it is pulled again. That costs nothing.
-        return cells.filter((cell) => cell.config.enabled || this.isPending(cell) || cell.inFlight > 0 || !streamLive);
-    }
-
     toResume(cells) {
         return cells.filter((cell) => !cell.config.enabled && cell.inFlight === 0);
     }
@@ -403,7 +399,9 @@ export class Desk extends Staging {
         if (kind === 'pull') {
             this.#lastPulled = new Set(cells.filter((cell) => cell.config.enabled || this.#lastPulled.has(cell)));
             cells.forEach((cell) => {
-                cell.pulling = { number: entry.number, since: cell.pulling?.since ?? this.now(), revision: null };
+                cell.pulling = {
+                    number: entry.number, since: cell.pulling?.since ?? this.now(), messageTime: this.time, revision: null,
+                };
             });
         }
         return entry;
@@ -468,7 +466,7 @@ export class Desk extends Staging {
 
     #settle() {
         for (const cell of this.cells().filter((each) => each.pulling !== null && each.inFlight === 0)) {
-            const off = !cell.config.enabled && !this.isPending(cell);
+            const off = !cell.config.enabled && !this.isPending(cell) && this.time !== cell.pulling.messageTime;
             if (off || (cell.pulling.revision !== null && cell.liveRevision >= cell.pulling.revision)) {
                 cell.pulling = null;
             }

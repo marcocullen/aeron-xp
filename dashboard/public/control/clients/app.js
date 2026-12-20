@@ -5,6 +5,7 @@ import { Sender, postTo } from '../sender.js';
 import { Tray } from '../tray.js';
 import { Book } from './book.js';
 import { List } from './list.js';
+import { Reader } from './reader.js';
 import { Ticket } from './ticket.js';
 import { unusual } from './unusual.js';
 import { clientWords, nameOf } from './words.js';
@@ -12,8 +13,6 @@ import { clientWords, nameOf } from './words.js';
 const CLIENTS = '../../clients';
 const NOTE_MILLIS = 4000;
 const TYPING_MILLIS = 150;
-/** As many as the service gives in one answer. */
-const MOST_IDS = 50;
 
 const book = new Book();
 let note = null;
@@ -27,77 +26,30 @@ async function load(query) {
     return response.json();
 }
 
-const byIds = (clients) => load({ ids: [...new Set(clients.map(({ id }) => id))].slice(0, MOST_IDS).join() });
-
-const sender = new Sender(book, postTo(`${CLIENTS}/changes`), (cells) => byIds(cells.map((cell) => cell.client ?? cell)));
+const sender = new Sender(book, postTo(`${CLIENTS}/changes`), (cells) => reader.byIds(cells.map((cell) => cell.client ?? cell)));
 
 // --- Finding clients
 
-/** Which answer belongs to what is in the search field now. */
-let searches = 0;
-let unreachable = false;
-let seenRevision = null;
-let refreshing = false;
+const reader = new Reader(book, load);
+
+/** The client in the address, as in /control/clients/#2. */
+const inAddress = () => Number(location.hash.slice(1));
 
 async function search() {
-    const number = ++searches;
-    try {
-        const found = await load({ find: $('find').value });
-        unreachable = false;
-        if (number === searches) {
-            book.ingest(found, true);
-            if (book.selected === null) {
-                await selectFirst();
-            }
-        }
-    } catch {
-        unreachable = true;
-    }
+    await reader.search($('find').value, inAddress());
     draw();
-}
-
-/** The client in the address, as in /control/clients/#2, or else the first. */
-async function selectFirst() {
-    const id = Number(location.hash.slice(1));
-    if (Number.isSafeInteger(id) && id > 0 && !book.client(id)) {
-        book.ingest(await byIds([{ id }]));
-    }
-    book.selected = book.client(id) ?? book.shown[0] ?? null;
-}
-
-/** Somebody has changed something, so all that we show or wait for is read again. At most once a second, and one at a time. */
-async function refresh(revision) {
-    if (refreshing || revision === seenRevision) {
-        return;
-    }
-    refreshing = true;
-    try {
-        await search();
-        const others = book.others();
-        for (let i = 0; i < others.length; i += MOST_IDS) {
-            book.ingest(await byIds(others.slice(i, i + MOST_IDS)));
-        }
-        if (!unreachable) {
-            seenRevision = revision;
-        }
-    } catch {
-        unreachable = true;
-    } finally {
-        refreshing = false;
-        draw();
-    }
 }
 
 const stream = new Stream(`${CLIENTS}/events`, (event) => {
     const isNew = book.hear(event);
     if (isNew) {
-        refresh(event.revision);
+        reader.refresh(event.revision, inAddress()).then(redraw);
         redraw();
     }
     return isNew;
 }, redraw);
 
-const isLive = () => stream.state === 'live' && !unreachable;
+const isLive = () => stream.state === 'live' && !reader.unreachable;
 
 let typing;
 $('find').addEventListener('input', () => {
@@ -250,12 +202,9 @@ function send() {
         'Send anyway', 'primary', sendNow);
 }
 
-async function pull(target) {
-    if (book.toPull([target], isLive()).length === 0) {
-        say(`${nameOf([target])}: already off`);
-        return;
-    }
-    await run(sender.pull([target], isLive()));
+/** Also when it looks off: someone may have resumed it since we read it. */
+function pull(target) {
+    run(sender.pull([target]));
 }
 
 /** At once, unless it would also switch on a pair that was switched off by itself. */
@@ -296,11 +245,7 @@ document.addEventListener('keydown', (event) => {
 
 // Another client in the address of the same page.
 window.addEventListener('hashchange', async () => {
-    try {
-        await selectFirst();
-    } catch {
-        unreachable = true;
-    }
+    await reader.select(inAddress());
     draw();
 });
 

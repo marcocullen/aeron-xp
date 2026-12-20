@@ -28,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.starquake.control.ClientRequests.withSkew;
 
 class ClientStoreTest {
@@ -253,6 +254,26 @@ class ClientStoreTest {
         List<String> repaired = audit();
         repaired.remove(whole.get(3).substring(0, 40));
         assertEquals(whole, repaired);
+    }
+
+    @Test
+    void aChangeThatCannotBeAuditedDoesNotHappen() throws IOException {
+        Path full = Path.of("/dev/full");
+        assumeTrue(Files.exists(full), "Only Linux has a file that is always full");
+        ClientStore store = open();
+        store.change(List.of(withSkew(store, 1, 3)));
+        Path audit = directory.resolve("clients-audit.jsonl");
+        Path kept = directory.resolve("kept");
+        Files.move(audit, kept);
+        Files.createSymbolicLink(audit, full);
+
+        assertThrows(IOException.class, () -> store.change(List.of(withSkew(store, 1, 4))));
+
+        Files.delete(audit);
+        Files.move(kept, audit);
+        assertEquals(3, store.client(1).general.skewTicks);
+        assertEquals(3, open().client(1).general.skewTicks);
+        assertEquals(1, audit().size());
     }
 
     @Test

@@ -229,14 +229,17 @@ final class ClientFiles {
              RandomAccessFile logFile = new RandomAccessFile(log.toFile(), "rw")) {
             long auditEnd = auditFile.length();
             try {
-                ConfigFiles.goToNewLine(auditFile);
-                auditFile.write(auditLines.toString().getBytes(StandardCharsets.UTF_8));
+                // The log first. After a crash between the two it can make the audit good, and not the other way round.
                 logFile.seek(logEnd);
                 ConfigFiles.write(logFile, logLines.toString());
+                ConfigFiles.goToNewLine(auditFile);
+                auditFile.write(auditLines.toString().getBytes(StandardCharsets.UTF_8));
                 logEnd = logFile.length();
             } catch (IOException e) {
-                auditFile.setLength(auditEnd);
+                // It will be refused, so it must not be there after a power cut either.
                 logFile.setLength(logEnd);
+                logFile.getFD().sync();
+                auditFile.setLength(auditEnd);
                 throw e;
             }
         }

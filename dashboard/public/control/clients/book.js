@@ -84,8 +84,8 @@ class Client {
 
 class Target {
     /**
-     * A pull that no instance has confirmed, else null: its number, when the first of them was asked for, and its revision once the
-     * service took it.
+     * A pull that no instance has confirmed, else null: its number, when the first of them was asked for, the revision we had by
+     * then, and its own revision once the service took it.
      */
     pulling = null;
 
@@ -158,8 +158,9 @@ export class Book extends Staging {
             client = new Client({ id, name, tier });
             this.#clients.set(id, client);
         }
-        // Answers come in any order.
-        const older = client.config && config.revision < client.config.revision && this.now() < client.believeUntil;
+        // Answers come in any order. A service that was set back is believed in the end.
+        const older = client.config && config.revision < client.config.revision
+            && (this.now() < client.believeUntil || this.live?.revision >= client.config.revision);
         if (!older) {
             client.config = config;
         }
@@ -236,6 +237,12 @@ export class Book extends Staging {
         return client.config.revision > this.inUse;
     }
 
+    /** While a pull is open, what we have may be from before someone resumed the client. */
+    #isPulling(client, scope) {
+        return client.targets().some((target) => target.pulling !== null
+            && (scope === GENERAL || [GENERAL, scope].includes(target.scope)));
+    }
+
     /** As `{ id, level, text }`, for the whole client or for one pair. Pending comes first: until then clients may have the old price. */
     stateOf(client, scope = GENERAL, streamLive = true) {
         const off = this.pairsOff(client);
@@ -243,7 +250,7 @@ export class Book extends Staging {
         if (!streamLive) {
             return { id: 'stale', level: 'critical', text: 'Not live' };
         }
-        if (this.isPending(client)) {
+        if (this.isPending(client) || (allOff && this.#isPulling(client, scope))) {
             return { id: 'pending', level: 'warning', text: allOff ? 'Pulling' : 'Pending' };
         }
         if (allOff) {
@@ -387,11 +394,6 @@ export class Book extends Staging {
         return switched(client.config, scope, enabled);
     }
 
-    toPull(targets, streamLive = true) {
-        // If we cannot be sure that it is off, it is pulled again. That costs nothing.
-        return targets.filter((target) => !this.isOff(target) || this.isPending(target.client) || target.inFlight > 0 || !streamLive);
-    }
-
     toResume(targets) {
         return targets.filter(({ client, scope }) => client.inFlight === 0
             && (scope === GENERAL ? !client.config.general.enabled || this.pairsOff(client).length > 0
@@ -420,7 +422,9 @@ export class Book extends Staging {
         const entry = this.open(kind, cells);
         for (const target of cells.filter((cell) => cell instanceof Target)) {
             if (kind === 'pull') {
-                target.pulling = { number: entry.number, since: target.pulling?.since ?? this.now(), revision: null };
+                target.pulling = {
+                    number: entry.number, since: target.pulling?.since ?? this.now(), seen: target.config.revision, revision: null,
+                };
             }
         }
         return entry;
@@ -481,7 +485,8 @@ export class Book extends Staging {
         const { inUse } = this;
         for (const client of this.cells()) {
             for (const target of client.targets().filter((each) => each.pulling !== null && each.inFlight === 0)) {
-                const off = this.isOff(target) && !this.isPending(client);
+                // What we had when it was asked for may be from before someone resumed it.
+                const off = this.isOff(target) && !this.isPending(client) && client.config.revision > target.pulling.seen;
                 if (off || (target.pulling.revision !== null && inUse >= target.pulling.revision)) {
                     target.pulling = null;
                 }

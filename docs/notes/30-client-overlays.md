@@ -34,7 +34,7 @@ flowchart LR
 | `ClientStore`, `ClientFiles` | Who may change what, and how it is saved |
 | `ClientSender`, `Pace` | What goes out when |
 | `RfqInstances` | What each instance has |
-| `clients/overlay.js`, `book.js`, `unusual.js`, `words.js` | The page without its DOM. `staging.js`, `sender.js`, `tray.js`, `fields.js` and `ask.js` are shared with the control panel |
+| `clients/overlay.js`, `book.js`, `reader.js`, `unusual.js`, `words.js` | The page without its DOM. `staging.js`, `sender.js`, `tray.js`, `fields.js` and `ask.js` are shared with the control panel |
 
 `ControlMain` has a new argument, `<instancesChannel>`, after the client channel.
 
@@ -48,6 +48,8 @@ flowchart LR
   everything, and a change is "live" though others have followed it.
 - **One thread, small steps.** The thread that sends the tier settings also does this. It sends at most 50 changes and 10 repeats in one turn.
 - **A pair's own setting replaces the general one completely.** So pulling only the general one would leave those pairs on. "Pull client" switches off both.
+- **What looks off is pulled too.** The page reads a client again at most once a second, so someone may have resumed it since. A pull always goes to the service, and tries again on the
+  newest revision after a conflict. It counts as off when the service has taken the pull, or shows the client off at a later revision than we sent. The control panel does the same.
 - **Pulls and edits are kept apart as on the panel.** A pull goes at once, retries and leaves staged edits alone. Resuming a client first names the pairs that were off for
   another reason.
 
@@ -79,6 +81,8 @@ The turns in which the client part had work, with 5,000 clients and 100 changes 
 ## Known gaps
 
 - Nobody reads stream 4002 until Feature 27. Until then the page says that no instance was heard, and everything is pending. Instances were tested as a stand-in over real Aeron.
+- An instance that the service has not heard since its own start is not shown, and there is no alarm for it: the service does not know how many there should be. A pull is
+  then confirmed by the others only.
 - An instance that was replaced for good, under another id, stays on the page as "not heard" until the control service restarts.
 - A pulled pair keeps a copy of the general setting from that moment. If the general one changes before it is resumed, the pair keeps the old values. The dot and "As all" show it.
 - After a restart of the service nothing is confirmed until the instances have taken over the new revisions, up to 6 seconds.

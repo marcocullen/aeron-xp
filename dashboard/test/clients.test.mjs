@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { Sender } from '../public/control/sender.js';
 import { Book } from '../public/control/clients/book.js';
+import { Reader } from '../public/control/clients/reader.js';
 import { FIELDS, GENERAL, RATE, applied, differences, problemsIn, switched, valueAt, withGeneral, withValueAt }
     from '../public/control/clients/overlay.js';
 import { unusual } from '../public/control/clients/unusual.js';
@@ -289,6 +290,52 @@ test('a pull whose answer was lost is found to be in place', async () => {
     assert.equal(all.book.log[0].state, 'live');
 });
 
+for (const scope of [GENERAL, 'EURUSD']) {
+    test(`a client that looks off is pulled too, and is off when the service says so: ${scope}`, async () => {
+        const all = start();
+        const { book, set, hear, read } = all;
+        // Bronze client 4 is off here. Someone has just resumed it, and we have not read that yet.
+        const bronze = book.client(4);
+        const was = bronze.config.revision;
+        assert.equal(book.stateOf(bronze, scope).text, 'Off');
+        const on = { general: { ...bronze.config.general, enabled: true } };
+        let meanwhile;
+        const { sender, asked } = service(all, () => {
+            meanwhile = book.stateOf(bronze, scope).text;
+            return { status: 409, body: { conflicts: [{ id: 4, revision: NEWEST + 5 }] } };
+        }, () => {
+            set(4, NEWEST + 5, on);
+            return { status: 409, body: { conflicts: [{ id: 4, revision: NEWEST + 5 }] } };
+        }, ok(NEWEST + 11));
+        await sender.pull([bronze.target(scope)]);
+        assert.equal(meanwhile, 'Pulling');
+        // The first read was from before they resumed it, and did not count as off.
+        assert.deepEqual(asked.map(([{ basedOnRevision }]) => basedOnRevision), [was, was, NEWEST + 5]);
+        const [{ client }] = asked.at(-1);
+        assert.equal((client.pairs[scope] ?? client.general).enabled, false);
+        assert.equal(book.stateOf(bronze, scope).text, 'Pulling');
+        set(4, NEWEST + 11, client);
+        read();
+        hear({ revision: NEWEST + 11 });
+        assert.equal(book.stateOf(bronze, scope).text, 'Off');
+    });
+}
+
+test('an old off does not end the alarm of a pull that failed', async () => {
+    const all = start();
+    const { book, set, hear, read } = all;
+    const bronze = book.client(4);
+    const { sender } = service(all, { status: 400, body: {} });
+    await sender.pull([bronze.target()]);
+    hear({ revision: NEWEST });
+    read();
+    assert.deepEqual(book.latePulls(), [bronze.target()]);
+    set(4, NEWEST + 5, {});
+    read();
+    hear({ revision: NEWEST + 5 });
+    assert.deepEqual(book.latePulls(), []);
+});
+
 test('a pull that failed or takes long is an alarm until an instance confirms that it is off', async () => {
     const all = start();
     const { book, clock, hear } = all;
@@ -333,6 +380,64 @@ test('an answer from before our change does not bring the old setting back', asy
     clock.millis += 6000;
     read();
     assert.equal(book.client(2).config.general.markupTicks, 3);
+});
+
+test('an answer that was overtaken by a newer one is ignored', () => {
+    const { book, server, set, read, hear } = start();
+    const old = copy(server);
+    set(2, NEWEST + 5, { maxRequestsPerSecond: 20 });
+    hear({ revision: NEWEST + 5 });
+    book.live.revision = NEWEST + 5;
+    read();
+    book.ingest(old);
+    assert.equal(book.client(2).config.maxRequestsPerSecond, 20);
+});
+
+// --- Reading
+
+/** A service whose answers can be held back or fail. */
+function reading({ book, server }) {
+    const asked = [];
+    const service = { down: false };
+    const reader = new Reader(book, async (query) => {
+        asked.push(query);
+        if (service.down) {
+            throw new Error('down');
+        }
+        const clients = server.clients.filter(({ id }) => !query.ids || query.ids.split(',').includes(String(id)));
+        return copy({ ...server, clients });
+    });
+    return { reader, asked, service };
+}
+
+test('a read that failed is made good by the next event, though nothing has changed', async () => {
+    const { reader, asked, service } = reading(start());
+    await reader.refresh(NEWEST);
+    for (const fail of [() => reader.search('gold'), () => reader.select(999)]) {
+        service.down = true;
+        await fail();
+        assert.equal(reader.unreachable, true);
+        await reader.refresh(NEWEST);
+        assert.equal(reader.unreachable, true);
+        service.down = false;
+        await reader.refresh(NEWEST);
+        assert.equal(reader.unreachable, false);
+        assert.deepEqual(asked.at(-1), { find: 'gold' }, 'what is in the search field now');
+    }
+    const before = asked.length;
+    await reader.refresh(NEWEST);
+    assert.equal(asked.length, before, 'nothing new, so nothing is read');
+    await reader.refresh(NEWEST + 1);
+    assert.equal(asked.length, before + 1);
+});
+
+test('the first client is the one in the address, or else the first found', async () => {
+    const all = start();
+    const { reader } = reading(all);
+    await reader.search('', 3);
+    assert.equal(all.book.selected.id, 3);
+    await reader.select(Number.NaN);
+    assert.equal(all.book.selected.id, 1);
 });
 
 // --- A second look
