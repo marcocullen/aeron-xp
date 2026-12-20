@@ -29,6 +29,9 @@ const ALSO = [
     ['clientsRefused', 'Client records refused'],
     ['clientsRingFull', 'Client records to be sent again'],
 ];
+/** Time in which a thread had something to do. Over 85% of the time it is near its limit, as in the simulator's report. */
+const THREADS = [['serviceWorkingNanos', 'Service thread at work'], ['driverWorkingNanos', 'Media Driver at work']];
+const NEAR_LIMIT = 0.85;
 const STAGES = [['rfq.answer', 'Answer'], ['rfq.hop', 'Engine to here'], ['rfq.shelf', 'On the shelf']];
 
 /** All instances by name, also those that have gone. */
@@ -48,6 +51,8 @@ function instance(model, process, summaryWindow) {
         requests: row(['requestsReceived', 'Requests']),
         // It cannot have any while nobody hears it, whatever it last said.
         sessions: live && 'sessionsOpened' in counters ? counters.sessionsOpened - counters.sessionsClosed : null,
+        threads: THREADS.filter(([label]) => label in counters)
+            .map(([label, name]) => ({ label, name, share: label in rates ? rates[label] / 1e9 : null })),
         answers: known(ANSWERS),
         losses: [...known(LOSSES), ...known(ALSO).filter((each) => each.total > 0),
             ...process.lostRecords > 0 ? [{ label: 'lostRecords', name: 'Timing records lost', now: null, total: process.lostRecords }] : []],
@@ -111,6 +116,11 @@ export function instanceProblems(model) {
         }
         if (rates.busyWaiting > 0) {
             add('warning', `${name} cannot keep up: requests wait over 100 ms and are answered BUSY.`);
+        }
+        for (const [label, what] of THREADS) {
+            if (rates[label] / 1e9 > NEAR_LIMIT) {
+                add('warning', `${name} is near its limit: ${what.toLowerCase()} ${Math.round(rates[label] / 1e7)}% of the time.`);
+            }
         }
         if (rates.quotesMissed > 0) {
             add('warning', `${name} misses quotes. It may answer with a price up to a second old, until the next repeat.`);

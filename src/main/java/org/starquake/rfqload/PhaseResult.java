@@ -72,7 +72,7 @@ final class PhaseResult {
     /** Share of one processor thread, from the start until the last answer. */
     double loadThreadBusy;
     double driverThreadBusy;
-    /** The share of the time that the Media Driver's thread had something to do, see {@link WatchedIdle}. */
+    /** The share of the time that the Media Driver's thread had something to do, see {@link org.starquake.runtime.WatchedIdle}. */
     double driverThreadWorking;
     double processBusy;
     double machineLoad;

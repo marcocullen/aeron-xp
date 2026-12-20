@@ -272,6 +272,7 @@ function nextRfq() {
             answersDropped: dropped, busyOverRate: 0, busyWaiting: busy, sessionsRefused: 0, enginesLost: 0,
             clientsReceived: 1000, clientsRefused: 0, clientsRingFull: 0,
         }, 1 + earlier);
+        instance.count({ serviceWorkingNanos: isBusy ? 930e6 : 20e6 + requests * 4000, driverWorkingNanos: 60e6 + requests * 8000 }, 1 + earlier);
         Object.assign(instance.counters, { ready: ready ? 1 : 0, sessionsOpened: 32, sessionsClosed: 0 });
         const samples = { 'rfq.hop': 9800, 'rfq.shelf': answers.answeredQuoted, 'rfq.answer': requests };
         instance.stages.forEach((stage) => stage.second(samples[stage.key], { earlier, slower: isBusy && stage.key === 'rfq.answer' ? 40 : 1 }));

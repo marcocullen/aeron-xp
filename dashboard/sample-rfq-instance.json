@@ -8,6 +8,8 @@
    "silentMillis": 120,
    "lostRecords": 0,
    "counters": {
+    "driverWorkingNanos": 2400000000,
+    "serviceWorkingNanos": 1800000000,
     "ready": 1,
     "quotesReceived": 590000,
     "quotesMalformed": 0,

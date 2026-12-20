@@ -9,7 +9,7 @@ const read = (name) => JSON.parse(readFileSync(new URL(`../${name}`, import.meta
 const pipeline = read('sample-snapshot.json');
 const rfq = read('sample-rfq-instance.json');
 /** What an instance counts in a second, in the tests below. */
-const SECOND = { requestsReceived: 10_000, answeredQuoted: 9000, answeredNoMatch: 1000, quotesReceived: 9800, quotesKept: 9800 };
+const SECOND = { requestsReceived: 10_000, answeredQuoted: 9000, answeredNoMatch: 1000, quotesReceived: 9800, quotesKept: 9800, serviceWorkingNanos: 50e6 };
 
 /**
  * A message so many seconds later, with these instances in it, each as `{ up, ...counters }`: how many seconds it has run,
@@ -76,6 +76,14 @@ test('the stage times are those of the window asked for, each with its instance'
     assert.equal(two.stages[0].summary.p99, 5);
     assert.equal(two.stages[2].summary, null, 'no samples, no times');
     assert.equal(instances(model, 'lastTenSeconds')[1].stages[0].summary.count, rfq.stages[2].lastTenSeconds.count);
+});
+
+test('how long its threads had work, and a warning near their limit', () => {
+    const model = modelOf({ 'rfq-1': {} }, { 'rfq-1': { driverWorkingNanos: 860e6 } });
+    const threads = named(instances(model, 'lastSecond')[0].threads);
+    assert.equal(threads.serviceWorkingNanos.share, 0.05);
+    assert.equal(threads.driverWorkingNanos.share, 0.86);
+    assert.match(texts(instanceProblems(model)), /^rfq-1 is near its limit: media driver at work 86% of the time.$/);
 });
 
 test('two instances come in order, and their requests add up', () => {

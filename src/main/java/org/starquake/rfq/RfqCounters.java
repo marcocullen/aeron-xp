@@ -11,6 +11,14 @@ import java.util.stream.Collectors;
  * None ever goes down, because the dashboard takes that for a restart.
  */
 public final class RfqCounters {
+    /**
+     * How long the Media Driver's thread had something to do. Only that thread writes it, so it is made where the driver is
+     * started.
+     */
+    public static final String DRIVER_WORKING_NANOS = "driverWorkingNanos";
+
+    /** How long our own thread had something to do. Its share of the time says how close it is to its limit. */
+    public final AtomicCounter serviceWorkingNanos;
     /** 1 once every client has been heard of, and then for good. Until then every answer is {@code NOT_READY}. */
     public final AtomicCounter ready;
 
@@ -52,6 +60,7 @@ public final class RfqCounters {
     public final AtomicCounter sessionsRefused;
 
     public RfqCounters(CountersManager counters) {
+        serviceWorkingNanos = counters.newCounter("serviceWorkingNanos");
         ready = counters.newCounter("ready");
         quotesReceived = counters.newCounter("quotesReceived");
         quotesMalformed = counters.newCounter("quotesMalformed");

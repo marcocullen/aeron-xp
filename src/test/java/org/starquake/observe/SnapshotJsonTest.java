@@ -44,6 +44,7 @@ class SnapshotJsonTest {
     void hasExactlyTheShapeOfTheSampleOfAnRfqInstance() throws IOException {
         CountersManager counters = new CountersManager(new UnsafeBuffer(ByteBuffer.allocateDirect(64 * 1024)),
                 new UnsafeBuffer(ByteBuffer.allocateDirect(16 * 1024)));
+        counters.newCounter(RfqCounters.DRIVER_WORKING_NANOS);
         new RfqCounters(counters);
         new ClientCounters(counters);
         List<String> labels = new ArrayList<>();

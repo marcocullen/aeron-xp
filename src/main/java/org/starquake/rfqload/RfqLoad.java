@@ -9,10 +9,12 @@ import org.agrona.BufferUtil;
 import org.agrona.CloseHelper;
 import org.agrona.concurrent.SystemNanoClock;
 import org.agrona.concurrent.UnsafeBuffer;
+import org.agrona.concurrent.status.AtomicCounter;
 import org.agrona.concurrent.status.CountersManager;
 import org.starquake.rfq.AeronRfqClient;
 import org.starquake.rfq.RfqChannels;
 import org.starquake.rfq.RfqClientCounters;
+import org.starquake.runtime.WatchedIdle;
 
 import java.io.IOException;
 import java.net.DatagramSocket;
@@ -51,10 +53,11 @@ final class RfqLoad implements AutoCloseable {
     private static final String ANSWER_TERM_LENGTH = "1m";
 
     private final LoadOptions options;
-    private final RfqClientCounters counters = new RfqClientCounters(new CountersManager(
+    private final CountersManager countersManager = new CountersManager(
             new UnsafeBuffer(BufferUtil.allocateDirectAligned(16 * 1024, 64)),
-            new UnsafeBuffer(BufferUtil.allocateDirectAligned(4 * 1024, 64))));
-    private final WatchedIdle driverIdle = new WatchedIdle();
+            new UnsafeBuffer(BufferUtil.allocateDirectAligned(4 * 1024, 64)));
+    private final RfqClientCounters counters = new RfqClientCounters(countersManager);
+    private final AtomicCounter driverWorking = countersManager.newCounter("driverWorkingNanos");
     /** What has to be closed, the last one first. */
     private final Deque<AutoCloseable> opened = new ArrayDeque<>();
     private volatile boolean stopped;
@@ -91,7 +94,7 @@ final class RfqLoad implements AutoCloseable {
         }
         instanceCount = instances.size();
         Aeron aeron = aeron(RfqChannels.driverContext()
-                .sharedIdleStrategy(driverIdle)
+                .sharedIdleStrategy(new WatchedIdle(RfqChannels.idleStrategy(), driverWorking))
                 .sharedThreadFactory(toRun -> driverThread = new Thread(toRun, "rfq-load-driver")));
         checker = options.clientsFrom() == null ? null
                 : new AnswerChecker(aeron, options.quotesFrom(), options.clientsFrom(), options.checkOneIn());
@@ -161,7 +164,7 @@ final class RfqLoad implements AutoCloseable {
     private void runAll(List<PhaseRun> runs, AtomicReference<Throwable> failure) {
         try {
             awaitConnections();
-            ThreadTimes times = new ThreadTimes(Thread.currentThread(), driverThread, driverIdle);
+            ThreadTimes times = new ThreadTimes(Thread.currentThread(), driverThread, driverWorking);
             for (PhaseRun run : runs) {
                 long quietUntil = System.nanoTime() + run.result.phase.pauseNanos();
                 while (System.nanoTime() - quietUntil < 0 && !stopped) {
