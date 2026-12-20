@@ -79,6 +79,8 @@ class ControlServiceTest {
         driver = MediaDriver.launch(new MediaDriver.Context()
                 .aeronDirectoryName(CommonContext.generateRandomDirName())
                 .threadingMode(ThreadingMode.SHARED)
+                // The default takes 192 MB of shared memory for each stream.
+                .ipcTermBufferLength(1024 * 1024)
                 .dirDeleteOnShutdown(true));
         aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(driver.aeronDirectoryName()));
         startService(IPC, IPC);
@@ -270,15 +272,14 @@ class ControlServiceTest {
             state.digest = digest.value();
             UnsafeBuffer buffer = new UnsafeBuffer(new byte[ClientListStateCodec.ENCODED_LENGTH]);
             new ClientListStateCodec().encode(state, buffer, 0);
-            while (reports.offer(buffer) < 0) {
-                Thread.onSpinWait();
-            }
             HttpResponse<Stream<String>> events = client.send(HttpRequest.newBuilder(uri("/clients/events")).build(),
                     BodyHandlers.ofLines());
             assertEquals("text/event-stream", events.headers().firstValue("Content-Type").orElseThrow());
             try (Stream<String> lines = events.body()) {
-                String event = lines.filter(line -> line.contains("\"instance\":7")).findFirst().orElseThrow();
-                assertTrue(event.startsWith("data: {") && event.contains("\"live\":true"), event);
+                // It reports as long as it runs, or on a slow machine it would have gone silent by now.
+                String event = lines.peek(line -> reports.offer(buffer)).filter(line -> line.contains("\"live\":true"))
+                        .findFirst().orElseThrow();
+                assertTrue(event.startsWith("data: {") && event.contains("\"instance\":7"), event);
                 assertTrue(event.contains("\"revision\":" + revision), event);
             }
         }

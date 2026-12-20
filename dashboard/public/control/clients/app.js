@@ -294,6 +294,16 @@ document.addEventListener('keydown', (event) => {
     }
 });
 
+// Another client in the address of the same page.
+window.addEventListener('hashchange', async () => {
+    try {
+        await selectFirst();
+    } catch {
+        unreachable = true;
+    }
+    draw();
+});
+
 window.addEventListener('beforeunload', (event) => {
     const unfinished = book.cells().some((client) => client.staged || client.typed.size > 0 || client.inFlight > 0);
     if (unfinished || book.latePulls().length > 0) {

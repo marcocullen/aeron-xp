@@ -29,6 +29,7 @@ It builds the jar, starts six processes and opens both pages if it can. Ctrl-C s
 |---|---|
 | Dashboard: latency per stage, rates, drops | http://localhost:8082 |
 | Control panel: spread, skew and throttle per pair and tier | http://localhost:8081/control/ |
+| Client overlays: what the desk sets for one client. Used once the RFQ service runs | http://localhost:8081/control/clients/ |
 
 | To | Run |
 |---|---|
