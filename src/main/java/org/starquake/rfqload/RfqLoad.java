@@ -14,10 +14,9 @@ import org.agrona.concurrent.status.CountersManager;
 import org.starquake.rfq.AeronRfqClient;
 import org.starquake.rfq.RfqChannels;
 import org.starquake.rfq.RfqClientCounters;
+import org.starquake.runtime.FreePorts;
 import org.starquake.runtime.WatchedIdle;
 
-import java.io.IOException;
-import java.net.DatagramSocket;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -25,11 +24,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.SplittableRandom;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
+import java.util.function.IntSupplier;
 
 /**
  * The simulator's threads and what they share: one that sends, reads and measures, and one for the Media Driver.
@@ -53,11 +52,13 @@ final class RfqLoad implements AutoCloseable {
     private static final String ANSWER_TERM_LENGTH = "1m";
 
     private final LoadOptions options;
+    private final IntSupplier ports;
     private final CountersManager countersManager = new CountersManager(
             new UnsafeBuffer(BufferUtil.allocateDirectAligned(16 * 1024, 64)),
             new UnsafeBuffer(BufferUtil.allocateDirectAligned(4 * 1024, 64)));
     private final RfqClientCounters counters = new RfqClientCounters(countersManager);
     private final AtomicCounter driverWorking = countersManager.newCounter("driverWorkingNanos");
+    private final List<EchoService> echoes = new ArrayList<>();
     /** What has to be closed, the last one first. */
     private final Deque<AutoCloseable> opened = new ArrayDeque<>();
     private volatile boolean stopped;
@@ -70,7 +71,13 @@ final class RfqLoad implements AutoCloseable {
 
     /** Opens nothing yet. */
     RfqLoad(LoadOptions options) {
+        this(options, FreePorts::udp);
+    }
+
+    /** @param ports for each echo, the one for requests and the one for answers */
+    RfqLoad(LoadOptions options, IntSupplier ports) {
         this.options = options;
+        this.ports = ports;
     }
 
     /**
@@ -85,10 +92,12 @@ final class RfqLoad implements AutoCloseable {
         if (options.echoes() > 0) {
             instances = new ArrayList<>();
             for (int i = 1; i <= options.echoes(); i++) {
-                AeronRfqClient.Instance at = new AeronRfqClient.Instance("aeron:udp?endpoint=localhost:" + freePort(),
-                        "aeron:udp?control-mode=response|control=localhost:" + freePort() + "|term-length="
+                AeronRfqClient.Instance at = new AeronRfqClient.Instance("aeron:udp?endpoint=localhost:" + ports.getAsInt(),
+                        "aeron:udp?control-mode=response|control=localhost:" + ports.getAsInt() + "|term-length="
                                 + ANSWER_TERM_LENGTH);
-                opened.push(new EchoService(i, at, aeron(RfqChannels.driverContext())));
+                EchoService echo = new EchoService(i, at, aeron(RfqChannels.driverContext()));
+                opened.push(echo);
+                echoes.add(echo);
                 instances.add(at);
             }
         }
@@ -210,6 +219,12 @@ final class RfqLoad implements AutoCloseable {
     private void awaitConnections() {
         long giveUpAt = System.nanoTime() + CONNECT_NANOS;
         while (!stopped && (!agent.isConnected(instanceCount) || checker != null && !checker.isReady())) {
+            for (EchoService echo : echoes) {
+                // It may be that it cannot open the stream for its answers. Then we would never be connected.
+                if (echo.failure() != null) {
+                    throw new IllegalStateException("the echo failed: " + echo.failure().getMessage(), echo.failure());
+                }
+            }
             if (System.nanoTime() - giveUpAt > 0) {
                 throw new IllegalStateException(agent.isConnected(instanceCount)
                         ? "have not heard all clients and all tiers' streams" : "not connected to every RFQ instance");
@@ -226,19 +241,6 @@ final class RfqLoad implements AutoCloseable {
                 counters.unanswered.get(), counters.secondAttempts.get(), recent.getTotalCount(),
                 none ? 0 : recent.getValueAtPercentile(50) / 1_000, none ? 0 : recent.getValueAtPercentile(99) / 1_000,
                 none ? 0 : recent.getMaxValue() / 1_000);
-    }
-
-    /** Below those that the system gives out by itself, as the echo opens one only when the first connection comes. */
-    private static int freePort() {
-        for (int attempt = 0; attempt < 100; attempt++) {
-            int port = ThreadLocalRandom.current().nextInt(15_000, 32_000);
-            try (DatagramSocket socket = new DatagramSocket(port)) {
-                return socket.getLocalPort();
-            } catch (IOException e) {
-                // Taken. Try another.
-            }
-        }
-        throw new IllegalStateException("no free port");
     }
 
     /** Any thread may call it, more than once. Nothing is closed under the load thread: it stops first. */

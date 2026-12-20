@@ -3,6 +3,7 @@ package org.starquake.rfq;
 import io.aeron.Aeron;
 import io.aeron.ExclusivePublication;
 import io.aeron.Image;
+import io.aeron.Publication;
 import io.aeron.Subscription;
 import io.aeron.driver.MediaDriver;
 import org.agrona.concurrent.UnsafeBuffer;
@@ -11,6 +12,8 @@ import org.starquake.codec.DecodeResult;
 import org.starquake.refdata.CurrencyCode;
 import org.starquake.refdata.PairRegistry;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Queue;
@@ -30,20 +33,34 @@ public final class FakeRfqService implements AutoCloseable {
     /** Where a request came from. */
     public final class Session {
         private final ExclusivePublication answers;
+        /** Encoded, in order. They wait for room, or for the connection. */
+        private final Deque<UnsafeBuffer> waiting = new ArrayDeque<>();
 
         private Session(ExclusivePublication answers) {
             this.answers = answers;
         }
 
+        /**
+         * Never waits for room: the client that has to make it often has its turns on this same thread, so that would be
+         * for ever. What does not fit goes out in a later {@link #serve}.
+         */
         public void send(RfqAnswer answer) {
-            UnsafeBuffer buffer = new UnsafeBuffer(new byte[RfqAnswerCodec.MAX_ENCODED_LENGTH]);
-            int length = new RfqAnswerCodec().encode(answer, buffer, 0);
-            while (answers.offer(buffer, 0, length) < 0) {
-                if (Thread.interrupted()) {
-                    throw new AssertionError("nobody reads the answers");
-                }
-                Thread.onSpinWait();
+            UnsafeBuffer buffer = new UnsafeBuffer(new byte[RfqAnswerCodec.encodedLength(answer.matchCount)]);
+            new RfqAnswerCodec().encode(answer, buffer, 0);
+            waiting.add(buffer);
+            sendWaiting();
+        }
+
+        private void sendWaiting() {
+            while (!waiting.isEmpty() && offer(waiting.getFirst())) {
+                waiting.removeFirst();
             }
+        }
+
+        private boolean offer(UnsafeBuffer answer) {
+            long result = answers.offer(answer, 0, answer.capacity());
+            // Aeron may only have been moving to its next buffer.
+            return result > 0 || result == Publication.ADMIN_ACTION && answers.offer(answer, 0, answer.capacity()) > 0;
         }
     }
 
@@ -69,8 +86,9 @@ public final class FakeRfqService implements AutoCloseable {
         requests = aeron.addSubscription(at.requestChannel(), RfqChannels.REQUEST_STREAM_ID, arrived::add, image -> { });
     }
 
-    /** Meets new sessions and handles what has arrived. */
+    /** Meets new sessions, sends what had to wait, and handles what has arrived. */
     public void serve() {
+        sessions.values().forEach(Session::sendWaiting);
         for (Image image = arrived.poll(); image != null; image = arrived.poll()) {
             sessions.put(image.sessionId(), new Session(aeron.addExclusivePublication(
                     RfqChannels.answersTo(at.answerChannel(), image.correlationId()), RfqChannels.ANSWER_STREAM_ID)));

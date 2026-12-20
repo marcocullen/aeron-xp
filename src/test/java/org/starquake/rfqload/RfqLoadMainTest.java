@@ -5,7 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.starquake.FreePort;
 
+import java.net.DatagramSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -19,7 +21,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-@Timeout(30)
+/** Longer than the 30 s after which a run that gets no connection ends by itself and says what is missing. */
+@Timeout(60)
 class RfqLoadMainTest {
     @Test
     void aBurstAgainstItselfGivesOneObjectForEachPhase(@TempDir Path dir) throws Exception {
@@ -39,6 +42,19 @@ class RfqLoadMainTest {
         assertTrue(burst.get("busy").get("loadThread").asDouble() > 0);
         assertTrue(burst.get("busy").get("driverThreadWorking").asDouble() > 0);
         assertTrue(burst.get("vendorToClient").get("Platinum").get("oneAnswer").get("flightNanos").asLong() > 0);
+    }
+
+    /** Its requests would arrive and its answers never, so without a word the run would only say "not connected". */
+    @Test
+    void anEchoThatCannotAnswerEndsTheRunAtOnceAndSaysWhy() throws Exception {
+        try (DatagramSocket taken = new DatagramSocket(FreePort.udp());
+             RfqLoad load = new RfqLoad(LoadOptions.parse("echo=1", "clients=100", "connections=2", "rate=100"),
+                     List.of(FreePort.udp(), taken.getLocalPort()).iterator()::next)) {
+            long started = System.nanoTime();
+            String why = assertThrows(IllegalStateException.class, () -> load.run(result -> { }, line -> { })).getMessage();
+            assertTrue(why.contains("Address already in use"), why);
+            assertTrue(System.nanoTime() - started < 10_000_000_000L, "that took too long");
+        }
     }
 
     @Test

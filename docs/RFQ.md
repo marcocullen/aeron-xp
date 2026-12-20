@@ -313,9 +313,9 @@ Both services answer only their own pages, and report mistakes as the control pa
 `./run.sh` starts both instances and the gateway, and starts an instance again if it is killed. In Docker a stand-in client shares the client network with the instances, so it could ask as
 anybody. A real network must not allow that.
 
-Aeron maps three terms for each stream, 16 MB each unless told. So `RfqChannels` makes them 1 MB for answers and for requests: 6 MB of shared memory for a connection instead of 96,
+Aeron maps three terms for each stream, 16 MB each unless told. So `RfqChannels` makes them 4 MB for answers and 1 MB for requests: 15 MB of shared memory for a connection instead of 96,
 in the instance's driver. The client's driver has the same. It is not only to save memory: when 32 connections come or go at once, the instance's driver stands still while it takes or gives
-back theirs, for everybody. With 4 MB that was about 20 ms in a trial, with 1 MB about 6.
+back theirs, for everybody. That was 19 to 27 ms in a trial. With 1 MB for answers it was 5 to 6, but then answers to a burst on one connection were lost, which is worse.
 
 `GatewayMain <requestChannels> <answerChannels> <configChannel> <listenAddress> <httpPort> <staticDir>`: with several instances there is a comma between their channels, and both lists are
 in the same order.

@@ -431,6 +431,25 @@ class AeronRfqClientTest {
         assertAllAccountedFor();
     }
 
+    /** Client and service take turns on one thread here. The service must not wait in its turn for the client to read. */
+    @Test
+    void moreAnswersThanFitInTheStreamWaitWithoutStoppingTheService() {
+        FakeRfqService service = start(1, 8_192).getFirst();
+        for (int i = 1; i <= 4_000; i++) {
+            ask(1, i);
+        }
+        // 512 KB of answers. 128 KB fit in the window and 256 KB in half a term, and the client reads none of them yet.
+        while (service.requestCount < 4_000) {
+            service.serve();
+            if (Thread.interrupted()) {
+                throw new AssertionError("only " + service.requestCount + " requests served");
+            }
+        }
+        assertEquals(0, heard.size());
+        await(() -> heard.size() == 4_000);
+        assertAllAccountedFor();
+    }
+
     @Test
     void whatNeverWentOutBecauseOfBackPressureIsAskedElsewhere() {
         List<FakeRfqService> both = start(2, 8_192);

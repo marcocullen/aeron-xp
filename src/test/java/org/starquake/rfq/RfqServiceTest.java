@@ -14,6 +14,7 @@ import org.starquake.config.ClientListStateCodec;
 import org.starquake.config.ClientRecord;
 import org.starquake.config.ClientRecordCodec;
 import org.starquake.observe.RfqObserver;
+import org.starquake.refdata.CurrencyCode;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -340,6 +341,31 @@ class RfqServiceTest {
         rig.await(() -> session.received.size() == 100);
         assertEquals(0, rig.counters.answersDropped.get());
         assertEquals(1, session.received.getFirst().requestId);
+    }
+
+    /** As many as its stream of requests holds. A gateway does that after a pause, and may then pause again. */
+    @Test
+    void noAnswerToFiveThousandRequestsAtOnceIsDroppedThoughNobodyReadsThemYet() {
+        RfqRig.Engine engine = price();
+        for (String symbol : List.of("EURGBP", "EURJPY")) {
+            engine.send(quote(Boards.pairId(symbol), BID, ASK));
+        }
+        awaitKept(3);
+        rig.controlWith(client(7, ClientRecord.MAX_REQUESTS_PER_SECOND));
+        RfqRig.Session session = rig.session();
+        session.stopped = true;
+        RfqRequest request = Boards.request(RfqRequest.ANY_PAIR, 1_000_000);
+        request.baseCurrency = CurrencyCode.of("EUR");
+        for (int i = 0; i < 5_000; i++) {
+            session.send(request);
+            rig.turn();
+        }
+        rig.await(() -> rig.counters.requestsReceived.get() == 5_000);
+        assertEquals(0, rig.counters.answersDropped.get());
+
+        session.stopped = false;
+        rig.await(() -> session.received.size() == 5_000);
+        assertTrue(session.received.stream().allMatch(answer -> answer.matchCount == 3));
     }
 
     @Test

@@ -93,8 +93,11 @@ One answer in parts: not measured yet.
 - **Linux's total is too low here.** `/proc/stat` looks at each processor now and then, and mostly misses a thread that sleeps and wakes thousands of times a second. In a trial our processes had used more time than
   the whole machine. So the machine's share is the sum of all programs' own times.
 - **A goodbye holds up the others.** The first trials had one stall of 17 to 20 ms in nearly every run, in the service's driver, with no part near its limit. At 40,000 a second it decided whether a short step held.
-  It was the *previous* simulator: some 10 to 18 s after a client has gone, the driver gives back the buffers of its 32 connections, and on one shared thread nothing is sent meanwhile. Two things followed. The
-  answer streams got terms of 1 MB instead of 4, and the stall is 5 to 6 ms now. It is also 1.2 GB less memory for the whole pipeline. And the script waits until those buffers are gone before the next run.
+  It was the *previous* simulator: some 10 to 18 s after a client has gone, the driver gives back the buffers of its 32 connections, and on one shared thread nothing is sent meanwhile. So the script waits until
+  those buffers are gone before the next run.
+- **A shorter stall or no lost answers?** With answer streams of 1 MB a term instead of 4, the stall was 5 to 6 ms instead of 19 to 27, and the whole pipeline took 1.2 GB less. We tried it and went back. Only half
+  a term may wait to be sent, so of 5,000 requests at once on one connection some 1,600 to 3,100 answers were dropped if the client paused for 60 ms. With 4 MB none were. A stall makes an answer late, and it
+  only comes when many connections come or go. A dropped answer is gone. A figure from a steady load hid it: spread over 32 connections, nothing was ever lost.
 - **One list of commands.** `LIST=1 ./run.sh` prints what it would start, and the measurement starts exactly that. Two lists would drift apart, and then it would measure something else than we run.
 - **A killed process leaves its shared memory behind.** Only a Media Driver that stops in order removes its buffers, and an instance with 32 connections has hundreds of megabytes of them. So each process has a
   directory with a name we know, and whoever started it removes what is left.
@@ -116,7 +119,7 @@ One answer in parts: not measured yet.
 - With other programs running, the figures are not only ours. The summary says how much they used.
 - On a Mac there is no share of each thread's processor time and no loss for each socket.
 - If the script itself is killed with `kill -9`, what it started goes on. Any other way to stop it cleans up.
-- When 32 connections come or go at once, everybody else waits about 6 ms. An instance whose driver had a thread of its own for that would not have it, but would take more of the machine.
+- When 32 connections come or go at once, everybody else waits 19 to 27 ms. An instance whose driver had a thread of its own for that would not have it, but would take more of the machine.
 
 ## Check your understanding
 

@@ -36,6 +36,11 @@ flowchart LR
 - **Unknown must not look like right.** The checker finds a price of another tier by the time it was sent. It says "unknown" only if it never heard the quote or the record, or if two
   engines used the same number. The summary counts each of these and gives their share. More than 0.1% in a phase, or a run in which nothing could be checked, is not right: the pairs asked for
   least get 0.5% of the requests, so a fault in one whole pair cannot hide there. A price stored 2.5 s or sent 3 s before the request is wrong even if its quote is long forgotten.
+- **A test can block itself.** With service and client on one thread, the service may not wait for room: only the client, in its next turn, can make it. The real ones cannot: the
+  service drops an answer that does not fit, and counts it, and the client never waits. If it stops reading for 100 ms with 8,000 requests under way on one session, some of the
+  answers are dropped, and those requests are given up on after 250 ms. Large answers are dropped without any pause too: the service reads
+  requests faster than a window of 128 KB at a time takes the answers away. Of 8,000 requests at once for ten matches on one session (893 bytes an answer), about 2,000 answers
+  were dropped with terms of 4 MB and 3,700 with 1 MB. For up to four matches none were. A gateway that asks for many clients at once should spread them over its sessions.
 - **From when it should have gone.** A simulator that waits for answers before it asks again sends less when the service is slow, and so hides it. Here 1,000 requests were due
   in a stall of a second whether or not anyone answered, and each has waited since it was due.
 - **How far is a thread from its limit?** Processor time does not say. The Media Driver looks at 32 sockets again and again, and is at 98% long before it is at its limit. So `WatchedIdle`
@@ -56,7 +61,7 @@ before and 2.2 after.
 So it is not what limits a measurement up to 190,000 a second, near the most that 5,000 clients may ask for. Its limit was not found.
 
 **Shared memory:** some 260 MB at 32 connections with one echo and 510 MB with two, both ends counted. Request streams have terms of 256 KB, so 1,300 requests can wait in each, and more wait
-in the client. A real service maps its answers with terms of 1 MB, which its own `term-length` can change.
+in the client. A real service maps its answers with terms of 4 MB, which its own `term-length` can change.
 
 **The precision:** its threads sleep instead of spinning, and Linux wakes them some 50 µs late. A request goes out up to about 60 µs late, and an answer may lie there for 100 µs. Both
 are in the figures. So the round trip of a fast service is mostly our sleeping, and at low rates more than at high ones.

@@ -20,14 +20,14 @@ public final class RfqChannels {
 
     /**
      * Aeron maps three terms for each stream and takes 16 MB for each unless told. With 32 connections that would be 1.5 GB
-     * in each direction. Half a term may wait to be sent, so these hold 512 KB of answers, and 5,000 requests. That is some
-     * 1,500 answers of three matches: a quarter of a second for one of 32 connections at 190,000 requests a second, and
-     * after that long the client has given up on them.
+     * in each direction. Half a term may wait to be sent: 5,000 requests, and 2 MB of answers. So a client that sends as
+     * many requests at once as its stream holds, and then pauses, loses no answer of up to three matches. With more
+     * matches some may be dropped. 1 MB was tried, and lost a third of those answers with one match each.
      *
-     * <p>Larger is worse for everybody else. The driver's one thread takes and gives back this memory when a connection
-     * comes or goes, and sends nothing meanwhile. With 32 at once and 4 MB that was 27 and 19 ms, with 1 MB 5 and 6 ms.
+     * <p>The price: the driver's one thread takes and gives back this memory when a connection comes or goes, and sends
+     * nothing meanwhile. With 32 at once that was 27 and 19 ms, against 5 and 6 ms with 1 MB.
      */
-    private static final String ANSWER_TERM_LENGTH = "1m";
+    private static final String ANSWER_TERM_LENGTH = "4m";
     private static final String REQUEST_TERM_LENGTH = "1m";
     /** If the system allows less, the driver prints a warning and goes on. */
     private static final int SOCKET_BUFFER_LENGTH = 2 * 1024 * 1024;
