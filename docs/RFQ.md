@@ -257,6 +257,18 @@ dashboard's stylesheet, themes and links.
 - **From vendor to client, in the parts above,** for the answer on the screen, with the two waits set apart from the flight time.
 - "Keep asking" repeats the request a few times a second and draws the round trips.
 - `POST /quotes` takes and returns JSON. Jackson is allowed here, as in the control service, and nowhere near the service's thread.
+- **A late answer to an older question never replaces a newer one.** If nothing newer is there yet it is shown, over its own question.
+- **An answer to another question than the one in the form, or the newest one asked, is marked:** dimmed, with "Earlier question: ..." in the heading. Asking the same again marks nothing.
+- While it keeps asking, the last answer stays until the next one is there, also if that takes long: its age says how old it is. In a hidden tab it does not ask.
+- An age counts from what the gateway said, plus the whole of the browser's part, as nobody knows how much of that was the way back. It counts on by two clocks, and the
+  larger one wins, as one of them may stand still while the machine sleeps. So no price looks younger than it is. From 1 s on there is a newer one at the engine, and from 2.5 s on it is stale: the service would not use it either.
+- While nobody asks, the gateway's threads sleep up to 5 ms at a time. A request wakes them, and they stay awake for a second.
+
+**The pages and their ports.** The dashboard, the control panel with the clients' page, and this page come from three services, and link to each other on their
+usual ports. A page is told of each service that is elsewhere, by name: `?control=9081`, `?dashboard=9082`, `?rfq=9083`. It knows its own port from its address, and each link
+hands on what the next page needs. So it is enough to tell the page that is opened first, or each page that a script opens (`dashboard/public/ports.js`).
+
+To work on the page alone: `node dashboard/mock-rfq.mjs`, then http://localhost:8093/rfq/, with faults on http://localhost:8093/mock.
 
 ## HTTP
 
@@ -265,10 +277,16 @@ Both services answer only their own pages, and report mistakes as the control pa
 **The gateway, port 8083.** The messages are in [`dashboard/sample-rfq.json`](../dashboard/sample-rfq.json): `request`, then `answer`, and `clients`.
 
 - `GET /clients?find=text` finds clients whose name contains the text, or whose id it is. At most 50, lowest id first, and without `find` the first 50. They come from stream 4002.
-- `POST /quotes` answers 200 with the service's answer, whatever its status, and 504 with `{"status": "NO_ANSWER", "attempts": 2, ...}` if nobody answered.
+- `POST /quotes` answers 200 with the service's answer, whatever its status, and 504 with `{"status": "NO_ANSWER", "attempts": 2, ...}` if nobody answered. `attempts` is 0 if
+  the gateway has no connection to any instance.
+- Every field must be there, and none else. The gateway checks them as the service does and answers 400 itself, so `BAD_REQUEST` is only seen if the two differ. `amount` is at most 2^53 - 1,
+  and a request at most 4 KB. A client that nobody knows is for the service to say: `UNKNOWN_CLIENT`.
+- 503 if 64 requests wait already or the gateway stops, and 502 if an answer has a pair the gateway does not know or a number above 2^53 - 1, which a browser would round.
 - Prices are in units of 1e-8, times in nanoseconds. `pair` and `baseCurrency` are symbols or `null`.
 - `gatewayNanos` is all the time in the gateway, `roundTripNanos` the part of it over Aeron, and `serviceNanos` the part of that inside the instance. The page measures the whole itself, so it can tell them apart.
 - `ageNanos` is how long ago the instance stored the quote when the gateway had the answer. The page counts on from there. `journey` is `null` if the clocks do not compare.
+  The gateway also looks for itself whether its clock is the instance's: the answer must have left after we asked and before we had it. If not, `ageNanos` is the time at the instance plus all
+  the time on the way there and back, the most it can be.
 
 **The control service, port 8081.** The messages are in [`dashboard/sample-clients.json`](../dashboard/sample-clients.json): `found`, `events` and `changes`.
 
@@ -288,10 +306,13 @@ Both services answer only their own pages, and report mistakes as the control pa
 | Answers from instance 1 and 2, stream 5002, `control-mode=response` | control `localhost:40041`, `localhost:40042` | the same |
 | Clients and overlays, stream 4002 | on the channel of the tier settings | the same |
 | What an instance has, stream 4003 | to `localhost:40023`, where the control service listens | on the internal network |
-| Page | `127.0.0.1:8083`, `RFQ_PORT` to change it | on the network that publishes ports, and published on `127.0.0.1` only |
+| Page, `./gradlew rfqGateway` | `127.0.0.1:8083`, `RFQ_PORT` to change it | on the network that publishes ports, and published on `127.0.0.1` only |
 
 Aeron maps three terms for each stream, 16 MB each unless told. So `RfqChannels` makes them 4 MB for answers and 1 MB for requests: 15 MB of shared memory for a connection instead of 96,
 in the instance's driver. The client's driver has the same.
+
+`GatewayMain <requestChannels> <answerChannels> <configChannel> <listenAddress> <httpPort> <staticDir>`: with several instances there is a comma between their channels, and both lists are
+in the same order.
 
 Requests and answers are in `rfq-schema.xml`, schema 400. Client records and what an instance has are in `config-schema.xml`. Port 8080 stays free: the owner uses it.
 

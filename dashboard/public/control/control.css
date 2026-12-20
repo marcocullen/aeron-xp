@@ -5,19 +5,11 @@ body { padding: 10px; }
 header { margin-bottom: 6px; min-height: 30px; }
 .sub { font-size: 12px; }
 
-button {
-  font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px;
-  padding: 3px 10px; cursor: pointer; white-space: nowrap;
-}
-button:hover:not(:disabled) { background: var(--wash); }
-button:disabled { color: var(--ink-2); opacity: 0.55; cursor: default; }
 button.pull { border-color: var(--critical); font-weight: 600; }
 button.pull:hover:not(:disabled) { background: var(--critical); color: #fff; }
-#send:not(:disabled), button.primary { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; font-weight: 600; }
+#send:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; font-weight: 600; }
 button.plain { border: 0; padding: 0; background: none; text-align: left; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 button.plain:hover:not(:disabled) { background: none; text-decoration: underline; }
-:root { --accent-strong: #1f6fca; }
-[hidden] { display: none !important; }
 
 kbd {
   font: 11px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif; border: 1px solid var(--axis); border-radius: 4px; padding: 0 4px;

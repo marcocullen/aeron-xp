@@ -6,6 +6,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.starquake.config.TierConfig;
+import org.starquake.json.StrictJson;
 import org.starquake.refdata.PairRegistry;
 
 import java.nio.charset.StandardCharsets;

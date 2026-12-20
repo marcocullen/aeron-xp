@@ -1,4 +1,4 @@
-// What the two mock servers have in common: the files of `public`, and a page to switch faults on and off.
+// What the mock servers have in common: the files of `public`, and a page to switch faults on and off.
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,4 +30,11 @@ export function faultsPage(texts, active) {
     const items = Object.entries(texts).map(([name, text]) =>
         `<li><a href="/mock/${name}">${name}</a> ${active.has(name) ? '<b>ON</b>' : ''}: ${text}`);
     return `<title>Mock faults</title><h1>Faults</h1><p>Click to switch on or off.<ul>${items.join('')}</ul>`;
+}
+
+/** Whether a request comes from this machine and from our own page, as `SnapshotServer` checks it. */
+export function ours({ headers }) {
+    const host = headers.host ?? '';
+    return ['localhost', '127.0.0.1', '[::1]'].includes(host.replace(/:\d+$/, ''))
+        && (!headers.origin || headers.origin === `http://${host}`);
 }

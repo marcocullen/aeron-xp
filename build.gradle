@@ -28,7 +28,7 @@ dependencies {
     implementation 'io.aeron:aeron-archive:1.46.7'
     implementation 'io.aeron:aeron-driver:1.46.7'
     implementation 'org.hdrhistogram:HdrHistogram:2.2.2'
-    // For org.starquake.control only. Nothing on the price's path may use it, and a test checks that.
+    // For org.starquake.control, gateway and json only. Nothing on the price's path may use it, and a test checks that.
     implementation 'com.fasterxml.jackson.core:jackson-databind:2.23.1'
 
     testImplementation platform('org.junit:junit-bom:5.14.5')
@@ -113,6 +113,17 @@ tasks.register('rfqService', JavaExec) {
             'aeron:udp?endpoint=localhost:0|control=localhost:40020|control-mode=dynamic',
             'aeron:udp?endpoint=localhost:40023', 'aeron:udp?endpoint=localhost:40031',
             'aeron:udp?control-mode=response|control=localhost:40041', 'aeron:udp?endpoint=localhost:40010', 'true'
+    jvmArgs '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED'
+}
+
+tasks.register('rfqGateway', JavaExec) {
+    group = 'application'
+    description = 'Serves the page that asks for quotes, on http://localhost:8083/rfq/. Default: the two instances of docs/RFQ.md. Optional: --args="<requestChannels> <answerChannels> <configChannel> <listenAddress> <httpPort> <staticDir>", with a comma between the channels of two instances'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'org.starquake.gateway.GatewayMain'
+    args 'aeron:udp?endpoint=localhost:40031,aeron:udp?endpoint=localhost:40032',
+            'aeron:udp?control-mode=response|control=localhost:40041,aeron:udp?control-mode=response|control=localhost:40042',
+            'aeron:udp?endpoint=localhost:0|control=localhost:40020|control-mode=dynamic', '127.0.0.1', '8083', 'dashboard/public'
     jvmArgs '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED'
 }
 

@@ -138,14 +138,17 @@ class ConfigPathTest {
         assertTrue(allocated < iterations, "allocated " + allocated + " bytes");
     }
 
-    /** JSON, and whatever else the control service needs, stays out of the processes that a price goes through. */
+    /** JSON, and whatever else is there for our pages, stays out of the processes that a price goes through. */
     @Test
-    void onlyTheControlServiceUsesJackson() throws IOException {
+    void onlyTheServicesOfOurPagesUseJackson() throws IOException {
+        List<Path> allowed = Stream.of("control", "gateway", "json")
+                .map(Path.of("src/main/java/org/starquake")::resolve).toList();
         try (Stream<Path> sources = Files.walk(Path.of("src/main/java"))) {
             for (Path source : sources.filter(Files::isRegularFile).toList()) {
-                if (!source.toString().contains("control")) {
+                if (allowed.stream().noneMatch(source::startsWith)) {
                     String text = Files.readString(source);
-                    assertFalse(text.contains("fasterxml") || text.contains("starquake.control"), source.toString());
+                    assertFalse(text.contains("fasterxml") || text.contains("starquake.control")
+                            || text.contains("starquake.gateway") || text.contains("starquake.json"), source.toString());
                 }
             }
         }
