@@ -296,6 +296,8 @@ public final class PricingAgent implements Agent {
                 long next = throttle.nextVisit(cell);
                 nextVisit = isConfigured && nextVisit - next < 0 ? nextVisit : next;
                 isConfigured = true;
+            } else {
+                unpriced.onNotSent(cell(slot, tierId), now);
             }
         }
         if (isConfigured) {
@@ -322,6 +324,8 @@ public final class PricingAgent implements Agent {
                 if (hasNewQuotes) {
                     counters.held[config.tierId].incrementOrdered();
                 }
+            } else if (!throttle.isRetryPending(cell)) {
+                unpriced.onNotSent(cell, now);
             }
             return started;
         }
@@ -336,7 +340,7 @@ public final class PricingAgent implements Agent {
         clientQuote.sendReason = reason.id;
         clientQuote.newestReceiveTimeNanos = unpriced.newestReceived(cell);
         clientQuote.newestSourceTimeNanos = unpriced.newestSource(cell);
-        clientQuote.heldNanos = unpriced.onReleased(cell, throttle.freeSince(cell, reason, now), now);
+        clientQuote.heldNanos = unpriced.onReleased(cell, throttle.freeSince(cell, config, reason, now), now);
         // Earlier, smaller changes may have been held, but a move that breaks out the first time we see it was not. How
         // fast it goes is what matters most about a breakout.
         boolean atOnce = reason == SendReason.BREAKOUT && hasNewQuotes && !throttle.hadSeenMove(cell);
