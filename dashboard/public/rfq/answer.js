@@ -55,8 +55,8 @@ export function outcomeOf({ status, body, failed }) {
     if (status === 504 && body?.status === 'NO_ANSWER') {
         return said('NO_ANSWER', 'critical', 'No instance answered', [
             'The gateway has no connection to any instance of the RFQ service. They may be down, or still starting.',
-            'One instance was asked and said nothing in time, and there was no other one to ask.',
-        ][body.attempts] ?? 'Two instances were asked, one after the other, and neither said anything in time.');
+            'One instance was asked and could not answer, and there was no other one to ask.',
+        ][body.attempts] ?? 'Two instances were asked, one after the other, and neither could answer.');
     }
     if (status === 503) {
         return said('GATEWAY_BUSY', 'warning', 'The gateway is busy', `${texts || 'It did not take the request'}. Try again in a moment.`);
@@ -76,14 +76,21 @@ const SIDES = { BUY: ['ask'], SELL: ['bid'], TWO_WAY: ['bid', 'ask'] };
 
 /** A match as the table shows it. `asked` says which of the two prices are the answer. */
 export function row(match, side) {
-    const { pair, tickUnits, bid, ask, amount, costMilliBps } = match;
+    const { pair, tickUnits, bid, ask, amount } = match;
     return {
         pair, asked: SIDES[side], amount: amountText(amount),
         bid: digits(bid, tickUnits), ask: digits(ask, tickUnits), bidText: priceText(bid, tickUnits), askText: priceText(ask, tickUnits),
         spread: decimal(spreadTicks([bid, ask], tickUnits), 1, true),
-        cost: decimal(costMilliBps, 3, true),
+        // All of it, as in the limit that can be asked for, and rounded up: whoever asks for this much gets this match again.
+        spreadBps: decimal(Math.ceil((2e7 * (ask - bid)) / (ask + bid)), 3, true),
     };
 }
+
+/** A pair can match with several sizes. */
+export const keyOf = ({ pair, amount }) => `${pair} ${amount}`;
+
+/** Where the match that was picked is now, as the order changes with each answer. The best one if there is none, or it has gone. */
+export const placeOf = (key, matches) => Math.max(0, matches.findIndex((match) => keyOf(match) === key));
 
 /** The engine sends every price again within a second, so after that there is a newer one. */
 const OLD_NANOS = 1e9;
@@ -94,12 +101,12 @@ const STALE_NANOS = 2.5e9;
  * How old a price is now.
  *
  * @param ageNanos     when the gateway had the answer
- * @param browserNanos how long the answer took from there at most. All the browser's part, because nobody knows how much of it was
- *                     the way back. So a price is never older than we say it is
- * @param sinceMillis  since the page had the answer
+ * @param gatewayNanos that the gateway had the question for
+ * @param sinceMillis  since the page asked, at most. All of it counts but the gateway's part, because nobody knows how much of the rest
+ *                     was the way back. So a price is never older than we say it is
  */
-export function age(ageNanos, browserNanos, sinceMillis) {
-    const nanos = ageNanos + browserNanos + Math.max(0, sinceMillis) * 1e6;
+export function age(ageNanos, gatewayNanos, sinceMillis) {
+    const nanos = ageNanos + Math.max(0, sinceMillis * 1e6 - gatewayNanos);
     const [state, level, words] = nanos < OLD_NANOS ? ['fresh', 'good', 'fresh']
         : nanos < STALE_NANOS ? ['old', 'warning', 'there is a newer one'] : ['stale', 'critical', 'stale, ask again'];
     return { nanos, state, level, words, text: ageText(nanos) };

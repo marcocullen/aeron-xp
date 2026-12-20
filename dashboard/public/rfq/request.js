@@ -40,6 +40,9 @@ export function parseSpread(text) {
             : value > MAX_INT ? { problem: 'That is too wide' } : { value };
 }
 
+/** The client in an address, as in /rfq/#2. Null if it names none. */
+export const idIn = (hash) => (/^#\d{1,10}$/.test(hash) ? Number(hash.slice(1)) : null);
+
 /** What can be asked about: one pair, all with a base currency, or anything. The values are those of the form's list. */
 export const baseCurrencies = (pairs) => [...new Set(pairs.map(({ symbol }) => symbol.slice(0, 3)))];
 export const ofBase = (currency) => `base:${currency}`;

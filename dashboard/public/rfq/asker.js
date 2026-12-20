@@ -9,17 +9,29 @@ const GIVE_UP_MILLIS = 3000;
 /** Some 5 minutes at 4 a second. */
 const MOST_POINTS = 1200;
 
+/** Before this nobody needs to be told that we are waiting. */
+const PATIENCE_MILLIS = 300;
+
+/**
+ * A moment, by both clocks there are. The fine one may stand still while the machine sleeps, and the other one may be set. Neither
+ * is right alone.
+ */
+export const instant = () => ({ fine: performance.now(), wall: Date.now() });
+
+/** The longest it can have been, in milliseconds. */
+export const elapsed = (from, to) => Math.max(0, to.fine - from.fine, to.wall - from.wall);
+
 /**
  * Posts a question, and says what came of it and how long that took. It never throws.
  *
  * @param now in milliseconds, with the finest clock there is
  */
-export const postTo = (url, now = () => performance.now(), doFetch = fetch) => async (request, signal) => {
+export const postTo = (url, now = () => performance.now(), doFetch = fetch) => async (request) => {
     const start = now();
     try {
         const response = await doFetch(url, {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
-            signal: AbortSignal.any([signal, AbortSignal.timeout(GIVE_UP_MILLIS)]),
+            signal: AbortSignal.timeout(GIVE_UP_MILLIS),
         });
         const text = await response.text();
         // The last byte is here. What follows is our own time.
@@ -30,61 +42,60 @@ export const postTo = (url, now = () => performance.now(), doFetch = fetch) => a
         } catch {
             // Not from our gateway. The status says what can be said.
         }
-        return { status: response.status, body, wholeNanos: (received - start) * 1e6, receivedMillis: received };
+        return { status: response.status, body, wholeNanos: (received - start) * 1e6 };
     } catch (error) {
-        return { failed: error.name === 'TimeoutError' ? 'timeout' : 'unreachable', wholeNanos: (now() - start) * 1e6, receivedMillis: now() };
+        return { failed: error.name === 'TimeoutError' ? 'timeout' : 'unreachable', wholeNanos: (now() - start) * 1e6 };
     }
 };
 
 export class Asker {
-    /** The newest answer: `{ question, outcome, wholeNanos, receivedMillis }`. Null before the first. */
+    /** The newest answer: `{ number, question, outcome, wholeNanos, asked, received }`, the last two as from `instant`. Null before the first. */
     shown = null;
-    /** The question that is out, or null. */
+    /** The newest question, as `{ question, asked }`, until it is answered. */
     waiting = null;
     /** For the drawing: `{ time, wholeNanos, aeronNanos }`, with `aeronNanos` null if no instance answered. */
     history = [];
     keeping = false;
+    #paused = false;
     #number = 0;
-    #abort = null;
     #timer = null;
     #next = null;
 
     /**
-     * @param post    `(request, signal)`, as from `postTo`
+     * @param post    as from `postTo`
      * @param changed called after each change
      */
-    constructor(post, changed, { later = (act, millis) => setTimeout(act, millis), cancel = (timer) => clearTimeout(timer), time = Date.now } = {}) {
-        Object.assign(this, { post, changed, later, cancel, time });
+    constructor(post, changed, { later = (act, millis) => setTimeout(act, millis), cancel = (timer) => clearTimeout(timer), now = instant } = {}) {
+        Object.assign(this, { post, changed, later, cancel, now });
     }
 
     /**
-     * Asks now. A question that is still out does not count any more: whatever comes back for it, also if it comes later than the
-     * answer to this one, is dropped.
+     * Asks now. What comes back is shown unless the answer to a newer question already is. So slow answers are seen too, and one that
+     * was overtaken never replaces a newer one.
      *
      * @param question `{ request, ... }`. It is kept with its answer, so that the two are always shown together
      */
     async ask(question) {
         this.cancel(this.#timer);
-        this.#abort?.abort();
-        const abort = new AbortController();
-        this.#abort = abort;
         const number = ++this.#number;
-        this.waiting = question;
+        const asked = this.now();
+        this.waiting = { question, asked };
         this.changed();
-        const reply = await this.post(question.request, abort.signal);
-        if (number !== this.#number) {
+        const reply = await this.post(question.request);
+        if (number < this.shown?.number) {
             return;
         }
         const outcome = outcomeOf(reply);
-        this.waiting = null;
-        this.shown = { question, outcome, wholeNanos: reply.wholeNanos, receivedMillis: reply.receivedMillis };
+        const received = this.now();
+        this.shown = { number, question, outcome, wholeNanos: reply.wholeNanos, asked, received };
         this.history.push({
-            time: this.time(), wholeNanos: reply.wholeNanos, aeronNanos: outcome.answer?.roundTripNanos ?? null,
+            time: received.wall, wholeNanos: reply.wholeNanos, aeronNanos: outcome.answer?.roundTripNanos ?? null,
         });
         this.history.splice(0, this.history.length - MOST_POINTS);
-        if (this.keeping) {
+        if (number === this.#number) {
+            this.waiting = null;
             const pause = outcome.answer ? INTERVAL_MILLIS : SLOW_INTERVAL_MILLIS;
-            this.#timer = this.later(() => this.#again(), Math.max(0, pause - reply.wholeNanos / 1e6));
+            this.#againIn(Math.max(0, pause - reply.wholeNanos / 1e6));
         }
         this.changed();
     }
@@ -107,15 +118,43 @@ export class Asker {
         this.changed();
     }
 
+    /**
+     * Nobody looks, so nobody needs a price: asking again and again stops, and goes on when somebody looks again. It would use up the
+     * client's allowance and keep the gateway awake.
+     */
+    pause(paused) {
+        this.#paused = paused;
+        this.cancel(this.#timer);
+        // With one still out, its answer goes on.
+        if (!paused && !this.waiting) {
+            this.#again();
+        }
+    }
+
+    /**
+     * Whether to say that we are waiting instead of showing the last answer. Not while we keep asking: the last answer stays until the
+     * next one is there, and its age says how old it is. Nor once there is an answer that came after the question.
+     */
+    isLate() {
+        return this.waiting !== null && !(this.keeping && this.shown) && elapsed(this.waiting.asked, this.now()) > PATIENCE_MILLIS
+            && !(this.shown?.received.fine >= this.waiting.asked.fine);
+    }
+
+    #againIn(millis) {
+        if (this.keeping && !this.#paused) {
+            this.#timer = this.later(() => this.#again(), millis);
+        }
+    }
+
     #again() {
-        if (!this.keeping) {
+        if (!this.keeping || this.#paused) {
             return;
         }
         const question = this.#next();
         if (question) {
             this.ask(question);
         } else {
-            this.#timer = this.later(() => this.#again(), INTERVAL_MILLIS);
+            this.#againIn(INTERVAL_MILLIS);
             this.changed();
         }
     }

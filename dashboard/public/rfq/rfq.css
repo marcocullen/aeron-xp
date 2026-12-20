@@ -29,7 +29,7 @@ main { grid-template-columns: 290px minmax(0, 1fr); align-items: start; }
 .sides input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; z-index: 1; position: relative; }
 #form .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 #form .buttons button { padding: 7px 10px; }
-#keep[aria-pressed=true] { background: var(--wash); border-color: var(--accent); font-weight: 600; }
+#keep.on { background: var(--wash); border-color: var(--accent); font-weight: 600; }
 
 /* --- The answer. It keeps its height, so that asking again moves nothing. */
 #answer { min-height: 184px; }

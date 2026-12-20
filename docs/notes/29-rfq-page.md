@@ -46,7 +46,12 @@ flowchart LR
 - **The way from the vendor does compare clocks.** So it is only shown if that makes sense. The instance says whether the vendor and the engine share its clock. It cannot know whether the gateway
   does, so the gateway looks: an answer that left before we asked, or after we had it, came from another clock.
 - **A price never looks younger than it is.** Where we do not know how long something took, such as the way back to the browser, the longest it can be is added.
-- **A late answer.** Each question has a number, and only the newest one counts, also while its answer is still out. Otherwise the old price would stand under the new question.
+  The browser's fine clock may stand still while the machine sleeps, so the wall clock counts too, and the larger one wins.
+- **A late answer.** Each question has a number, and an answer is shown unless a newer one already is. It always stands under its own question.
+- **Keep asking, when answers are slow.** The next question is out as soon as an answer is there, so the page is always waiting. The last answer stays meanwhile, and its age tells. Saying "waiting" in
+  between would hide every answer, and a screen reader would never stop.
+- **Rows are kept, and only their text changes.** A click is a press and a release on the same element, and the focus belongs to an element too. Four times a second new rows would lose both.
+- **Nobody looks, nobody asks.** In a hidden tab asking stops, as it would keep the gateway awake and use up the client's allowance.
 - **The browser is most of it.** Asking over Aeron takes a few hundred microseconds, and the page waits about a millisecond. The page says so, with the figures of this answer. When the first instance
   was silent, the largest part is the wait in the gateway, and it says that instead.
 - **Two kinds of nothing.** `NO_PRICE` is an answer, with 200. Nobody answering is 504. The page has different words for each, and for a gateway that is busy or gone.
@@ -85,7 +90,7 @@ A trial with the real service, two instances, and quotes and clients from a test
 ## Check your understanding
 
 1. Why can the page show the round trip in parts when the service is on another machine, but not the way from the vendor?
-2. You ask, change the amount and ask again. The first answer comes after the second one. What is on the screen, and why?
+2. You ask, change the amount and ask again. What is on the screen if the first answer comes before the second one, and what if it comes after?
 3. An instance is killed while you keep asking. What does the next round trip look like, and which part has grown?
 4. A price shows 0.9 s when it arrives and "there is a newer one" a moment later. Is anything wrong?
 5. Why does the gateway's HTTP thread not call the RFQ client itself?
