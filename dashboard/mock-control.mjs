@@ -1,5 +1,5 @@
-// A stand-in for the control service and the engine behind it, for working on the control panel. The market is made up. No
-// dependencies.
+// A stand-in for the control service and what is behind it, for working on the control panel and the clients' page. The market
+// is made up. No dependencies.
 //
 //   node dashboard/mock-control.mjs [--port=8091] [--fault=slow,refuse]
 //
@@ -7,6 +7,7 @@
 
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
+import { MockClients } from './mock-clients.mjs';
 import { faultsPage, servePublic } from './mock-pages.mjs';
 import { FIELDS, check, showWithUnit, valueOf } from './public/control/fields.js';
 import { priceOf } from './public/control/price.js';
@@ -21,8 +22,13 @@ const FAULTS = {
     hang: 'A change gets no answer: the connection is cut, and nothing is changed',
     quiet: 'The stream stays open and says nothing',
     down: 'The stream is cut and refused',
+    behind: 'RFQ instance 2 hears no changes to clients, and gets the list from the start once this is off',
+    gone: 'RFQ instance 2 says nothing',
+    none: 'No RFQ instance has been heard since the service started',
 };
-const ACTIONS = { someone: 'Someone else changes the skew of EURUSD for Gold, now' };
+const ACTIONS = {
+    someone: 'Someone else changes the skew of EURUSD for Gold, and that of client 2, now',
+};
 
 const MESSAGE_MILLIS = 250;
 const SLOW_MILLIS = 4000;
@@ -77,9 +83,11 @@ export class MockControl {
     #now = Date.now();
     #revision = Date.now();
     #pairs = startingPairs(Date.now());
+    #overlays;
 
     constructor(faults = []) {
         this.faults = new Set(faults);
+        this.#overlays = new MockClients(this.faults, this.#pairs.map(({ symbol, tickUnits }) => ({ symbol, tickUnits })));
         // Something to look at.
         this.#set('USDJPY', 4, { enabled: false });
         this.#set('GBPUSD', 2, { skewTicks: 3 });
@@ -89,6 +97,7 @@ export class MockControl {
         this.tick();
         this.server = createServer((request, response) => this.#handle(request, response));
         this.timer = setInterval(() => this.#broadcast(), MESSAGE_MILLIS);
+        this.slowTimer = setInterval(() => this.#overlays.broadcast(), 1000);
     }
 
     listen(port) {
@@ -97,6 +106,7 @@ export class MockControl {
 
     close() {
         clearInterval(this.timer);
+        clearInterval(this.slowTimer);
         this.server.close();
         this.server.closeAllConnections();
     }
@@ -184,7 +194,7 @@ export class MockControl {
     }
 
     async #handle(request, response) {
-        const { pathname } = new URL(request.url, 'http://localhost');
+        const { pathname, searchParams } = new URL(request.url, 'http://localhost');
         const json = (status, body) => {
             response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' });
             response.end(JSON.stringify(body));
@@ -205,7 +215,13 @@ export class MockControl {
                 response.on('close', () => this.clients.delete(response));
             }
         } else if (pathname === '/changes') {
-            await this.#changes(request, response, json);
+            await this.#changes(request, response, json, (text) => this.#answer(text));
+        } else if (pathname === '/clients/changes') {
+            await this.#changes(request, response, json, (text) => this.#overlays.change(text));
+        } else if (pathname === '/clients/events' && !this.faults.has('down')) {
+            this.#overlays.join(response);
+        } else if (pathname.startsWith('/clients')) {
+            json(...this.faults.has('down') ? [503, {}] : this.#overlays.find(searchParams));
         } else if (pathname.startsWith('/mock')) {
             this.#switch(pathname.split('/')[2], response);
         } else {
@@ -216,6 +232,7 @@ export class MockControl {
     #switch(what, response) {
         if (what === 'someone') {
             this.#someoneElse('EURUSD', 2);
+            this.#overlays.someoneElse(2);
         } else if (what in FAULTS && !this.faults.delete(what)) {
             this.faults.add(what);
         }
@@ -232,7 +249,8 @@ export class MockControl {
         this.#set(symbol, tier, { skewTicks: skewTicks > 90 ? 0 : skewTicks + 2 });
     }
 
-    async #changes(request, response, json) {
+    /** @param answer gives the status and body for the text of a good request. */
+    async #changes(request, response, json, answer) {
         if (request.method !== 'POST') {
             json(405, { problems: [problem('Only POST')] });
             return;
@@ -261,7 +279,7 @@ export class MockControl {
         if (this.faults.delete('lost')) {
             return;
         }
-        const [status, body] = this.#answer(text);
+        const [status, body] = answer(text);
         json(status, body);
     }
 
