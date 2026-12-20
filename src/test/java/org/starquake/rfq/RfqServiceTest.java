@@ -145,6 +145,23 @@ class RfqServiceTest {
                 "answer " + RfqObserver.NO_PRICE + " " + rig.now + " " + rig.now), observed);
     }
 
+    @Test
+    void theShelfTimeIsThatOfTheBestMatch() throws Exception {
+        List<String> observed = new ArrayList<>();
+        restart(new RfqRig(true, recordInto(observed)));
+        RfqRig.Engine engine = price();
+        long best = rig.now;
+        rig.now += 1_000;
+        engine.send(quote(Boards.pairId("GBPUSD"), BID, ASK + 50_000));
+        awaitKept(2);
+        rig.controlWith(client(7, 100));
+        rig.now += 1_000;
+        observed.clear();
+
+        assertEquals(2, rig.session().ask(Boards.request(RfqRequest.ANY_PAIR, 1_000_000)).matchCount);
+        assertEquals(List.of("answer " + best + " " + rig.now + " " + rig.now), observed);
+    }
+
     // --- Every status, and which comes first
 
     @Test
@@ -231,7 +248,8 @@ class RfqServiceTest {
     @Test
     void whatHasWaitedTooLongIsBusyAndTakesNothingFromTheAllowance() {
         RfqRig.Engine engine = price();
-        rig.controlWith(client(7, 1_000));
+        // Just enough for those that get a price. If the others took any, the last ones would get none.
+        rig.controlWith(client(7, 2 * RequestServer.SESSION_LIMIT + 10));
         RfqRig.Session session = rig.session();
         for (int i = 0; i < 100; i++) {
             session.send(eurusd());
@@ -254,6 +272,55 @@ class RfqServiceTest {
         assertEquals(0, rig.counters.busyOverRate.get());
         rig.assertAllAccountedFor(110);
         engine.close();
+    }
+
+    @Test
+    void otherStatusesComeBeforeBusyAlsoForWhatHasWaitedTooLong() {
+        RfqRig.Session session = rig.session();
+        sendAndLetTheLastOnesWait(session, eurusd());
+        assertEquals(RfqStatus.NOT_READY.id, session.received.getLast().status);
+        assertEquals(0, rig.counters.busyWaiting.get());
+
+        price();
+        rig.controlWith(client(7, 1_000));
+        RfqRequest bad = eurusd();
+        bad.side = 0;
+        sendAndLetTheLastOnesWait(session, bad);
+        assertEquals(RfqStatus.BAD_REQUEST.id, session.received.getLast().status);
+        RfqRequest unknown = eurusd();
+        unknown.clientId = 99;
+        sendAndLetTheLastOnesWait(session, unknown);
+        assertEquals(RfqStatus.UNKNOWN_CLIENT.id, session.received.getLast().status);
+        assertEquals(0, rig.counters.busyWaiting.get());
+        sendAndLetTheLastOnesWait(session, eurusd());
+        assertEquals(RfqStatus.BUSY.id, session.received.getLast().status, "they did wait too long");
+    }
+
+    /** More than one turn reads, and the clock moves on before the next turn. */
+    private void sendAndLetTheLastOnesWait(RfqRig.Session session, RfqRequest request) {
+        int expected = session.received.size() + 2 * RequestServer.SESSION_LIMIT;
+        for (int i = 0; i < 2 * RequestServer.SESSION_LIMIT; i++) {
+            session.send(request);
+        }
+        awaitArrival(session);
+        rig.turn();
+        rig.now += RequestServer.MAX_WAIT_NANOS + 1;
+        rig.await(() -> session.received.size() == expected);
+    }
+
+    @Test
+    void aRaisedRateDoesNotCountForTheTimeBeforeIt() {
+        price();
+        RfqRig.Control control = rig.controlWith(client(7, 10));
+        RfqRig.Session session = rig.session();
+        assertEquals(10, quotedOf(7, 11, session));
+        rig.now += 9 * SECOND / 10;
+        ClientRecord raised = client(7, 1_000);
+        raised.revision = 2;
+        control.send(raised);
+        rig.await(() -> rig.service.clientCounters().forwarded.get() == 2);
+        rig.turn();
+        assertEquals(9, quotedOf(7, 20, session));
     }
 
     // --- Sessions

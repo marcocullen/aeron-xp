@@ -18,23 +18,38 @@ final class KnownClient {
     private long allowance;
     private long filledAt;
 
-    /** For a client heard of for the first time. A change of its record gives it nothing extra. */
-    void fill(long now) {
-        allowance = record.maxRequestsPerSecond * ONE_REQUEST;
+    /** One heard of for the first time, with all of its allowance. @param first copied */
+    KnownClient(ClientRecord first, long now) {
+        record.copyFrom(first);
+        allowance = first.maxRequestsPerSecond * ONE_REQUEST;
         filledAt = now;
+    }
+
+    /**
+     * Takes over a newer record. That gives the client nothing extra: until now the old rate counts, and the new one only
+     * from here on.
+     */
+    void change(ClientRecord newer, long now) {
+        fill(now);
+        record.copyFrom(newer);
     }
 
     /** Takes one request from the allowance. @return false if there is none left, and then nothing is taken */
     boolean take(long now) {
-        long rate = record.maxRequestsPerSecond;
-        long elapsed = Math.min(now - filledAt, FILL_NANOS);
-        // Also down, if the desk has lowered the rate.
-        allowance = Math.min(allowance + elapsed * rate, rate * ONE_REQUEST);
-        filledAt = now;
+        fill(now);
         if (allowance < ONE_REQUEST) {
             return false;
         }
         allowance -= ONE_REQUEST;
         return true;
+    }
+
+    /** Adds what has come back since the last time, at the rate of the record. If that was lowered, what is too much goes. */
+    private void fill(long now) {
+        long rate = record.maxRequestsPerSecond;
+        // After a second it is full in any case, and a very long time would overflow.
+        long elapsed = Math.min(now - filledAt, FILL_NANOS);
+        allowance = Math.min(allowance + elapsed * rate, rate * ONE_REQUEST);
+        filledAt = now;
     }
 }
