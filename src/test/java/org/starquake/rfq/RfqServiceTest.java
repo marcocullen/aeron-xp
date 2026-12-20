@@ -514,6 +514,7 @@ class RfqServiceTest {
             control.sendList(RfqRig.INSTANCE);
             rig.await(() -> rig.service.clientCounters().refused.get() == 1);
             assertEquals(RfqStatus.NOT_READY, session.statusOf(eurusd()), "another instance's list says nothing");
+            assertEquals(0, rig.counters.ready.get());
             control.sendList();
             rig.await(() -> rig.service.clientCounters().lists.get() == 2);
             assertEquals(RfqStatus.QUOTED, session.statusOf(eurusd()));
@@ -522,6 +523,7 @@ class RfqServiceTest {
             control.sendList();
             rig.await(() -> rig.service.clientCounters().lists.get() == 3);
             assertEquals(RfqStatus.QUOTED, session.statusOf(eurusd()), "once ready, always ready");
+            assertEquals(1, rig.counters.ready.get());
         }
         rig.now += 3600 * SECOND;
         price();

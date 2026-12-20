@@ -358,6 +358,42 @@ class PricingAgentTimesTest {
         assertEquals(List.of(995L, pair1PublishedAt - 1 - keptSince), sourceAndHeld.getLast());
     }
 
+    @Test
+    void soWasATickThatCameBeforeTheTierHadAnySettings() {
+        send(received(1_000, quote(1, 1, band(1, 100, 110))));
+        agent.doWork();
+        long seenAt = books.getLast().getLast();
+        assertEquals(List.of(List.of(995L, 0L)), sourceAndHeld, "only Platinum has settings, and it is open");
+
+        now += 600_000_000;
+        configs.change(1, GOLD, config -> { });
+        agent.doWork();
+
+        assertEquals(2, sourceAndHeld.size());
+        assertEquals(List.of(995L, pair1PublishedAt - 1 - seenAt), sourceAndHeld.getLast());
+    }
+
+    /** A look in the millisecond after a refusal sends nothing either, but that is our doing and no rule's. */
+    @Test
+    void aTickThatCameWhileARefusedChangeWaitedToBeTriedAgainWasNotKeptBack() {
+        configs.change(1, PLATINUM, config -> config.intervalMicros = 500_000);
+        settle();
+        now += 1_000_000;
+        publisher = quote -> false;
+        configs.change(1, PLATINUM, config -> config.skewTicks = 1);
+        agent.doWork();
+        publisher = this::accept;
+
+        now += TierThrottle.RETRY_NANOS / 2;
+        send(received(1_000, quote(1, 1, band(1, 100, 110))));
+        agent.doWork();
+        assertEquals(List.of(), sourceAndHeld, "too soon after the refusal");
+        now += TierThrottle.RETRY_NANOS;
+        agent.doWork();
+
+        assertEquals(List.of(List.of(995L, 0L)), sourceAndHeld);
+    }
+
     /** Unlike an interval, the desk's change is free to go whenever we get to it. So the refusal itself must end the wait. */
     @Test
     void norIsWaitingAfterARefusedChangeByTheDesk() {

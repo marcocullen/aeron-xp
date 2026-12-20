@@ -68,7 +68,8 @@ public final class RfqService implements AutoCloseable {
         streams.add(aeron.addSubscription(args.requestChannel(), RfqChannels.REQUEST_STREAM_ID, requests::onImage,
                 image -> { }));
 
-        serviceAgent = new RfqServiceAgent(args.instanceId(), quotes, clients, requests, toControl, clock);
+        serviceAgent = new RfqServiceAgent(args.instanceId(), quotes, clients, requests, toControl, clock,
+                counters);
         recordAgent = new ClientRecordAgent(records, ring, clientCounters);
         serviceRunner = new AgentRunner(RfqChannels.idleStrategy(), Throwable::printStackTrace, null, serviceAgent);
         recordRunner = new AgentRunner(new BackoffIdleStrategy(), Throwable::printStackTrace, null, recordAgent);
