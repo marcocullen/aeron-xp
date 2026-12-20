@@ -101,7 +101,10 @@ class ResponseChannelTest {
         good.ask(7);
         await(() -> !good.received.isEmpty(), good);
         assertEquals(List.of(-7L), good.received);
-        assertEquals(Publication.BACK_PRESSURED, toStuck.offer(message), "still stuck");
+        // The driver may have sent some more of what was waiting, which makes room. But it is stuck for good once half a
+        // term waits, and the window of the session that does not read is full.
+        await(() -> toStuck.offer(message) == Publication.BACK_PRESSURED);
+        assertTrue(toStuck.position() <= toStuck.termBufferLength() / 2 + 256 * 1024, "still stuck");
     }
 
     @Test

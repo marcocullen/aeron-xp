@@ -74,7 +74,7 @@ The way there is that of the tier settings, see [CONTROL.md](CONTROL.md) section
 What a client starts with: on, no markup and no skew, a minimum spread of 1, at most 25 million, and 1,000, 500, 100 or 50 requests a second from Platinum to Bronze. Name and tier cannot be
 changed on the page.
 
-The rate is an allowance of that many requests, full at the start and refilled evenly over a second. A change of the client's record gives it nothing extra.
+The rate is an allowance of that many requests, full at the start and refilled evenly over a second. A change of the client's record gives it nothing extra: the new rate counts from then on.
 
 The desk's page is `/control/clients/`: find a client by name or id, see its tier, change or pull it, for all pairs or one, and see whether each instance has it. Staging,
 conflicts, limits, the audit file and the warnings for unusual changes work as on the control panel.

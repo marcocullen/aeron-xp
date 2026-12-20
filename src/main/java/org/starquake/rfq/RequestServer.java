@@ -78,7 +78,10 @@ final class RequestServer {
         answer.instanceId = args.instanceId();
     }
 
-    /** Called by Aeron, on its own thread. It may only hand the image over. */
+    /**
+     * Called by Aeron, on its own thread or on ours: to ask for an answer stream runs Aeron's client for a moment, and that
+     * may be in the middle of looking after the sessions. So it may only hand the image over.
+     */
     void onImage(Image image) {
         arrived.add(image);
     }

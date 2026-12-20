@@ -60,7 +60,10 @@ final class QuoteReader {
         owners = new Engine[ClientTier.COUNT * (maxPairId + 1)];
     }
 
-    /** Called by Aeron, on its own thread. It may only hand the image over. */
+    /**
+     * Called by Aeron, on its own thread or on ours: to ask for an answer stream runs Aeron's client for a moment, and that
+     * may be in the middle of looking after the sessions. So it may only hand the image over.
+     */
     void onImage(int tierId, Image image) {
         arrived.add(new Engine(tierId, image));
     }
