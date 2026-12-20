@@ -131,7 +131,7 @@ class AnswerCheckerTest {
         checker.onAnswer(request, answer, now);
         drain();
         assertEquals(2, result.wrong, result.toJson());
-        assertEquals(0, result.notChecked());
+        assertEquals(0, result.unknown());
         assertTrue(result.examples.getFirst().contains("a price for Platinum, and the client is Gold"),
                 result.examples.toString());
     }
@@ -158,6 +158,35 @@ class AnswerCheckerTest {
     }
 
     @Test
+    void aPriceTooOldToBeHonestIsWrongEvenIfItsQuoteIsForgotten() {
+        ClientRecord record = record(1, 0, 0, 1);
+        send(record);
+        ClientQuote old = quote(1, 100_000 * TICK, 100_004 * TICK);
+        // Never sent to the checker, as if it had been replaced by later ones long ago.
+        RfqAnswer stuck = answer(record, old);
+        stuck.startTimeNanos = old.sendTimeNanos + AnswerChecker.MAX_SENT_AGO_NANOS;
+        stuck.storeTimeNanos[0] = stuck.startTimeNanos - 1;
+        checker.onAnswer(request, stuck, now);
+        // The service must not use what it has not heard for 2.5 s, whatever the engine's clock says.
+        RfqAnswer silent = answer(record, old);
+        silent.quoteSendTimeNanos[0] = RfqAnswer.UNKNOWN_TIME;
+        silent.startTimeNanos = silent.storeTimeNanos[0] + AnswerChecker.SILENT_NANOS;
+        checker.onAnswer(request, silent, now);
+        drain();
+        assertEquals(2, result.wrong, result.toJson());
+        assertTrue(result.examples.getFirst().contains("sent 3000 ms before the request"), result.examples.toString());
+
+        // A nanosecond younger, and all that we can say is that we have not heard it.
+        stuck.startTimeNanos--;
+        silent.startTimeNanos--;
+        checker.onAnswer(request, stuck, now);
+        checker.onAnswer(request, silent, now);
+        drain();
+        assertEquals(2, result.wrong, result.examples.toString());
+        assertEquals(2, result.unknownQuote);
+    }
+
+    @Test
     void whatItHasNotHeardOfItCannotJudge() {
         ClientRecord record = record(1, 0, 0, 1);
         ClientQuote first = quote(1, 100_000 * TICK, 100_004 * TICK);
@@ -174,9 +203,10 @@ class AnswerCheckerTest {
         ClientQuote again = quote(1, 100_007 * TICK, 100_009 * TICK);
         again.sendTimeNanos += 50;
         offer(secondEngine, new ClientQuoteCodec().encode(again, buffer, 0));
+        RfqAnswer ofTheOldOne = answer(record, first);
         // Its stream may take a moment to reach us.
         while (result.unknownEngine == 0) {
-            checker.onAnswer(request, answer(record, first), now);
+            checker.onAnswer(request, ofTheOldOne, now);
             drain();
             assertEquals(0, result.wrong, result.examples.toString());
         }
