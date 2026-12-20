@@ -27,7 +27,7 @@ public interface PriceBoard {
      * Finds the best matches.
      *
      * @param request checked already, see {@link RfqRequest#check}
-     * @param client  its record, which gives the tier and the overlay
+     * @param client  its record, checked already too, which gives the tier and the overlay
      * @param now     when work on the request began
      * @param into    gets the status ({@link RfqStatus#QUOTED}, {@link RfqStatus#NO_MATCH} or {@link RfqStatus#NO_PRICE}),
      *                the reason and the matches, with every time as the quote had it. The other fields are the caller's
