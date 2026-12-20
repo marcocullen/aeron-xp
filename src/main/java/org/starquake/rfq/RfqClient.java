@@ -1,13 +1,13 @@
 package org.starquake.rfq;
 
 /**
- * Asks for quotes: picks an instance, keeps to it, and moves on to the next one if it fails. Feature 28 builds it. The
- * simulator and the gateway of the page use it.
+ * Asks for quotes: picks an instance, keeps to it, and moves on to the next one if it fails.
+ * {@link AeronRfqClient} does it. The simulator and the gateway of the page use it.
  *
  * <p>One thread owns it and calls everything, and is the one the listener hears from. It never waits.
  */
 public interface RfqClient extends AutoCloseable {
-    /** In place of a ticket: the request could not be sent to any instance. */
+    /** In place of a ticket: no instance is connected, or as many requests as there is room for are waiting already. */
     long NOT_SENT = -1;
 
     /** Hears exactly one of these for each ticket. */
