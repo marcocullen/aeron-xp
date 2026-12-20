@@ -74,7 +74,7 @@ The way there is that of the tier settings, see [CONTROL.md](CONTROL.md) section
 What a client starts with: on, no markup and no skew, a minimum spread of 1, at most 25 million, and 1,000, 500, 100 or 50 requests a second from Platinum to Bronze. Name and tier cannot be
 changed on the page.
 
-The rate is an allowance of that many requests, full at the start and refilled evenly over a second.
+The rate is an allowance of that many requests, full at the start and refilled evenly over a second. A change of the client's record gives it nothing extra.
 
 The desk's page is `/control/clients/`: find a client by name or id, see its tier, change or pull it, for all pairs or one, and see whether each instance has it. Staging,
 conflicts, limits, the audit file and the warnings for unusual changes work as on the control panel.
@@ -142,7 +142,10 @@ Every request that can be read gets exactly one answer. One that cannot be read 
 | `BAD_REQUEST` | A field is unknown or out of range. With the field |
 | `UNKNOWN_CLIENT` | No record of this client, though the list is complete |
 | `NOT_READY` | The instance has not heard the whole list of clients yet |
-| `BUSY` | Over the client's rate, or the instance has too much waiting |
+| `BUSY` | Over the client's rate, or the instance has too much waiting: this request is known to have waited over 100 ms |
+
+The first that applies is the answer: `NOT_READY`, `BAD_REQUEST`, `UNKNOWN_CLIENT`, `BUSY` for waiting, `BUSY` for the rate, and then what the prices say. So only a request that
+gets as far as the prices takes something from the client's allowance.
 
 Each match has pair, band size, bid and ask (always both), the quote's stream sequence and `configRevision`, and the times below. The answer carries the revision of
 the client's record.
@@ -178,11 +181,14 @@ the times to take it apart, and the client adds the last one:
 
 - **A session's answer stream lives as long as the image of its requests.** `isConnected` does not tell: after a session has gone, its stream can report that it is connected again when another one
   joins, though it takes nothing and nobody hears it (`ResponseChannelTest`). Opening one must not wait for the driver: ask, and look again next turn.
+- Requests that arrive before their answer stream is usable are left in Aeron's buffer until it is. So they are answered late, not lost. Opening a session took about a third of a second
+  in a trial, so a client should connect to every instance beforehand, not when the first one fails.
 - One thread for prices and answers. Each turn it first reads waiting quotes, bounded as in `PricingAgent`, then answers a bounded batch of requests. So an
   answer uses the newest quotes that have arrived, and a flood of requests cannot starve the quotes.
 - The engine's rules hold: nothing allocated per message, no locks, no waiting, no exceptions for bad input, clocks injected,
   single-writer counters.
 - A quote without bands removes the price. So does a lost or replaced engine image, for what came from it.
+- If two engines price the same pair, the one whose image came last counts. What still waits from the older one is not kept, until the newer one has gone.
 - The engine repeats every price within a second. One not heard for 2.5 s is not used: the engine is gone or unreachable.
 - An answer that a client's stream will not take is dropped and counted. One slow client never delays another. `ADMIN_ACTION` is no refusal: Aeron was only moving on to its next
   buffer, so offer again.
@@ -258,6 +264,9 @@ Both services answer only their own pages, and report mistakes as the control pa
 | Clients and overlays, stream 4002 | on the channel of the tier settings | the same |
 | What an instance has, stream 4003 | to `localhost:40023`, where the control service listens | on the internal network |
 | Page | `127.0.0.1:8083`, `RFQ_PORT` to change it | on the network that publishes ports, and published on `127.0.0.1` only |
+
+Aeron maps three terms for each stream, 16 MB each unless told. So `RfqChannels` makes them 4 MB for answers and 1 MB for requests: 15 MB of shared memory for a connection instead of 96,
+in the instance's driver. The client's driver has the same.
 
 Requests and answers are in `rfq-schema.xml`, schema 400. Client records and what an instance has are in `config-schema.xml`. Port 8080 stays free: the owner uses it.
 
