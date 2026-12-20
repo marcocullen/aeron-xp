@@ -86,3 +86,60 @@ test('it serves the panel, and leads to it', async () => {
     assert.match((await ask('GET', '/control/')).body, /Price control/);
     assert.equal((await ask('GET', '/../sample-desk.json')).status, 404);
 });
+
+// --- Clients, as docs/RFQ.md says
+
+const clientsSample = JSON.parse(readFileSync(new URL('../sample-clients.json', import.meta.url)));
+/** The fields of every object, whatever the number of things in a list. */
+const fieldsOf = (value) => (value === null || typeof value !== 'object' ? null : Array.isArray(value) ? value.slice(0, 1).map(fieldsOf)
+    : Object.fromEntries(Object.entries(value).map(([key, each]) => [key, fieldsOf(each)]).sort()));
+
+async function clientChange(id, values = {}) {
+    const { body: { clients: [{ name, tier, revision, id: same, ...client }] } } = await ask('GET', `/clients?ids=${id}`);
+    return { id: same, basedOnRevision: revision, client: { ...client, ...values } };
+}
+const postClients = (...changes) => ask('POST', '/clients/changes', { changes });
+
+test('clients and their events have the shape of the sample', async () => {
+    const { body } = await ask('GET', '/clients?find=gold%20client%202');
+    const { pairs, clients, ...rest } = body;
+    const { pairs: samplePairs, clients: sampleClients, ...sampleRest } = clientsSample.found;
+    assert.deepEqual([fieldsOf(rest), rest.limits], [fieldsOf(sampleRest), sampleRest.limits]);
+    assert.deepEqual(fieldsOf(pairs), fieldsOf(samplePairs));
+    assert.deepEqual(fieldsOf(clients[0]), fieldsOf(sampleClients[1]));
+
+    const event = await new Promise((resolve, reject) => {
+        request({ host: 'localhost', port, path: '/clients/events' }, (response) => {
+            response.once('data', (data) => {
+                resolve(JSON.parse(String(data).slice('data: '.length)));
+                response.destroy();
+            });
+        }).on('error', reject).end();
+    });
+    assert.deepEqual(fieldsOf(event), fieldsOf(clientsSample.events));
+});
+
+test('clients are found by name and by id, at most 50 at once', async () => {
+    const found = async (query) => (await ask('GET', `/clients?${query}`)).body;
+    const all = await found('find=');
+    assert.deepEqual([all.total, all.matched, all.clients.length], [5000, 5000, 50]);
+    assert.deepEqual(all.clients.slice(0, 4).map(({ tier }) => tier), [1, 2, 3, 4]);
+    assert.deepEqual((await found('find=4711')).clients.map(({ id }) => id), [4711]);
+    assert.deepEqual((await found('ids=7,2')).clients.map(({ id }) => id), [2, 7]);
+    assert.equal((await ask('GET', '/clients?ids=x')).status, 400);
+});
+
+test('a change to clients is all or nothing, and an outdated one is a conflict', async () => {
+    const { general } = (await clientChange(20)).client;
+    const good = await clientChange(20, { general: { ...general, skewTicks: 4 } });
+    const bad = await clientChange(21, { pairs: { EURUSD: { ...general, skewTicks: 101 } } });
+    const refused = await postClients(good, bad);
+    assert.equal(refused.status, 400);
+    assert.deepEqual(refused.body.problems.map(({ client, pair, field }) => [client, pair, field]), [[21, 'EURUSD', 'skewTicks']]);
+    assert.equal((await clientChange(20)).client.general.skewTicks, 0);
+    const { status, body: { revision } } = await postClients(good);
+    assert.equal(status, 200);
+    assert.deepEqual(await postClients(good), { status: 409, body: { conflicts: [{ id: 20, revision }] } });
+    const elsewhere = { 'Content-Type': 'application/json', Origin: 'http://elsewhere.example' };
+    assert.equal((await ask('POST', '/clients/changes', '{}', elsewhere)).status, 403);
+});

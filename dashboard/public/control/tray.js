@@ -30,10 +30,34 @@ export function listCells(desk, cells) {
         .map(([label, some]) => `${label}: ${some.map((cell) => cell.pair.symbol).join(', ')}`);
 }
 
+/** How the panel names its cells and their edits. The clients' page has words of its own. */
+export const cellWords = (desk) => ({
+    noun: 'cell',
+    name: (cells) => nameCells(desk, cells),
+    /** A line of the summary: what it is about, what changes, all of them, and the old and new value. */
+    line: ({ field, tier, from, to, cells }) => {
+        const symbols = cells.map((cell) => cell.pair.symbol);
+        return {
+            where: symbols.length > 3 ? `${symbols.length} pairs` : symbols.join(', '),
+            what: `${desk.tierLabel(tier)} ${fieldPhrase(field, desk.bandVolumes)}`,
+            title: symbols.join(', '), from: show(field, from), to: showWithUnit(field, to),
+        };
+    },
+    /** What someone else did, and what is staged here. On or off is never a conflict, so there is always something. */
+    conflict: ({ staged: { base, values }, config }) => ({
+        theirs: FIELDS.filter((field) => valueOf(base, field) !== valueOf(config, field))
+            .map((field) => `${fieldName(field, desk.bandVolumes)} ${show(field, valueOf(base, field))} → ${
+                showWithUnit(field, valueOf(config, field))}`),
+        yours: FIELDS.filter(({ id }) => values.has(id))
+            .map((field) => `${fieldName(field, desk.bandVolumes)} → ${showWithUnit(field, values.get(field.id))}`),
+    }),
+    problem: ({ cell, field, text }) => `${nameCells(desk, [cell])} ${fieldPhrase(field, desk.bandVolumes)}: ${text}`,
+});
+
 /** A line about something sent, as `{ level, text }`. */
-export function tell(desk, entry, now) {
+export function tell(desk, entry, now, words = cellWords(desk)) {
     const [doing, done] = KINDS[entry.kind];
-    const what = nameCells(desk, entry.cells);
+    const what = words.name(entry.cells);
     const waited = seconds(now - entry.at);
     switch (entry.state) {
         case 'sending':
@@ -52,10 +76,9 @@ export function tell(desk, entry, now) {
 }
 
 export class Tray {
-    /** @param on `go(cell, fieldId)` and `changed()`. */
-    constructor(desk, on) {
-        this.desk = desk;
-        this.on = on;
+    /** @param on `go(cell, line)`, with a line of the summary or a problem, and `changed()`. */
+    constructor(desk, on, words = cellWords(desk)) {
+        Object.assign(this, { desk, on, words });
         $('discard').addEventListener('click', () => {
             desk.discard();
             on.changed();
@@ -69,7 +92,7 @@ export class Tray {
         const typed = desk.cells().some((cell) => cell.typed.size > 0);
         const why = desk.whyNotSend(streamLive);
         const changes = lines.reduce((total, line) => total + line.cells.length, 0);
-        write($('tray-title'), changes === 0 ? 'Staged' : `Staged: ${plural(changes, 'change')} in ${plural(staged.length, 'cell')}`);
+        write($('tray-title'), changes === 0 ? 'Staged' : `Staged: ${plural(changes, 'change')} in ${plural(staged.length, this.words.noun)}`);
         write($('why-not'), why === null || (staged.length === 0 && !typed) ? '' : why);
         $('send').disabled = why !== null;
         $('discard').disabled = desk.sending || (staged.length === 0 && !typed);
@@ -79,7 +102,7 @@ export class Tray {
 
     #drawSent(note) {
         const entry = this.desk.log[0];
-        const told = note ? { level: 'info', text: note } : entry ? tell(this.desk, entry, Date.now())
+        const told = note ? { level: 'info', text: note } : entry ? tell(this.desk, entry, Date.now(), this.words)
             : { level: 'none', text: 'Nothing sent from this page yet' };
         const line = $('sent');
         if (line.dataset.level !== told.level || line.childNodes.length !== 2) {
@@ -93,65 +116,52 @@ export class Tray {
     }
 
     #drawList(lines) {
-        const { desk } = this;
-        const conflicts = desk.conflicts();
-        const problems = desk.problems();
+        const { desk, words } = this;
+        const conflicts = desk.conflicts().map((cell) => ({ cell, ...words.conflict(cell) }));
+        const problems = desk.problems().map((problem) => ({ problem, text: words.problem(problem) }));
+        const changes = lines.map((line) => ({ line, words: words.line(line) }));
         const key = JSON.stringify([desk.sending,
-            conflicts.map((cell) => [cell.pair.symbol, cell.tier, cell.config.revision, [...cell.staged.values]]),
-            problems.map(({ cell, field, text }) => [cell.pair.symbol, cell.tier, field.id, text]),
-            lines.map((line) => [line.field.id, line.tier, line.from, line.to, line.cells.map((cell) => cell.pair.symbol)])]);
+            conflicts.map(({ cell, theirs, yours }) => [words.name([cell]), cell.config.revision, theirs, yours]),
+            problems.map(({ text }) => text), changes.map((each) => each.words)]);
         const list = $('staged');
         if (list.dataset.key === key) {
             return;
         }
         list.dataset.key = key;
-        list.replaceChildren(...conflicts.map((cell) => this.#conflict(cell)), ...problems.map((each) => this.#problem(each)),
-            ...lines.map((line) => this.#line(line)));
+        list.replaceChildren(...conflicts.map((each) => this.#conflict(each)), ...problems.map((each) => this.#problem(each)),
+            ...changes.map((each) => this.#line(each)));
         if (list.childElementCount === 0) {
             list.append(el('li', 'sub empty', 'Changes wait here until you send them. They go as one request: all or none.'));
         }
     }
 
-    #conflict(cell) {
-        const { desk } = this;
-        const { base, values } = cell.staged;
-        // On or off is never a conflict, so there is always something here.
-        const theirs = FIELDS.filter((field) => valueOf(base, field) !== valueOf(cell.config, field))
-            .map((field) => `${fieldName(field, desk.bandVolumes)} ${show(field, valueOf(base, field))} → ${
-                showWithUnit(field, valueOf(cell.config, field))}`);
-        const yours = FIELDS.filter(({ id }) => values.has(id))
-            .map((field) => `${fieldName(field, desk.bandVolumes)} → ${showWithUnit(field, values.get(field.id))}`);
+    #conflict({ cell, theirs, yours }) {
         const settle = (how) => () => {
             how();
             this.on.changed();
         };
         const keep = button('Keep mine on top', '', settle(() => cell.rebase()));
-        const drop = button('Drop mine', '', settle(() => desk.discard([cell])));
+        const drop = button('Drop mine', '', settle(() => this.desk.discard([cell])));
         return el('li', 'conflict', el('span', 'mark critical'), el('span', 'what',
-            el('b', '', `${nameCells(desk, [cell])} was changed by someone else`),
+            el('b', '', `${this.words.name([cell])} was changed by someone else`),
             el('span', '', `Theirs: ${theirs.join(', ')}`), el('span', '', `Yours: ${yours.join(', ')}`)),
             el('span', 'buttons', keep, drop));
     }
 
-    #problem({ cell, field, text }) {
-        const go = button(`${nameCells(this.desk, [cell])} ${fieldPhrase(field, this.desk.bandVolumes)}: ${text}`, 'plain',
-            () => this.on.go(cell, field.id));
+    #problem({ problem, text }) {
+        const go = button(text, 'plain', () => this.on.go(problem.cell, problem));
         return el('li', 'problem', el('span', 'mark critical'), go);
     }
 
-    #line({ field, tier, from, to, cells }) {
-        const { desk } = this;
-        const symbols = cells.map((cell) => cell.pair.symbol);
-        const where = symbols.length > 3 ? `${symbols.length} pairs` : symbols.join(', ');
-        const go = button('', 'plain', () => this.on.go(cells[0], field.id));
-        go.append(el('b', '', where), ` ${desk.tierLabel(tier)} ${fieldPhrase(field, desk.bandVolumes)} `,
-            el('s', '', show(field, from)), ' → ', el('b', '', showWithUnit(field, to)));
-        go.title = symbols.join(', ');
+    #line({ line, words: { where, what, title, from, to } }) {
+        const go = button('', 'plain', () => this.on.go(line.cells[0], line));
+        go.append(el('b', '', where), ` ${what} `, ...from === null ? [] : [el('s', '', from), ' → '], el('b', '', to));
+        go.title = title;
         const drop = button('✕', 'cross', () => {
-            cells.forEach((cell) => desk.unstage(cell, field.id));
+            this.desk.drop(line);
             this.on.changed();
         });
-        drop.disabled = desk.sending;
+        drop.disabled = this.desk.sending;
         drop.setAttribute('aria-label', `Drop ${go.textContent}`);
         return el('li', '', go, drop);
     }

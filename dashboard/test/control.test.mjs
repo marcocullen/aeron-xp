@@ -474,13 +474,12 @@ test('every pull that failed stays until an engine has confirmed it', async () =
     assert.deepEqual(desk.latePulls(), []);
 });
 
-test('a cell never heard from is not confirmed, on or off, and can be pulled again', () => {
+test('a cell never heard from is not confirmed, on or off', () => {
     const { desk } = start(change('AUDUSD', 1, REVISION, { enabled: false }));
     const cell = desk.cell('AUDUSD', 1);
     assert.deepEqual(desk.stateOf(cell), { id: 'pending', level: 'warning', text: 'Pulling' });
     assert.equal(desk.stateOf(desk.cell('AUDUSD', 2)).text, 'Pending');
     assert.equal(desk.isOld(cell), true);
-    assert.deepEqual(desk.toPull([cell]), [cell]);
 });
 
 test('a resume that is refused leaves the alarm of the pull, and one that is taken ends it', async () => {
@@ -635,13 +634,57 @@ test('a staged edit never switches a cell on, whatever is copied', async () => {
     assert.ok(FIELDS.every(({ key }) => key !== 'enabled'));
 });
 
-test('a cell that is off is left alone, unless we cannot be sure', () => {
-    const { desk } = start();
-    const { cells } = desk.pair('USDJPY');
-    assert.equal(desk.toPull(cells).length, 3);
-    assert.equal(desk.toPull(cells, false).length, 4);
-    desk.begin('resume', [cells[3]]);
-    assert.equal(desk.toPull(cells).length, 4, 'it is being resumed');
+test('a cell that looks off is pulled too, until the service has really switched it off', async () => {
+    const { desk, clock, message, next } = start();
+    const cell = desk.cell('USDJPY', 4);
+    const was = cell.config.revision;
+    assert.equal(desk.stateOf(cell).text, 'Off');
+    // Someone resumed it, and the first message we get is still from before that.
+    const conflict = { status: 409, body: { conflicts: [{ pair: 'USDJPY', tier: 4, revision: was + 7 }] } };
+    let meanwhile;
+    const { sender, asked, newest } = service(desk, clock, conflict, () => {
+        meanwhile = desk.stateOf(cell).text;
+        newest.message = { ...structuredClone(message), time: message.time + 200 };
+        change('USDJPY', 4, was + 7, { enabled: true })(newest.message);
+        return conflict;
+    }, ok(was + 9));
+    newest.message = { ...structuredClone(message), time: message.time + 100 };
+    await sender.pull([cell]);
+    assert.deepEqual(asked.map(({ changes: [{ basedOnRevision, config }] }) => [basedOnRevision, config.enabled]),
+        [[was, false], [was, false], [was + 7, false]]);
+    assert.equal(meanwhile, 'Pulling');
+    assert.equal(desk.stateOf(cell).text, 'Pulling');
+    next(250, (later) => {
+        change('USDJPY', 4, was + 9, { enabled: false })(later);
+        live(later);
+    });
+    assert.equal(desk.stateOf(cell).text, 'Off');
+});
+
+test('off in an old message is no answer to a pull', async () => {
+    const at = (revision) => ({ status: 409, body: { conflicts: [{ pair: 'USDJPY', tier: 4, revision }] } });
+    // The message is as old as what we have, or has their pull but not the resume after it.
+    for (const [first, inMessageBy] of [[new Error('cut'), 0], [at(REVISION + 7), 3]]) {
+        const { desk, clock, message } = start();
+        const cell = desk.cell('USDJPY', 4);
+        const { sender, asked, newest } = service(desk, clock, first, ok(REVISION + 9));
+        newest.message = { ...structuredClone(message), time: message.time + 100 };
+        change('USDJPY', 4, cell.config.revision + inMessageBy, { enabled: false })(newest.message);
+        await sender.pull([cell]);
+        assert.equal(asked.length, 2);
+        assert.equal(desk.log[0].waiting.get(cell), REVISION + 9);
+    }
+});
+
+test('a failed pull of a cell that looks off stays an alarm until a newer message', async () => {
+    const { desk, clock, next } = start();
+    const cell = desk.cell('USDJPY', 4);
+    const { sender } = service(desk, clock, { status: 400, body: {} }, ok(REVISION + 50));
+    await sender.pull([cell]);
+    await sender.pull([desk.cell('EURUSD', 1)]);
+    assert.ok(desk.latePulls().includes(cell), 'another pull that was taken says nothing about this one');
+    next(250);
+    assert.ok(!desk.latePulls().includes(cell));
 });
 
 // --- A second look

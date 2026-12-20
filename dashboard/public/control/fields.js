@@ -5,7 +5,7 @@
 const MILLIS = [0, 1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10_000, 30_000, 60_000].map((each) => each * 1000);
 const MILLI_BPS = [0, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10_000, 20_000, 50_000, 100_000];
 
-const PIPS = { unit: 'pips', digits: 1, fixed: true };
+export const PIPS = { unit: 'pips', digits: 1, fixed: true };
 const MS = { unit: 'ms', digits: 3, ladder: () => MILLIS };
 
 const markup = (band) => ({
@@ -59,6 +59,9 @@ export const sameValues = (one, other) => FIELDS.every((field) => valueOf(one, f
 
 /** Moves the decimal point of a whole number to the left. */
 export function decimal(value, digits, fixed) {
+    if (digits === 0) {
+        return String(value);
+    }
     const text = String(Math.abs(value)).padStart(digits + 1, '0');
     const fraction = fixed ? text.slice(-digits) : text.slice(-digits).replace(/0+$/, '');
     return (value < 0 ? '-' : '') + text.slice(0, -digits) + (fraction ? `.${fraction}` : '');
@@ -78,7 +81,8 @@ export function parse(field, text) {
     }
     const fraction = (match[3] ?? '').replace(/0+$/, '');
     if (fraction.length > field.digits) {
-        return { problem: `The smallest step is ${decimal(1, field.digits, true)} ${field.unit}` };
+        return { problem: field.digits === 0 ? 'Must be a whole number'
+            : `The smallest step is ${decimal(1, field.digits, true)} ${field.unit}` };
     }
     const size = Number(match[2] + fraction.padEnd(field.digits, '0'));
     // Not -0, which is a different value to some comparisons.
@@ -98,9 +102,9 @@ export function limitsOf(field, config, limits) {
 }
 
 /** Everything the service would refuse, as `{ field, text }`. */
-export function check(config, limits) {
+export function check(config, limits, fields = FIELDS) {
     const problems = [];
-    for (const field of FIELDS) {
+    for (const field of fields) {
         const value = valueOf(config, field);
         const [lowest, highest] = limitsOf(field, config, limits);
         if (!Number.isSafeInteger(value) || value < lowest || value > highest) {

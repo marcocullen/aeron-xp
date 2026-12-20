@@ -53,7 +53,7 @@ public final class SnapshotServer implements AutoCloseable {
         this.access = access;
         server = HttpServer.create(address, 0);
         server.setExecutor(executor);
-        serve("/events", this::events);
+        serve("/events", events(snapshots));
         serve("/snapshot", this::snapshot);
         HttpHandler files = Files.isDirectory(staticDir)
                 ? SimpleFileServer.createFileHandler(staticDir.toAbsolutePath().normalize())
@@ -105,23 +105,26 @@ public final class SnapshotServer implements AutoCloseable {
         }
     }
 
-    private void events(HttpExchange exchange) throws IOException {
-        exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
-        exchange.getResponseHeaders().set("Cache-Control", "no-cache");
-        try (exchange) {
-            // Length 0 means "not known yet".
-            exchange.sendResponseHeaders(200, 0);
-            OutputStream body = exchange.getResponseBody();
-            long seen = 0;
-            while (true) {
-                LatestSnapshot.Snapshot next = snapshots.awaitAfter(seen);
-                body.write(("data: " + next.json() + "\n\n").getBytes(StandardCharsets.UTF_8));
-                body.flush();
-                seen = next.number();
+    /** Every snapshot from now on, as server-sent events. For one more stream of them beside {@code /events}. */
+    public static HttpHandler events(LatestSnapshot snapshots) {
+        return exchange -> {
+            exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+            exchange.getResponseHeaders().set("Cache-Control", "no-cache");
+            try (exchange) {
+                // Length 0 means "not known yet".
+                exchange.sendResponseHeaders(200, 0);
+                OutputStream body = exchange.getResponseBody();
+                long seen = 0;
+                while (true) {
+                    LatestSnapshot.Snapshot next = snapshots.awaitAfter(seen);
+                    body.write(("data: " + next.json() + "\n\n").getBytes(StandardCharsets.UTF_8));
+                    body.flush();
+                    seen = next.number();
+                }
+            } catch (IOException | InterruptedException e) {
+                // The browser has gone, or we are shutting down. Either way this stream is over.
             }
-        } catch (IOException | InterruptedException e) {
-            // The browser has gone, or we are shutting down. Either way this stream is over.
-        }
+        };
     }
 
     /** Answers and closes the exchange. */

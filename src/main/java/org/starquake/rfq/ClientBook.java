@@ -61,14 +61,11 @@ final class ClientBook {
     private void onRecord() {
         KnownClient client = clients.get(received.clientId);
         if (client == null) {
-            client = new KnownClient();
-            client.record.copyFrom(received);
-            client.fill(now);
-            clients.put(received.clientId, client);
+            clients.put(received.clientId, new KnownClient(received, now));
             digest.onRecord(received.clientId, 0, received.revision);
         } else {
             digest.onRecord(received.clientId, client.record.revision, received.revision);
-            client.record.copyFrom(received);
+            client.change(received, now);
         }
     }
 
