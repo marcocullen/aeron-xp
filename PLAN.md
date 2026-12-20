@@ -173,7 +173,7 @@ The design, the contract and what done means for each feature are in [docs/RFQ.m
 | 27 | RFQ service | pending |
 | 28 | RFQ client with failover, and a simulation of 5,000 clients | pending |
 | 29 | RFQ page, with the live age of a price and the round trip | pending |
-| 30 | Client overlays: set by the desk, for one named client | pending |
+| 30 | Client overlays: set by the desk, for one named client | done (GitHub #38) |
 | 31 | Run it all with two instances, and show how many clients it carries and the time from vendor to client | pending |
 
 ## Backlog

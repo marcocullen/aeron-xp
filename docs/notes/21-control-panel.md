@@ -43,6 +43,7 @@ flowchart LR
 - **Off is only off when an engine says so.** A pull that failed or takes more than a second is named in the alarm until an
   engine has confirmed it, and "Pull again" pulls all of those. After the service restarts it has not heard the engine yet. Then
   every cell is pending, also those that are set to off.
+- **What looks off is pulled too.** Someone may have resumed it since the last message. Only the service knows, so a pull is always sent.
 - **Pull and Resume never share a place.** A button that changes from one to the other turns a second click into the opposite, and
   with two traders the first click may not be yours. A pull button only ever pulls.
 - **Resuming is never urgent.** One cell goes at once. More than one always asks, and names those that the last pull from this page

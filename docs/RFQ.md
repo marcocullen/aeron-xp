@@ -47,7 +47,7 @@ replaces the general one completely.
 | `markupTicks` | Added to each side. Negative is a discount | -50 to 200 |
 | `skewTicks` | Added to both sides, as for a tier | -100 to 100 |
 | `minSpreadTicks` | After the above, a tighter price is widened evenly, rounding away from the middle | 1 to 5,000 |
-| `maxAmount` | Larger requests get no price | above 0 |
+| `maxAmount` | Larger requests get no price | 1 to 2^53 - 1 |
 | `maxRequestsPerSecond` | For the client, not per pair | 1 to 10,000 |
 
 `bid = tier bid - markup + skew`, `ask = tier ask + markup + skew`, then the minimum spread. All in ticks, so nothing needs rounding except the widening. No
@@ -75,6 +75,20 @@ What a client starts with: on, no markup and no skew, a minimum spread of 1, at 
 changed on the page.
 
 The rate is an allowance of that many requests, full at the start and refilled evenly over a second.
+
+**Pulling a client** for all pairs switches off its general setting and every pair's own, because a pair's own would otherwise go on. Pulling one
+pair without a setting of its own gives it a copy of the general one, switched off.
+
+**Saved state.** Three files in the control service's state directory. Rewriting 5,000 clients for each change takes 27 ms, too slow for 100 changes a second, so:
+
+| File | What is in it |
+|---|---|
+| `clients-changes.jsonl` | A line for each request that was accepted, synced to disk before the answer and before anything is sent. Requests that wait at the same moment share one sync |
+| `clients.json` | The whole list. The changes are folded into it, atomically, at each start, at a clean stop, and when their file passes 16 MB |
+| `clients-audit.jsonl` | A line for each client changed, old and new. Not synced each time. What a power cut takes is put back from the changes |
+
+- A torn last line of the changes was never answered, and is ignored. If the files do not fit together the service does not start, rather than guess.
+- At a start every client gets a new revision, as the tier settings do, so an instance that kept running takes over what is saved.
 
 The desk's page is `/control/clients/`: find a client by name or id, see its tier, change or pull it, for all pairs or one, and see whether each instance has it. Staging,
 conflicts, limits, the audit file and the warnings for unusual changes work as on the control panel.
@@ -246,8 +260,12 @@ Both services answer only their own pages, and report mistakes as the control pa
 **The control service, port 8081.** The messages are in [`dashboard/sample-clients.json`](../dashboard/sample-clients.json): `found`, `events` and `changes`.
 
 - `GET /clients?find=text` finds clients in the same way, with all that is set for them, and says how many there are in all.
+  `GET /clients?ids=2,7` gives these, 1 to 50 of them.
 - `GET /clients/events`: server-sent events, once a second: what the control service has, and each instance it has heard, with whether everything set is live there.
+  `revision` is that of the newest change. An instance's `revision` says that it has every change up to that one, or is `null` if we cannot tell. So a change is in use once
+  every instance that can be heard is there. One not heard for 3 s is never `live`.
 - `POST /clients/changes` changes all of these clients, or none. A client is complete: a pair that is left out has no setting of its own any more. 200, 400, 403, 409, 413, 415 and 500 as for `POST /changes`.
+  At most 1,000 clients in one request. A problem names the `client`, `pair` and `field`, each `null` if it is not about one. `maxAmount` is at most 2^53 - 1, the largest whole number a browser can hold.
 
 ## Addresses
 
