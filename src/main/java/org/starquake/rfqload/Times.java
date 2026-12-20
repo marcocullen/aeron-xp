@@ -10,8 +10,11 @@ final class Times {
 
     final Histogram histogram = new Histogram(HIGHEST_NANOS, SIGNIFICANT_DIGITS);
 
-    /** Less than 0 counts as 0: the clocks of two processes may differ by a little. */
+    /** Times below 0, which count as 0. More than a few mean that the clocks of two processes do not compare. */
+    private long negative;
+
     void record(long nanos) {
+        negative += nanos < 0 ? 1 : 0;
         histogram.recordValue(Math.clamp(nanos, 0, HIGHEST_NANOS));
     }
 
@@ -25,6 +28,6 @@ final class Times {
 
     String toJson() {
         return "{\"count\":" + histogram.getTotalCount() + ",\"p50\":" + percentile(50) + ",\"p99\":" + percentile(99)
-                + ",\"p999\":" + percentile(99.9) + ",\"max\":" + max() + "}";
+                + ",\"p999\":" + percentile(99.9) + ",\"max\":" + max() + ",\"negative\":" + negative + "}";
     }
 }

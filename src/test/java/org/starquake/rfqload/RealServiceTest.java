@@ -29,7 +29,7 @@ class RealServiceTest {
     /** One instance with a Media Driver of its own, as its process would have. */
     private static final class Instance implements AutoCloseable {
         private final String requests = "aeron:udp?endpoint=localhost:" + FreePort.udp();
-        private final String answers = "aeron:udp?control-mode=response|control=localhost:" + FreePort.udp();
+        private final String answers = "aeron:udp?control-mode=response|term-length=256k|control=localhost:" + FreePort.udp();
         private final MediaDriver driver = MediaDriver.launch(RfqChannels.driverContext());
         private final Aeron aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(driver.aeronDirectoryName()));
         private final RfqService service;
@@ -57,7 +57,7 @@ class RealServiceTest {
         try (PlayedMarket market = new PlayedMarket(1_000, 4_000, 200);
              Instance one = new Instance(1, market);
              Instance two = new Instance(2, market);
-             RfqLoad load = new RfqLoad(LoadOptions.parse("clients=1000", "connections=8", "rate=2000", "seconds=3",
+             RfqLoad load = new RfqLoad(LoadOptions.parse("clients=1000", "connections=4", "rate=2000", "seconds=3",
                      "warmup=1", "requests=" + one.requests + "," + two.requests,
                      "answers=" + one.answers + "," + two.answers, "quotesFrom=" + market.quotesFrom(),
                      "clientsFrom=" + market.clientsFrom(), "checkOneIn=5"))) {

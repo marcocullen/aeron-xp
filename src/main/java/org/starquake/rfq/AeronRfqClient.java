@@ -22,9 +22,12 @@ import java.util.random.RandomGenerator;
  * <p><b>Which instance.</b> It keeps to one until that one fails: an attempt gets no answer in time, the connection
  * goes, or it says {@link RfqStatus#NOT_READY}. New requests then go to the next one at once. Those in flight wait out
  * their own time, or go at once if the connection is gone, so all of them have reached the other instance within one
- * timeout. An instance that failed is used again when it answers a second attempt in time, or after it has connected
- * anew. If all have failed, it stays where it is, and each second attempt tries another one. So there is no time to
- * wait before trying again.
+ * timeout.
+ *
+ * <p>An instance that failed is trusted again when it answers in time a request that it was sent <i>after</i> that, or
+ * has connected anew. What it still answers of the earlier ones says nothing: one that loses some answers sends the
+ * others. If all have failed, it stays where it is, and each second attempt tries another one. So a session moves at
+ * most once for each failure, and there is no time to wait before trying again.
  *
  * <p><b>Back-pressure is not a lost request.</b> A burst larger than Aeron's window is kept and sent in order as the
  * window opens. Its time to wait for an answer runs from {@link #ask}, not from then. Only with {@code maxInFlight}
@@ -34,6 +37,7 @@ import java.util.random.RandomGenerator;
  * listener may call {@link #ask}, but not {@link #doWork}.
  */
 public final class AeronRfqClient implements RfqClient {
+    public static final int MAX_IN_FLIGHT = 1 << 20;
     public static final long DEFAULT_TIMEOUT_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
 
     /**
@@ -81,7 +85,7 @@ public final class AeronRfqClient implements RfqClient {
      */
     public AeronRfqClient(Aeron aeron, List<Instance> instances, NanoClock clock, RandomGenerator random,
                           long timeoutNanos, int maxInFlight, RfqClientCounters counters, Listener listener) {
-        if (instances.isEmpty() || timeoutNanos <= 0 || maxInFlight < 1 || maxInFlight > 1 << 20) {
+        if (instances.isEmpty() || timeoutNanos <= 0 || maxInFlight < 1 || maxInFlight > MAX_IN_FLIGHT) {
             throw new IllegalArgumentException(
                     "instances=" + instances + " timeoutNanos=" + timeoutNanos + " maxInFlight=" + maxInFlight);
         }
@@ -126,6 +130,7 @@ public final class AeronRfqClient implements RfqClient {
     @Override
     public int doWork() {
         int work = 0;
+        long now = clock.nanoTime();
         for (Link link : links) {
             if (!link.isOpen()) {
                 link.finishOpening();
@@ -133,14 +138,13 @@ public final class AeronRfqClient implements RfqClient {
             }
             work += link.sendWaiting();
             boolean connected = link.isConnected();
-            int read = link.answers.poll(link.handler, FRAGMENT_LIMIT);
-            work += read;
-            // After a pause of this thread the answers may all be here and only wait to be read. Those are not late, so
-            // give up on nothing until the stream is empty.
-            if (read == 0) {
-                work += connected ? giveUpOnOverdue(link) : giveUpOnAll(link);
-                link.lookAfterConnection(connected);
+            work += link.answers.poll(link.handler, FRAGMENT_LIMIT);
+            if (!connected || link.isFirstOverdue(now)) {
+                // After a pause of this thread the answer may be here and only wait to be read. Then it is not late.
+                work += link.readAllThatIsHere();
+                work += giveUp(link, !connected, now);
             }
+            link.lookAfterConnection(connected);
         }
         return work;
     }
@@ -205,21 +209,11 @@ public final class AeronRfqClient implements RfqClient {
         }
     }
 
-    private int giveUpOnOverdue(Link link) {
+    /** On all, or on those that were overdue at that time. They are in the order in which they were asked. */
+    private int giveUp(Link link, boolean all, long now) {
         int count = 0;
-        long now = clock.nanoTime();
-        while (link.first != null && now - link.first.askedNanos >= timeoutNanos) {
-            counters.timeouts.incrementOrdered();
-            giveUpOnFirst(link);
-            count++;
-        }
-        return count;
-    }
-
-    private int giveUpOnAll(Link link) {
-        int count = 0;
-        while (link.first != null) {
-            counters.disconnected.incrementOrdered();
+        while (all ? link.first != null : link.isFirstOverdue(now)) {
+            (all ? counters.disconnected : counters.timeouts).incrementOrdered();
             giveUpOnFirst(link);
             count++;
         }
@@ -228,7 +222,7 @@ public final class AeronRfqClient implements RfqClient {
 
     private void giveUpOnFirst(Link link) {
         Slot slot = link.first;
-        link.failed = true;
+        link.fail();
         link.remove(slot);
         if (!askAgain(slot, link)) {
             free(slot);
@@ -274,9 +268,13 @@ public final class AeronRfqClient implements RfqClient {
         }
         slot.answeredId = id;
         link.remove(slot);
-        link.failed = answer.status == RfqStatus.NOT_READY.id;
-        if (link.failed && askAgain(slot, link)) {
-            return;
+        if (answer.status == RfqStatus.NOT_READY.id) {
+            link.fail();
+            if (askAgain(slot, link)) {
+                return;
+            }
+        } else if (id >>> slotBits > link.failedAtAttempt) {
+            link.failed = false;
         }
         free(slot);
         counters.answered.incrementOrdered();
@@ -332,8 +330,10 @@ public final class AeronRfqClient implements RfqClient {
         private long halfConnectedSince;
         private boolean isHalfConnected;
         private final FragmentHandler handler = (buffer, offset, length, header) -> onAnswer(this, buffer, offset, length);
-        /** It did not do its job when last asked. */
+        /** It did not do its job, and has not shown since that it can. */
         private boolean failed;
+        /** The number of the last attempt, at any instance, before it failed. */
+        private long failedAtAttempt;
         private boolean wasConnected;
 
         private Slot first;
@@ -350,6 +350,31 @@ public final class AeronRfqClient implements RfqClient {
             requests = aeron.addExclusivePublication(
                     RfqChannels.requestsAnsweredOn(instance.requestChannel(), answers.registrationId()),
                     RfqChannels.REQUEST_STREAM_ID);
+        }
+
+        private void fail() {
+            failed = true;
+            failedAtAttempt = attemptCount;
+        }
+
+        private boolean isFirstOverdue(long now) {
+            return first != null && now - first.askedNanos >= timeoutNanos;
+        }
+
+        /**
+         * Reads on until it has caught up. A poll that brings less than it might has, except that it stops at the end of
+         * a term, so it takes two. There is an end to it even if answers come faster than we read them: no more can have
+         * been here than there are slots, with one late answer for each.
+         */
+        private int readAllThatIsHere() {
+            int read = 0;
+            int caughtUp = 0;
+            while (caughtUp < 2 && read < 2 * slots.length) {
+                int count = answers.poll(handler, FRAGMENT_LIMIT);
+                read += count;
+                caughtUp += count < FRAGMENT_LIMIT ? 1 : 0;
+            }
+            return read;
         }
 
         private boolean isOpen() {

@@ -105,9 +105,13 @@ final class PhaseResult {
         return due == phase.requests() && due == sent + notSent && sent == answered() + unanswered && lost == 0;
     }
 
-    /** Whether nothing happened that must never happen, whatever the load. */
+    /**
+     * Whether nothing happened that must never happen, whatever the load. If prices were looked at and not one could be
+     * checked, that is not right either: it would look the same if all were wrong.
+     */
     boolean isRight() {
-        return isAccountedFor() && unmatched == 0 && wrong == 0 && malformed == 0 && checks.wrong == 0;
+        return isAccountedFor() && unmatched == 0 && wrong == 0 && malformed == 0 && checks.wrong == 0
+                && (checks.checked() > 0 || checks.notChecked() == 0);
     }
 
     GaveWay gaveWay() {
@@ -117,7 +121,7 @@ final class PhaseResult {
         }
         // The one client that asks for too much is meant to be refused.
         boolean refused = answers(RfqStatus.BUSY) > heavyBusy;
-        return notSent > 0 || unanswered > 0 || timeouts > 0 || refused || answers(RfqStatus.NOT_READY) > 0
+        return notSent > 0 || unanswered > 0 || timeouts > 0 || disconnected > 0 || refused || answers(RfqStatus.NOT_READY) > 0
                 || fromTimetable.percentile(99) >= TARGET_P99_NANOS ? GaveWay.SERVICE : GaveWay.NOTHING;
     }
 
@@ -152,15 +156,15 @@ final class PhaseResult {
     String summary() {
         return String.format(Locale.ROOT, "%s: %.0f/s asked for, %.0f/s sent, %d of %d answered, %d quoted, %d busy, "
                         + "%d unanswered, %d timeouts, round trip p50/p99/p99.9/max %s/%s/%s/%s us, sent late p99 %s us, "
-                        + "busy %.0f%% + %.0f%% (%.0f%% with work), gave way: %s%s",
+                        + "busy %.0f%% + %.0f%% (%.0f%% with work), gave way: %s, %s%s",
                 phase.name(), phase.perSecond(), sentPerSecond(), answered(), due, answers(RfqStatus.QUOTED),
                 answers(RfqStatus.BUSY), unanswered, timeouts, micros(fromTimetable.percentile(50)),
                 micros(fromTimetable.percentile(99)), micros(fromTimetable.percentile(99.9)),
                 micros(fromTimetable.max()), micros(lateness.percentile(99)), 100 * loadThreadBusy,
                 100 * driverThreadBusy, 100 * driverThreadWorking, gaveWay().name().toLowerCase(Locale.ROOT),
+                checks.summary(),
                 isRight() ? "" : " | NOT RIGHT: " + sent + " sent, " + notSent + " not sent, " + lost + " lost, "
-                        + unmatched + " unmatched, " + wrong + " wrong, " + malformed + " malformed, " + checks.wrong
-                        + " wrong prices " + checks.examples);
+                        + unmatched + " unmatched, " + wrong + " wrong, " + malformed + " malformed " + checks.examples);
     }
 
     private static String micros(long nanos) {

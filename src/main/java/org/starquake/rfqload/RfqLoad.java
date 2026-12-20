@@ -1,9 +1,12 @@
 package org.starquake.rfqload;
 
 import io.aeron.Aeron;
+import io.aeron.ChannelUri;
+import io.aeron.CommonContext;
 import io.aeron.driver.MediaDriver;
 import org.HdrHistogram.Histogram;
 import org.agrona.BufferUtil;
+import org.agrona.CloseHelper;
 import org.agrona.concurrent.SystemNanoClock;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.agrona.concurrent.status.CountersManager;
@@ -13,7 +16,9 @@ import org.starquake.rfq.RfqClientCounters;
 
 import java.io.IOException;
 import java.net.DatagramSocket;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import java.util.SplittableRandom;
@@ -38,43 +43,77 @@ final class RfqLoad implements AutoCloseable {
     /** After the last request is sent. Two attempts are over long before, so what is left then is lost. */
     private static final long MAX_DRAIN_NANOS = TimeUnit.SECONDS.toNanos(5);
 
+    /** Half a term may wait to be sent, which is over 1,300 requests for each connection. The rest wait in the client. */
+    private static final String REQUEST_TERM_LENGTH = "256k";
+    /** Of the echo. A service has its own. */
+    private static final String ANSWER_TERM_LENGTH = "1m";
+
     private final LoadOptions options;
-    private final int instanceCount;
-    private final List<EchoService> echoes = new ArrayList<>();
     private final RfqClientCounters counters = new RfqClientCounters(new CountersManager(
             new UnsafeBuffer(BufferUtil.allocateDirectAligned(16 * 1024, 64)),
             new UnsafeBuffer(BufferUtil.allocateDirectAligned(4 * 1024, 64))));
-    private final AtomicReference<Thread> driverThread = new AtomicReference<>();
     private final WatchedIdle driverIdle = new WatchedIdle();
-    private final MediaDriver driver;
-    private final Aeron aeron;
-    private final AnswerChecker checker;
-    private final LoadAgent agent;
+    /** What has to be closed, the last one first. */
+    private final Deque<AutoCloseable> opened = new ArrayDeque<>();
+    private volatile boolean stopped;
+    private Thread driverThread;
+    private int instanceCount;
+    private AnswerChecker checker;
+    private LoadAgent agent;
+    private Thread loadThread;
     private Histogram recent;
 
+    /** Opens nothing yet. */
     RfqLoad(LoadOptions options) {
         this.options = options;
+    }
+
+    /**
+     * Opens everything, and starts the load thread. {@link #close} may come from another thread at any time. It waits for this,
+     * so that nothing is left open, however far this got.
+     */
+    private synchronized void start(Runnable work) {
+        if (stopped) {
+            return;
+        }
         List<AeronRfqClient.Instance> instances = options.instances();
         if (options.echoes() > 0) {
             instances = new ArrayList<>();
             for (int i = 1; i <= options.echoes(); i++) {
                 AeronRfqClient.Instance at = new AeronRfqClient.Instance("aeron:udp?endpoint=localhost:" + freePort(),
-                        "aeron:udp?control-mode=response|control=localhost:" + freePort());
-                echoes.add(new EchoService(i, at));
+                        "aeron:udp?control-mode=response|control=localhost:" + freePort() + "|term-length="
+                                + ANSWER_TERM_LENGTH);
+                opened.push(new EchoService(i, at, aeron(RfqChannels.driverContext())));
                 instances.add(at);
             }
         }
         instanceCount = instances.size();
-        driver = MediaDriver.launch(RfqChannels.driverContext()
+        Aeron aeron = aeron(RfqChannels.driverContext()
                 .sharedIdleStrategy(driverIdle)
-                .sharedThreadFactory(work -> {
-                    driverThread.set(new Thread(work, "rfq-load-driver"));
-                    return driverThread.get();
-                }));
-        aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(driver.aeronDirectoryName()));
+                .sharedThreadFactory(toRun -> driverThread = new Thread(toRun, "rfq-load-driver")));
         checker = options.clientsFrom() == null ? null
                 : new AnswerChecker(aeron, options.quotesFrom(), options.clientsFrom(), options.checkOneIn());
-        agent = new LoadAgent(aeron, instances, options, SystemNanoClock.INSTANCE, counters, checker);
+        agent = new LoadAgent(aeron, instances.stream().map(RfqLoad::withShortTerms).toList(), options,
+                SystemNanoClock.INSTANCE, counters, checker);
+        loadThread = new Thread(work, "rfq-load");
+        loadThread.setDaemon(true);
+        loadThread.start();
+    }
+
+    private Aeron aeron(MediaDriver.Context context) {
+        MediaDriver driver = MediaDriver.launch(context);
+        opened.push(driver);
+        Aeron aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(driver.aeronDirectoryName()));
+        opened.push(aeron);
+        return aeron;
+    }
+
+    private static AeronRfqClient.Instance withShortTerms(AeronRfqClient.Instance at) {
+        ChannelUri requests = ChannelUri.parse(at.requestChannel());
+        if (!requests.containsKey(CommonContext.TERM_LENGTH_PARAM_NAME)) {
+            requests.put(CommonContext.TERM_LENGTH_PARAM_NAME, REQUEST_TERM_LENGTH);
+        }
+        return new AeronRfqClient.Instance(requests.toString(), at.answerChannel());
     }
 
     /**
@@ -82,7 +121,7 @@ final class RfqLoad implements AutoCloseable {
      *
      * @param onResult hears of each phase when it is done, on this thread
      * @param out      a line each second
-     * @return whether nothing happened that must never happen
+     * @return whether nothing happened that must never happen, and it was not stopped before the end
      * @throws IllegalStateException if the instances, or the streams to check against, cannot be reached
      */
     boolean run(Consumer<PhaseResult> onResult, Consumer<String> out) throws InterruptedException {
@@ -93,47 +132,61 @@ final class RfqLoad implements AutoCloseable {
         for (Phase phase : options.phases()) {
             runs.add(new PhaseRun(new PhaseResult(phase, random.split())));
         }
-        AtomicReference<RuntimeException> failure = new AtomicReference<>();
-        Thread loadThread = new Thread(() -> runAll(runs, failure), "rfq-load");
-        loadThread.setDaemon(true);
-        loadThread.start();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        start(() -> runAll(runs, failure));
+        long checked = 0;
         for (PhaseRun run : runs) {
-            while (!run.done.await(1, TimeUnit.SECONDS)) {
+            while (!stopped && !run.done.await(1, TimeUnit.SECONDS)) {
                 out.accept(line(run.result.phase.name()));
             }
+            if (stopped) {
+                return false;
+            }
             if (failure.get() != null) {
-                throw failure.get();
+                throw new IllegalStateException(failure.get().getMessage(), failure.get());
             }
             right &= run.result.isRight();
+            checked += run.result.checks.checked();
             onResult.accept(run.result);
         }
-        loadThread.join();
+        if (options.quotesFrom() != null && checked == 0) {
+            out.accept("NOT RIGHT: not one price could be checked");
+            return false;
+        }
         return right;
     }
 
-    private void runAll(List<PhaseRun> runs, AtomicReference<RuntimeException> failure) {
+    private void runAll(List<PhaseRun> runs, AtomicReference<Throwable> failure) {
         try {
             awaitConnections();
-            ThreadTimes times = new ThreadTimes(Thread.currentThread(), driverThread.get(), driverIdle);
+            ThreadTimes times = new ThreadTimes(Thread.currentThread(), driverThread, driverIdle);
             for (PhaseRun run : runs) {
                 long quietUntil = System.nanoTime() + run.result.phase.pauseNanos();
-                while (System.nanoTime() - quietUntil < 0) {
+                while (System.nanoTime() - quietUntil < 0 && !stopped) {
                     turn();
                 }
                 times.start(run.result);
                 agent.start(run.result);
-                while (!agent.hasAllSent()) {
+                while (!agent.hasAllSent() && !stopped) {
                     turn();
                 }
                 long giveUpAt = System.nanoTime() + MAX_DRAIN_NANOS;
-                while (!agent.isDone() && System.nanoTime() - giveUpAt < 0) {
+                while (agent.isWaitingForAnswers() && System.nanoTime() - giveUpAt < 0 && !stopped) {
                     turn();
                 }
                 times.stop(run.result);
+                // Then only the checker has something left.
+                while (!agent.isDone() && System.nanoTime() - giveUpAt < 0 && !stopped) {
+                    turn();
+                }
+                if (stopped) {
+                    return;
+                }
                 agent.finish();
                 run.done.countDown();
             }
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
+            // Also an error: the thread that reports would otherwise wait for ever.
             failure.set(e);
             runs.forEach(run -> run.done.countDown());
         }
@@ -151,7 +204,7 @@ final class RfqLoad implements AutoCloseable {
 
     private void awaitConnections() {
         long giveUpAt = System.nanoTime() + CONNECT_NANOS;
-        while (!agent.isConnected(instanceCount) || checker != null && !checker.isReady()) {
+        while (!stopped && (!agent.isConnected(instanceCount) || checker != null && !checker.isReady())) {
             if (System.nanoTime() - giveUpAt > 0) {
                 throw new IllegalStateException(agent.isConnected(instanceCount)
                         ? "have not heard all clients and all tiers' streams" : "not connected to every RFQ instance");
@@ -183,12 +236,32 @@ final class RfqLoad implements AutoCloseable {
         throw new IllegalStateException("no free port");
     }
 
+    /** Any thread may call it, more than once. Nothing is closed under the load thread: it stops first. */
     @Override
     public void close() {
-        agent.close();
-        aeron.close();
-        driver.close();
-        echoes.forEach(EchoService::close);
+        stopped = true;
+        synchronized (this) {
+            if (loadThread != null) {
+                joinLoadThread();
+            }
+            while (!opened.isEmpty()) {
+                CloseHelper.quietClose(opened.pop());
+            }
+        }
+    }
+
+    private void joinLoadThread() {
+        boolean interrupted = false;
+        while (loadThread.isAlive()) {
+            try {
+                loadThread.join();
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** The latch hands the result from the load thread to the one that reports. */

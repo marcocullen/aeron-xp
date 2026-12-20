@@ -9,10 +9,12 @@ import org.agrona.concurrent.status.CountersManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.starquake.refdata.CurrencyCode;
 import org.starquake.rfq.FakeRfqService;
 import org.starquake.rfq.RfqAnswer;
 import org.starquake.rfq.RfqChannels;
 import org.starquake.rfq.RfqClientCounters;
+import org.starquake.rfq.RfqRequest;
 import org.starquake.rfq.RfqStatus;
 
 import java.nio.ByteBuffer;
@@ -20,6 +22,7 @@ import java.util.List;
 import java.util.SplittableRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -172,8 +175,36 @@ class LoadAgentTest {
         assertFalse(result.isAccountedFor());
     }
 
+    @Test
+    void anAnswerMustFitTheRequest() {
+        RfqRequest asked = new RfqRequest();
+        asked.clientId = 5;
+        asked.baseCurrency = CurrencyCode.of("GBP");
+        asked.amount = 1_000_000;
+        asked.maxResults = 2;
+        asked.maxSpreadMilliBps = 100;
+        asked.maxQuoteAgeMillis = 10;
+        // The fake picks a pair with that base currency, a tenth of a basis point wide.
+        assertEquals(2, one.quoted(asked).pairIds[0]);
+        assertTrue(LoadAgent.fits(asked, one.quoted(asked)), "exactly the widest allowed");
+        assertFalse(LoadAgent.fits(asked, changed(asked, answer -> answer.asks[0]++)), "wider");
+        assertFalse(LoadAgent.fits(asked, changed(asked, answer -> answer.pairIds[0] = 1)), "EUR is not GBP");
+        assertFalse(LoadAgent.fits(asked, changed(asked, answer -> answer.pairIds[0] = 29)), "no such pair");
+        assertFalse(LoadAgent.fits(asked, changed(asked, answer -> answer.volumes[0]--)), "too small");
+        assertFalse(LoadAgent.fits(asked, changed(asked, answer -> answer.clientId++)), "somebody else's");
+        assertFalse(LoadAgent.fits(asked, changed(asked, answer -> answer.matchCount = 0)), "quoted without a price");
+        assertTrue(LoadAgent.fits(asked, changed(asked, answer -> answer.startTimeNanos = 10 * MILLI)));
+        assertFalse(LoadAgent.fits(asked, changed(asked, answer -> answer.startTimeNanos = 10 * MILLI + 1)), "too old");
+    }
+
+    private RfqAnswer changed(RfqRequest asked, Consumer<RfqAnswer> change) {
+        RfqAnswer answer = one.quoted(asked);
+        change.accept(answer);
+        return answer;
+    }
+
     private void start(int requests) {
-        agent = new LoadAgent(aeron, List.of(one.at, two.at), LoadOptions.parse("clients=100",
+        agent = new LoadAgent(aeron, List.of(one.at, two.at), LoadOptions.parse("clients=100", "rate=1000",
                 "connections=" + CONNECTIONS), () -> now, counters, null);
         await(() -> agent.isConnected(2) && one.hasSessions(CONNECTIONS) && two.hasSessions(CONNECTIONS));
         result = new PhaseResult(new Phase("test", Phase.Focus.NORMAL, requests, 1_000 * MILLI, 0),

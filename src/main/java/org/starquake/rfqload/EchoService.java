@@ -5,7 +5,6 @@ import io.aeron.ExclusivePublication;
 import io.aeron.Image;
 import io.aeron.Publication;
 import io.aeron.Subscription;
-import io.aeron.driver.MediaDriver;
 import io.aeron.logbuffer.FragmentHandler;
 import io.aeron.logbuffer.Header;
 import org.agrona.DirectBuffer;
@@ -14,6 +13,8 @@ import org.agrona.concurrent.Agent;
 import org.agrona.concurrent.AgentRunner;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.starquake.codec.DecodeResult;
+import org.starquake.refdata.CurrencyCode;
+import org.starquake.refdata.PairRegistry;
 import org.starquake.rfq.AeronRfqClient;
 import org.starquake.rfq.RfqAnswer;
 import org.starquake.rfq.RfqAnswerCodec;
@@ -26,14 +27,13 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
  * Answers every request at once, with one match that has no meaning. It stands in for the service when we want to know
- * how fast the simulator itself is. It has a Media Driver and a thread of its own, as a service would.
+ * how fast the simulator itself is. It has a thread of its own, as a service would.
  */
 final class EchoService implements Agent, AutoCloseable {
     private static final int FRAGMENT_LIMIT = 64;
 
     private final int instanceId;
     private final String answerChannel;
-    private final MediaDriver driver;
     private final Aeron aeron;
     private final Subscription requests;
     private final AgentRunner runner;
@@ -48,11 +48,11 @@ final class EchoService implements Agent, AutoCloseable {
     private final RfqAnswer answer = new RfqAnswer();
     private final UnsafeBuffer buffer = new UnsafeBuffer(new byte[RfqAnswerCodec.MAX_ENCODED_LENGTH]);
 
-    EchoService(int instanceId, AeronRfqClient.Instance at) {
+    /** @param aeron of a Media Driver of its own. The caller closes it */
+    EchoService(int instanceId, AeronRfqClient.Instance at, Aeron aeron) {
+        this.aeron = aeron;
         this.instanceId = instanceId;
         answerChannel = at.answerChannel();
-        driver = MediaDriver.launch(RfqChannels.driverContext());
-        aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(driver.aeronDirectoryName()));
         requests = aeron.addSubscription(at.requestChannel(), RfqChannels.REQUEST_STREAM_ID, arrived::add, gone::add);
         runner = new AgentRunner(RfqChannels.idleStrategy(), Throwable::printStackTrace, null, this);
         AgentRunner.startOnThread(runner);
@@ -86,7 +86,9 @@ final class EchoService implements Agent, AutoCloseable {
         answer.startTimeNanos = now;
         answer.sendTimeNanos = now;
         answer.matchCount = 1;
-        answer.pairIds[0] = request.pairId == RfqRequest.ANY_PAIR ? 1 : request.pairId;
+        answer.pairIds[0] = pairFor(request);
+        answer.bids[0] = 100_000_000;
+        answer.asks[0] = 100_001_000;
         answer.volumes[0] = request.amount;
         answer.newestSourceTimeNanos[0] = now;
         answer.newestReceiveTimeNanos[0] = now;
@@ -98,6 +100,16 @@ final class EchoService implements Agent, AutoCloseable {
         }
     }
 
+    /** The first that fits. */
+    private static int pairFor(RfqRequest request) {
+        int pairId = Math.max(1, request.pairId);
+        while (request.baseCurrency != CurrencyCode.NONE
+                && PairRegistry.DEFAULT.baseCurrency(pairId) != request.baseCurrency) {
+            pairId++;
+        }
+        return pairId;
+    }
+
     @Override
     public String roleName() {
         return "rfq-echo";
@@ -106,7 +118,5 @@ final class EchoService implements Agent, AutoCloseable {
     @Override
     public void close() {
         runner.close();
-        aeron.close();
-        driver.close();
     }
 }
