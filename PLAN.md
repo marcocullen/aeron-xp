@@ -3,9 +3,9 @@
 Features of the FX pricing engine, one branch and PR each (`feature/NN-name`, titled "Feature N: ..."). **"Feature N" is always our own number.** GitHub numbers its PRs separately, so those are written "GitHub #N". Features 0 to 6 were built on `slice/NN-name` branches, with PRs titled "PRn". Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/TOPOLOGY.md](docs/TOPOLOGY.md).
 
 ## Order
-Feature numbers are names, not an order. Done: 0 to 6, 8 to 10, 13 to 15, 17 to 22. Then:
+Feature numbers are names, not an order. Done: 0 to 6, 8 to 10, 13 to 15, 17 to 22, 25 to 31. Then:
 
-**25 → 26 to 30 side by side → 31**, the request for quote service. Then rest of 16, on Linux → 7 → 11 → 12
+Rest of 16, on Linux → 7 → 11 → 12
 
 | Epic | Features |
 |---|---|

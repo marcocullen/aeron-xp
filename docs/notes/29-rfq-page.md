@@ -81,8 +81,6 @@ A trial with the real service, two instances, and quotes and clients from a test
 
 ## Known gaps
 
-- `run.sh` and Docker do not start the gateway yet. Feature 31 does, and adds `RFQ_PORT`.
-- It was tried with the real service and prices made up by a test, not in the whole pipeline.
 - There is no login. Whoever can open the page can ask as any client, and it uses up that client's allowance.
 - Stopping the gateway may cut a connection before its 503 is out. The page then says that the gateway cannot be reached.
 - A browser's clock is coarse on purpose, 0.1 ms in Chrome and up to 1 ms in others. So the browser's part is only as exact as that.

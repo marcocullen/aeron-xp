@@ -27,7 +27,9 @@ instrument (spot, forward, swap, NDF) is a separate field.
 
 - **LP (liquidity provider):** a source of the prices we receive.
 - **ESP (executable streaming prices):** prices streamed continuously that a client can trade on.
-- **RFQ (request for quote):** a client asks for a price for a given size; we answer with one.
+- **RFQ (request for quote):** a client asks for a price for a given size; we answer with the best few matches, up to 10. Indicative: they cannot be dealt on yet.
+- **Overlay:** what the desk sets for one client, on top of its tier's price.
+- **Allowance:** how many requests a second a client may send. Over it, the answer is `BUSY`.
 - **Client tier:** our grouping of clients, each with its own markup. Separate from the LP's volume bands.
 - **Spread / mid:** ask minus bid / the average of the two.
 - **Markup:** the amount added to each side for a client tier.
