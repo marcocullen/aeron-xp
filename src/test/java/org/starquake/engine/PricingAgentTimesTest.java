@@ -57,9 +57,12 @@ class PricingAgentTimesTest {
     /** For each book, since when it was due and when its turn came. */
     private final List<List<Long>> books = new ArrayList<>();
     private final List<Long> newestOnTheWire = new ArrayList<>();
+    /** Of each quote sent for pair 1, the vendor's time of its newest tick and how long that was kept back. */
+    private final List<List<Long>> sourceAndHeld = new ArrayList<>();
     private final FakeConfigs configs = new FakeConfigs();
     private QuotePublisher publisher = this::accept;
     private long publishedAt;
+    private long pair1PublishedAt;
     private long now;
 
     private MediaDriver driver;
@@ -118,6 +121,7 @@ class PricingAgentTimesTest {
         assertEquals(List.of(List.of(at(2), at(4), at(5))), books);
         assertEquals(List.of(List.of(1_000L, 1_000L, NOT_HELD, at(5), at(6), at(7))), prices);
         assertEquals(List.of(1_000L), newestOnTheWire);
+        assertEquals(List.of(List.of(995L, 0L)), sourceAndHeld);
     }
 
     @Test
@@ -132,6 +136,7 @@ class PricingAgentTimesTest {
         assertEquals(List.of(List.of(at(2), at(8), at(9))), books);
         assertEquals(List.of(List.of(1_030L, 1_005L, NOT_HELD, at(9), at(10), at(11))), prices);
         assertEquals(List.of(1_030L), newestOnTheWire);
+        assertEquals(List.of(List.of(1_025L, 0L)), sourceAndHeld, "the vendor's time of the same tick");
     }
 
     @Test
@@ -245,6 +250,136 @@ class PricingAgentTimesTest {
 
         assertEquals(List.of(3_000L, 2_000L, heldSince), prices.getLast().subList(0, 3));
         assertEquals(List.of(intervalEnds + 5_000_000, now - 3), books.getLast().subList(0, 2));
+    }
+
+    /** Only what the throttle chose: not for an older tick, and not the 40 ns that we are late. */
+    @Test
+    void aQuoteSaysHowLongItsNewestTickWasKeptBack() {
+        configs.change(1, PLATINUM, config -> config.intervalMicros = 5_000);
+        settle();
+        long intervalEnds = publishedAt - 1 + 5_000_000;
+        now = intervalEnds;
+        send(received(1_000, quote(1, 1, band(1, 100, 110))));
+        agent.doWork();
+        assertEquals(List.of(995L, 0L), sourceAndHeld.getLast());
+
+        send(received(2_000, quote(1, 1, band(1, 101, 111))));
+        agent.doWork();
+        now += 1_000_000;
+        send(received(3_000, quote(1, 1, band(1, 102, 112))));
+        agent.doWork();
+        long newestKeptSince = books.getLast().getLast();
+        // Resent by the feed handler. It is older, so the wait goes on.
+        send(received(2_500, quote(1, 2, band(1, 101, 112))));
+        agent.doWork();
+
+        now = intervalEnds + 5_000_000 + 40;
+        agent.doWork();
+        assertEquals(List.of(2_995L, intervalEnds + 5_000_000 - newestKeptSince), sourceAndHeld.getLast());
+    }
+
+    @Test
+    void aRepeatedQuoteAddsTheTimeSinceItWasFirstSent() {
+        settle();
+        send(received(1_000, quote(1, 1, band(1, 100, 110))));
+        agent.doWork();
+        assertEquals(List.of(995L, 0L), sourceAndHeld.getLast());
+
+        for (int repeat = 1; repeat <= 2; repeat++) {
+            // It is late by 500 the first time, which is not the throttle's doing, and neither is it lost from the next.
+            long sentBefore = pair1PublishedAt - 1;
+            long kept = sourceAndHeld.getLast().getLast();
+            now = sentBefore + TierThrottle.REFRESH_NANOS + (repeat == 1 ? 500 : 0);
+            // The other pair is due as well.
+            agent.doWork();
+            agent.doWork();
+            assertEquals(List.of(995L, kept + TierThrottle.REFRESH_NANOS), sourceAndHeld.getLast());
+        }
+
+        send(received(9_000, quote(1, 1, band(1, 101, 111))));
+        agent.doWork();
+        assertEquals(List.of(8_995L, 0L), sourceAndHeld.getLast(), "a new tick starts again");
+    }
+
+    @Test
+    void waitingAfterARefusalIsNotTheThrottlesDoing() {
+        configs.change(1, PLATINUM, config -> config.intervalMicros = 5_000);
+        settle();
+        long intervalEnds = publishedAt - 1 + 5_000_000;
+        now = intervalEnds - 1_000_000;
+        send(received(1_000, quote(1, 1, band(1, 100, 110))));
+        agent.doWork();
+        long keptSince = books.getLast().getLast();
+
+        publisher = quote -> false;
+        now = intervalEnds;
+        agent.doWork();
+        publisher = this::accept;
+        now += 3 * TierThrottle.RETRY_NANOS;
+        agent.doWork();
+
+        assertEquals(List.of(995L, intervalEnds - keptSince), sourceAndHeld.getLast());
+    }
+
+    /** The floor was over long before anything brought us back to the pair. */
+    @Test
+    void aBreakoutThatGoesLongAfterTheFloorWasKeptBackOnlyUntilThen() {
+        openForABreakout(100_000);
+        // It was sent the new settings at the time of the first of these, and now is 3 ms later.
+        long sentAt = pair1PublishedAt - 1;
+        now = sentAt + 500_000;
+        send(received(1_000, quote(1, 1, band(1, 100_100, 100_110))));
+        agent.doWork();
+        long keptSince = books.getLast().getLast();
+        assertEquals(List.of(), prices, "too soon");
+
+        now = sentAt + 30_000_000;
+        // Brings us back to the pair, and is older than the tick that moved it.
+        send(received(900, quote(1, 2, band(1, 100_099, 100_111))));
+        agent.doWork();
+
+        assertEquals(1, counters.breakouts[PLATINUM.id].get());
+        assertEquals(List.of(995L, sentAt + 2_000_000 - keptSince), sourceAndHeld.getLast());
+    }
+
+    @Test
+    void aTickThatCameWhileTheTierWasOffWasKeptBackUntilItWasOnAgain() {
+        configs.change(1, PLATINUM, config -> config.enabled = false);
+        settle();
+        send(received(1_000, quote(1, 1, band(1, 100, 110))));
+        agent.doWork();
+        long keptSince = books.getLast().getLast();
+        assertEquals(List.of(), sourceAndHeld);
+
+        now += 600_000_000;
+        configs.change(1, PLATINUM, config -> config.enabled = true);
+        agent.doWork();
+
+        assertEquals(List.of(995L, pair1PublishedAt - 1 - keptSince), sourceAndHeld.getLast());
+    }
+
+    /** Unlike an interval, the desk's change is free to go whenever we get to it. So the refusal itself must end the wait. */
+    @Test
+    void norIsWaitingAfterARefusedChangeByTheDesk() {
+        configs.change(1, PLATINUM, config -> config.intervalMicros = 500_000);
+        settle();
+        send(received(1_000, quote(1, 1, band(1, 100, 110))));
+        agent.doWork();
+        long keptSince = books.getLast().getLast();
+        now += 1_000_000;
+        long[] refusedAt = new long[1];
+        publisher = quote -> {
+            refusedAt[0] = now - 1;
+            return false;
+        };
+        configs.change(1, PLATINUM, config -> config.skewTicks = 1);
+        agent.doWork();
+
+        publisher = this::accept;
+        now += 3 * TierThrottle.RETRY_NANOS;
+        agent.doWork();
+
+        assertEquals(List.of(995L, refusedAt[0] - keptSince), sourceAndHeld.getLast());
     }
 
     @Test
@@ -414,6 +549,7 @@ class PricingAgentTimesTest {
         // A refresh.
         now += TierThrottle.REFRESH_NANOS;
         newestOnTheWire.clear();
+        sourceAndHeld.clear();
         agent.doWork();
         agent.doWork();
         assertEquals(1, books.size());
@@ -505,6 +641,7 @@ class PricingAgentTimesTest {
         agent.doWork();
         agent.doWork();
         newestOnTheWire.clear();
+        sourceAndHeld.clear();
         now = Math.max(now, START);
     }
 
@@ -521,6 +658,10 @@ class PricingAgentTimesTest {
     private boolean accept(ClientQuote quote) {
         publishedAt = now;
         newestOnTheWire.add(quote.newestReceiveTimeNanos);
+        if (quote.pairId == 1) {
+            sourceAndHeld.add(List.of(quote.newestSourceTimeNanos, quote.heldNanos));
+            pair1PublishedAt = now;
+        }
         return true;
     }
 
@@ -528,6 +669,7 @@ class PricingAgentTimesTest {
     private static LadderQuote received(long time, LadderQuote quote) {
         quote.receiveTimeNanos = time;
         quote.sendTimeNanos = time + 7;
+        quote.sourceTimeNanos = time - 5;
         return quote;
     }
 

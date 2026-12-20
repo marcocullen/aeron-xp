@@ -7,5 +7,8 @@ public enum DecodeResult {
     WRONG_SCHEMA,
     WRONG_TEMPLATE,
     BAD_INSTRUMENT_TYPE,
-    TOO_MANY_LEVELS
+    TOO_MANY_LEVELS,
+    /** A pair that does not exist, or the same one twice, in a message with one entry for each pair. */
+    BAD_PAIR,
+    NAME_TOO_LONG
 }

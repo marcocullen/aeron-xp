@@ -34,8 +34,8 @@ class ClientQuoteCodecTest {
 
     @Test
     void knowsTheEncodedLengthInAdvance() {
-        // header 8 + fixed fields 38 + group header 3 + 4 bands of 24
-        assertEquals(8 + 38 + 3 + 4 * 24, codec.encode(quote(4), buffer, 0));
+        // header 8 + fixed fields 54 + group header 3 + 4 bands of 24
+        assertEquals(8 + 54 + 3 + 4 * 24, codec.encode(quote(4), buffer, 0));
         assertEquals(codec.encode(quote(4), buffer, 0), ClientQuoteCodec.encodedLength(4));
     }
 
@@ -78,8 +78,42 @@ class ClientQuoteCodecTest {
     void theMessageIsStampedWithTheVersionThatLastChangedIt() {
         codec.encode(quote(1), buffer, 0);
 
-        assertEquals(3, ClientQuoteDecoder.SCHEMA_VERSION);
-        assertEquals(3, buffer.getShort(6), "version in the header");
+        assertEquals(4, ClientQuoteDecoder.SCHEMA_VERSION);
+        assertEquals(4, buffer.getShort(6), "version in the header");
+    }
+
+    /**
+     * A reader built before version 4 finds its fields where they were, and skips the new ones by the block length in the
+     * header. This does what such a reader does: it goes by the offsets of version 3 alone.
+     */
+    @Test
+    void aReaderOfVersion3StillReadsIt() {
+        int length = codec.encode(quote(2), buffer, 0);
+
+        int block = 8;
+        int blockLength = buffer.getShort(0);
+        assertTrue(blockLength > 38, "longer than version 3's, so not taken for a short message");
+        assertEquals(42, buffer.getLong(block));
+        assertEquals(-43, buffer.getLong(block + 8));
+        assertEquals(-44, buffer.getLong(block + 16));
+        assertEquals(7, buffer.getInt(block + 24));
+        assertEquals(Long.MAX_VALUE, buffer.getLong(block + 28));
+        assertEquals(3, buffer.getByte(block + 36));
+        assertEquals(SendReason.BREAKOUT.id, buffer.getByte(block + 37));
+        int group = block + blockLength;
+        assertEquals(2, buffer.getByte(group + 2), "bands");
+        assertEquals(1_000_000, buffer.getLong(group + 3));
+        assertEquals(length, group + 3 + 2 * 24);
+    }
+
+    /** An engine of the old version cannot say when the vendor sent its tick, so we do not guess. */
+    @Test
+    void refusesAQuoteOfVersion3() {
+        codec.encode(quote(0), buffer, 0);
+        buffer.putShort(0, (short) 38);
+        buffer.putShort(6, (short) 3);
+        buffer.putByte(8 + 38 + 2, (byte) 0);
+        assertRejected(DecodeResult.TOO_SHORT, 8 + 38 + 3);
     }
 
     @Test
@@ -115,6 +149,8 @@ class ClientQuoteCodecTest {
         quote.sequence = 42;
         quote.sendTimeNanos = -43;
         quote.newestReceiveTimeNanos = -44;
+        quote.newestSourceTimeNanos = -45;
+        quote.heldNanos = 46;
         quote.pairId = 7;
         quote.tierId = 3;
         quote.configRevision = Long.MAX_VALUE;
@@ -132,6 +168,8 @@ class ClientQuoteCodecTest {
         assertEquals(expected.sequence, actual.sequence);
         assertEquals(expected.sendTimeNanos, actual.sendTimeNanos);
         assertEquals(expected.newestReceiveTimeNanos, actual.newestReceiveTimeNanos);
+        assertEquals(expected.newestSourceTimeNanos, actual.newestSourceTimeNanos);
+        assertEquals(expected.heldNanos, actual.heldNanos);
         assertEquals(expected.pairId, actual.pairId);
         assertEquals(expected.tierId, actual.tierId);
         assertEquals(expected.configRevision, actual.configRevision);

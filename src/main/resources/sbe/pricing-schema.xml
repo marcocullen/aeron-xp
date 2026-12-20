@@ -2,7 +2,7 @@
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="org.starquake.sbe"
                    id="1"
-                   version="3"
+                   version="4"
                    byteOrder="littleEndian">
     <types>
         <composite name="messageHeader">
@@ -66,6 +66,11 @@
                description="the revision of the configuration this was priced with"/>
         <field name="tierId" id="10" type="uint8" sinceVersion="3" description="ClientTier.id"/>
         <field name="sendReason" id="11" type="uint8" sinceVersion="3" description="SendReason.id"/>
+        <!-- Added in version 4. -->
+        <field name="newestSourceTimeNanos" id="12" type="int64" sinceVersion="4"
+               description="vendor's clock when it sent the same tick as newestReceiveTimeNanos"/>
+        <field name="heldNanos" id="13" type="int64" sinceVersion="4"
+               description="how long the throttle made that tick wait. In a repeat, also the time since it was first sent"/>
         <group name="bands" id="5" dimensionType="groupSizeEncoding">
             <field name="volume" id="6" type="Volume"/>
             <field name="bid" id="7" type="Price"/>

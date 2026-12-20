@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -55,5 +56,15 @@ class RegistryTest {
     void refusesACodeOfTheWrongLength() {
         assertThrows(IllegalArgumentException.class, () -> PairRegistry.key("EUR"));
         assertThrows(IllegalArgumentException.class, () -> LpRegistry.key("LPAAA"));
+    }
+
+    @Test
+    void knowsTheCurrencyThatAmountsAreIn() {
+        PairRegistry pairs = PairRegistry.DEFAULT;
+        assertEquals(CurrencyCode.of("EUR"), pairs.baseCurrency(1));
+        assertEquals(CurrencyCode.of("CHF"), pairs.baseCurrency(pairs.maxPairId()));
+        assertTrue(pairs.isBaseCurrency(CurrencyCode.of("USD")));
+        assertFalse(pairs.isBaseCurrency(CurrencyCode.of("JPY")), "only ever the other currency");
+        assertFalse(pairs.isBaseCurrency(CurrencyCode.NONE));
     }
 }

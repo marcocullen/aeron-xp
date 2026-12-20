@@ -168,7 +168,7 @@ The design, the contract and what done means for each feature are in [docs/RFQ.m
 
 | Feature | What | Status |
 |---|---|---|
-| 25 | RFQ contracts, and proof that Aeron response channels work for us | pending |
+| 25 | RFQ contracts, and proof that Aeron response channels work for us | done (GitHub #36) |
 | 26 | Last quotes and matching | pending |
 | 27 | RFQ service | pending |
 | 28 | RFQ client with failover, and a simulation of 5,000 clients | pending |
@@ -220,6 +220,7 @@ Keep spot and forward books apart, per-shard multicast groups, Linux pinning, qu
 - Times from two processes compare only on one machine. Across hosts they need synchronised clocks.
 - In tests, wait for `Subscription.isConnected()` as well as the publication's: the publication can connect before the subscription has its image.
 - `sbe-tool` is pinned to 1.33.2: Aeron 1.46.7 needs Agrona 1.x; newer sbe-tool needs 2.x.
+- Aeron 1.46.7 refuses response channels unless the driver has `enableExperimentalFeatures(true)`. `RfqChannels.driverContext` sets it.
 - Agrona 1.23.1: `ShutdownSignalBarrier` is not `AutoCloseable`; a `sun.misc.Unsafe` warning prints on JDK 25.
 - Tests and runs need `--add-opens java.base/sun.nio.ch=ALL-UNNAMED` (set in `build.gradle`).
 - Test pattern: embedded `MediaDriver` with `CommonContext.generateRandomDirName()`, `dirDeleteOnShutdown(true)`, `aeron:ipc`.

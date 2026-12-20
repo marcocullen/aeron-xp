@@ -1,0 +1,199 @@
+{
+ "found": {
+  "total": 5000,
+  "matched": 5000,
+  "tiers": [
+   {
+    "id": 1,
+    "label": "Platinum"
+   },
+   {
+    "id": 2,
+    "label": "Gold"
+   },
+   {
+    "id": 3,
+    "label": "Silver"
+   },
+   {
+    "id": 4,
+    "label": "Bronze"
+   }
+  ],
+  "limits": {
+   "markupTicks": [
+    -50,
+    200
+   ],
+   "skewTicks": [
+    -100,
+    100
+   ],
+   "minSpreadTicks": [
+    1,
+    5000
+   ],
+   "maxAmount": [
+    1,
+    9007199254740991
+   ],
+   "maxRequestsPerSecond": [
+    1,
+    10000
+   ]
+  },
+  "pairs": [
+   {
+    "symbol": "EURUSD",
+    "tickUnits": 1000
+   },
+   {
+    "symbol": "USDJPY",
+    "tickUnits": 100000
+   }
+  ],
+  "clients": [
+   {
+    "id": 1,
+    "name": "Platinum client 1",
+    "tier": 1,
+    "revision": 1797678000000,
+    "maxRequestsPerSecond": 1000,
+    "general": {
+     "enabled": true,
+     "markupTicks": 0,
+     "skewTicks": 0,
+     "minSpreadTicks": 1,
+     "maxAmount": 25000000
+    },
+    "pairs": {}
+   },
+   {
+    "id": 2,
+    "name": "Gold client 2",
+    "tier": 2,
+    "revision": 1797678000005,
+    "maxRequestsPerSecond": 500,
+    "general": {
+     "enabled": true,
+     "markupTicks": 3,
+     "skewTicks": 0,
+     "minSpreadTicks": 1,
+     "maxAmount": 25000000
+    },
+    "pairs": {
+     "EURUSD": {
+      "enabled": true,
+      "markupTicks": -1,
+      "skewTicks": 0,
+      "minSpreadTicks": 1,
+      "maxAmount": 10000000
+     }
+    }
+   },
+   {
+    "id": 3,
+    "name": "Silver client 3",
+    "tier": 3,
+    "revision": 1797678000000,
+    "maxRequestsPerSecond": 100,
+    "general": {
+     "enabled": true,
+     "markupTicks": 0,
+     "skewTicks": 0,
+     "minSpreadTicks": 1,
+     "maxAmount": 25000000
+    },
+    "pairs": {}
+   },
+   {
+    "id": 4,
+    "name": "Bronze client 4",
+    "tier": 4,
+    "revision": 1797678000009,
+    "maxRequestsPerSecond": 50,
+    "general": {
+     "enabled": false,
+     "markupTicks": 0,
+     "skewTicks": 0,
+     "minSpreadTicks": 1,
+     "maxAmount": 25000000
+    },
+    "pairs": {}
+   }
+  ]
+ },
+ "events": {
+  "time": 1797678001000,
+  "clientCount": 5000,
+  "digest": "6f1e0c2ab45d9e03",
+  "instances": [
+   {
+    "instance": 1,
+    "clientCount": 5000,
+    "digest": "6f1e0c2ab45d9e03",
+    "ready": true,
+    "live": true,
+    "ageMillis": 310
+   },
+   {
+    "instance": 2,
+    "clientCount": 1260,
+    "digest": "01c4d97be2200b4f",
+    "ready": false,
+    "live": false,
+    "ageMillis": 120
+   }
+  ]
+ },
+ "changes": {
+  "request": {
+   "changes": [
+    {
+     "id": 2,
+     "basedOnRevision": 1797678000005,
+     "client": {
+      "maxRequestsPerSecond": 500,
+      "general": {
+       "enabled": true,
+       "markupTicks": 4,
+       "skewTicks": 0,
+       "minSpreadTicks": 1,
+       "maxAmount": 25000000
+      },
+      "pairs": {
+       "EURUSD": {
+        "enabled": true,
+        "markupTicks": -1,
+        "skewTicks": 0,
+        "minSpreadTicks": 1,
+        "maxAmount": 10000000
+       }
+      }
+     }
+    }
+   ]
+  },
+  "accepted": {
+   "revision": 1797678000020
+  },
+  "conflict": {
+   "conflicts": [
+    {
+     "id": 2,
+     "revision": 1797678000012
+    }
+   ]
+  },
+  "refused": {
+   "problems": [
+    {
+     "client": 2,
+     "pair": "EURUSD",
+     "field": "skewTicks",
+     "text": "Skew must be within 100 ticks either way"
+    }
+   ]
+  }
+ }
+}
