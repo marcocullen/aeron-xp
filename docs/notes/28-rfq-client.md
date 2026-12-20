@@ -38,7 +38,9 @@ flowchart LR
   least get 0.5% of the requests, so a fault in one whole pair cannot hide there. A price stored 2.5 s or sent 3 s before the request is wrong even if its quote is long forgotten.
 - **A test can block itself.** With service and client on one thread, the service may not wait for room: only the client, in its next turn, can make it. The real ones cannot: the
   service drops an answer that does not fit, and counts it, and the client never waits. If it stops reading for 100 ms with 8,000 requests under way on one session, some of the
-  answers are dropped, and those requests are given up on after 250 ms.
+  answers are dropped, and those requests are given up on after 250 ms. Large answers are dropped without any pause too: the service reads
+  requests faster than a window of 128 KB at a time takes the answers away. Of 8,000 requests at once for ten matches on one session (893 bytes an answer), about 2,000 answers
+  were dropped with terms of 4 MB and 3,700 with 1 MB. For up to four matches none were. A gateway that asks for many clients at once should spread them over its sessions.
 - **From when it should have gone.** A simulator that waits for answers before it asks again sends less when the service is slow, and so hides it. Here 1,000 requests were due
   in a stall of a second whether or not anyone answered, and each has waited since it was due.
 - **How far is a thread from its limit?** Processor time does not say. The Media Driver looks at 32 sockets again and again, and is at 98% long before it is at its limit. So `WatchedIdle`
