@@ -1,6 +1,6 @@
 #!/bin/bash
 # Measures everything that docs/RFQ.md asks for under "Feature 31 is done when", against a pipeline it starts and stops itself.
-#   ./measure-rfq.sh               all parts, about 25 minutes. Nothing else should run on the machine
+#   ./measure-rfq.sh               all parts, some 30 to 45 minutes, longer if many rates fail. Nothing else should run on the machine
 #   ./measure-rfq.sh clients kill  only these. ./measure-rfq.sh --help lists them
 #   ./measure-rfq.sh --quick       seconds instead of minutes, to see that it works. Not a measurement
 # Results are in build/measure-rfq/<time>/: summary.md for people, results.jsonl for scripts. It works with Python's standard
