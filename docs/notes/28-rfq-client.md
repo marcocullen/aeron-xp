@@ -56,7 +56,7 @@ before and 2.2 after.
 So it is not what limits a measurement up to 190,000 a second, near the most that 5,000 clients may ask for. Its limit was not found.
 
 **Shared memory:** some 260 MB at 32 connections with one echo and 510 MB with two, both ends counted. Request streams have terms of 256 KB, so 1,300 requests can wait in each, and more wait
-in the client. A real service maps its answers with terms of 4 MB, which its own `term-length` can change.
+in the client. A real service maps its answers with terms of 1 MB, which its own `term-length` can change.
 
 **The precision:** its threads sleep instead of spinning, and Linux wakes them some 50 µs late. A request goes out up to about 60 µs late, and an answer may lie there for 100 µs. Both
 are in the figures. So the round trip of a fast service is mostly our sleeping, and at low rates more than at high ones.

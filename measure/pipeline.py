@@ -119,6 +119,16 @@ class Pipeline:
             self.start(name)
         self.await_that('both instances to know every client', lambda: all(self.is_ready(name) for name in INSTANCES), 40)
 
+    def streams(self):
+        """How many streams the instances' Media Drivers hold buffers for."""
+        return sum(len(glob.glob(os.path.join(SHARED, f'{self.prefix}{name}-*', '**', '*.logbuffer'), recursive=True))
+                   for name in INSTANCES)
+
+    def await_goodbye(self, streams):
+        """Until the instances have let go of the last simulator's connections, some 10 s after it has gone. Their driver
+        gives back hundreds of megabytes then, which holds everybody up for over 10 ms, and is not the next run's doing."""
+        self.await_that('the last connections to be closed', lambda: self.streams() <= streams, 40)
+
     def is_ready(self, name):
         process = self.heard(name)
         return process is not None and process['silentMillis'] < 2000 and process['counters'].get('ready', 0) > 0

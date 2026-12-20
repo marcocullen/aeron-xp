@@ -46,7 +46,7 @@ for a restart.
 | Quotes | 32 for each image and round, at most 8 rounds a turn | As in the engine. An answer should use the newest |
 | Changed clients | 32 a turn | A whole list of 5,000 is in after some 160 turns |
 | Requests | 16 for each session, 64 a turn | The quotes wait less than 100 µs |
-| Term of an answer stream | 4 MB | Half of it may wait to be sent. That holds the largest answers to all requests that fit in a session's window of 128 KB, 1.3 MB. Aeron's own 16 MB would take 1.5 GB for 32 connections |
+| Term of an answer stream | 4 MB, and 1 MB since [note 31](31-run-it-all.md) | Half of it may wait to be sent. 4 MB holds the largest answers to all requests that fit in a session's window of 128 KB, 1.3 MB. Aeron's own 16 MB would take 1.5 GB for 32 connections |
 | Term of a request stream | 1 MB | Room for 5,000 requests that wait to be sent |
 | Window | Aeron's 128 KB | Enough for 10 MB a second in one session if it is read every 10 ms. A larger one only lets a longer queue build up |
 | Longest sleep when idle | 100 µs, also in the driver | Aeron's 1 ms is all that a round trip may take |
@@ -90,7 +90,7 @@ All were answered, and none with `BUSY`. It is slower when there is less to do, 
 
 ## Known gaps
 
-- The number of sessions is not limited, as only our own gateways may connect. Each one takes 15 MB of shared memory once its buffers have been used.
+- The number of sessions is not limited, as only our own gateways may connect. Each one takes 6 MB of shared memory once its buffers have been used.
 - A session whose answer stream Aeron refused is not tried again. Its client hears nothing and must connect anew.
 - If the newest engine dies without a word, an older one that is still there takes over only once Aeron has given up the image, after 10 s.
 - Time that a request spends in the socket or the driver before it is read does not count as waiting.

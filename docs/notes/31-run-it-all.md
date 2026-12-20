@@ -92,6 +92,9 @@ One answer in parts: not measured yet.
   simulator. Processor time is shown next to it.
 - **Linux's total is too low here.** `/proc/stat` looks at each processor now and then, and mostly misses a thread that sleeps and wakes thousands of times a second. In a trial our processes had used more time than
   the whole machine. So the machine's share is the sum of all programs' own times.
+- **A goodbye holds up the others.** The first trials had one stall of 17 to 20 ms in nearly every run, in the service's driver, with no part near its limit. At 40,000 a second it decided whether a short step held.
+  It was the *previous* simulator: some 10 to 18 s after a client has gone, the driver gives back the buffers of its 32 connections, and on one shared thread nothing is sent meanwhile. Two things followed. The
+  answer streams got terms of 1 MB instead of 4, and the stall is 5 to 6 ms now. It is also 1.2 GB less memory for the whole pipeline. And the script waits until those buffers are gone before the next run.
 - **One list of commands.** `LIST=1 ./run.sh` prints what it would start, and the measurement starts exactly that. Two lists would drift apart, and then it would measure something else than we run.
 - **A killed process leaves its shared memory behind.** Only a Media Driver that stops in order removes its buffers, and an instance with 32 connections has hundreds of megabytes of them. So each process has a
   directory with a name we know, and whoever started it removes what is left.
@@ -113,7 +116,7 @@ One answer in parts: not measured yet.
 - With other programs running, the figures are not only ours. The summary says how much they used.
 - On a Mac there is no share of each thread's processor time and no loss for each socket.
 - If the script itself is killed with `kill -9`, what it started goes on. Any other way to stop it cleans up.
-- The service's answer streams have terms of 4 MB, so 32 connections take up to 400 MB of shared memory at each end. 1 MB would take less, but has not been compared.
+- When 32 connections come or go at once, everybody else waits about 6 ms. An instance whose driver had a thread of its own for that would not have it, but would take more of the machine.
 
 ## Check your understanding
 

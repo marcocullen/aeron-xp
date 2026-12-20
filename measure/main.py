@@ -39,6 +39,7 @@ class Measurement:
         self.right = True
         self.pipeline = None
         self.loads = 0
+        self.streams = 0
 
     def keep(self, result):
         """On disk at once: what was measured before something went wrong still counts."""
@@ -56,7 +57,7 @@ class Measurement:
             if 'engine' in self.options.parts:
                 self.engine()
             else:
-                self.pipeline.start_rfq()
+                self.start_rfq()
             for part in self.options.parts:
                 if part != 'engine':
                     self.part(part)
@@ -65,6 +66,12 @@ class Measurement:
                 self.keep({'part': 'memory', **self.pipeline.sampler.peak_memory, 'limitMB': 8192,
                            'underLimit': self.pipeline.sampler.peak_memory['totalMB'] < 8192})
             self.pipeline.stop()
+
+    def start_rfq(self):
+        self.pipeline.start_rfq()
+        # With the gateway's connections, and before any of ours.
+        time.sleep(2)
+        self.streams = self.pipeline.streams()
 
     def part(self, name):
         say(f'{name}: {PARTS[name]}')
@@ -84,6 +91,7 @@ class Measurement:
         """
         pipeline = self.pipeline
         pipeline.check_alive()
+        pipeline.await_goodbye(self.streams)
         before_run = machine.quiet_check(pipeline.pids().values())
         if before_run['otherProgramsProcessors'] > verdict.QUIET_PROCESSORS:
             say(f"  Not quiet: other programs use {before_run['otherProgramsProcessors']} processors")
@@ -183,7 +191,7 @@ class Measurement:
             states.append({'state': name, 'before': before, 'used': self.pipeline.sampler.window(start, time.time()),
                            **self.engine_in(start, time.time())})
         watch('no RFQ instance')
-        self.pipeline.start_rfq()
+        self.start_rfq()
         self.sleep(5, 'Both instances are ready')
         watch('two idle instances')
         loaded = self.load(verdict.BUSIEST_SECOND, self.minute)
