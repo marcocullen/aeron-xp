@@ -24,7 +24,7 @@ Needs Java 25 on the path and `lsof`, on macOS or Linux.
 ./run.sh
 ```
 
-It builds the jar, starts nine processes and opens the pages if it can. Ctrl-C stops everything. It takes about 4 GB of memory, nearly all of it shared memory.
+It builds the jar, starts nine processes and opens the pages if it can. Ctrl-C stops everything. It takes 3 to 4 GB of memory, most of it shared memory.
 
 | Page | Address |
 |---|---|
