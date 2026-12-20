@@ -321,6 +321,67 @@ class PricingAgentTimesTest {
         assertEquals(List.of(995L, intervalEnds - keptSince), sourceAndHeld.getLast());
     }
 
+    /** The floor was over long before anything brought us back to the pair. */
+    @Test
+    void aBreakoutThatGoesLongAfterTheFloorWasKeptBackOnlyUntilThen() {
+        openForABreakout(100_000);
+        // It was sent the new settings at the time of the first of these, and now is 3 ms later.
+        long sentAt = pair1PublishedAt - 1;
+        now = sentAt + 500_000;
+        send(received(1_000, quote(1, 1, band(1, 100_100, 100_110))));
+        agent.doWork();
+        long keptSince = books.getLast().getLast();
+        assertEquals(List.of(), prices, "too soon");
+
+        now = sentAt + 30_000_000;
+        // Brings us back to the pair, and is older than the tick that moved it.
+        send(received(900, quote(1, 2, band(1, 100_099, 100_111))));
+        agent.doWork();
+
+        assertEquals(1, counters.breakouts[PLATINUM.id].get());
+        assertEquals(List.of(995L, sentAt + 2_000_000 - keptSince), sourceAndHeld.getLast());
+    }
+
+    @Test
+    void aTickThatCameWhileTheTierWasOffWasKeptBackUntilItWasOnAgain() {
+        configs.change(1, PLATINUM, config -> config.enabled = false);
+        settle();
+        send(received(1_000, quote(1, 1, band(1, 100, 110))));
+        agent.doWork();
+        long keptSince = books.getLast().getLast();
+        assertEquals(List.of(), sourceAndHeld);
+
+        now += 600_000_000;
+        configs.change(1, PLATINUM, config -> config.enabled = true);
+        agent.doWork();
+
+        assertEquals(List.of(995L, pair1PublishedAt - 1 - keptSince), sourceAndHeld.getLast());
+    }
+
+    /** Unlike an interval, the desk's change is free to go whenever we get to it. So the refusal itself must end the wait. */
+    @Test
+    void norIsWaitingAfterARefusedChangeByTheDesk() {
+        configs.change(1, PLATINUM, config -> config.intervalMicros = 500_000);
+        settle();
+        send(received(1_000, quote(1, 1, band(1, 100, 110))));
+        agent.doWork();
+        long keptSince = books.getLast().getLast();
+        now += 1_000_000;
+        long[] refusedAt = new long[1];
+        publisher = quote -> {
+            refusedAt[0] = now - 1;
+            return false;
+        };
+        configs.change(1, PLATINUM, config -> config.skewTicks = 1);
+        agent.doWork();
+
+        publisher = this::accept;
+        now += 3 * TierThrottle.RETRY_NANOS;
+        agent.doWork();
+
+        assertEquals(List.of(995L, refusedAt[0] - keptSince), sourceAndHeld.getLast());
+    }
+
     @Test
     void aBreakoutInTheTurnThatSeesTheMoveWasNotHeldWhateverWasHeldBefore() {
         openForABreakout();

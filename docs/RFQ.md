@@ -51,7 +51,7 @@ replaces the general one completely.
 | `maxRequestsPerSecond` | For the client, not per pair | 1 to 10,000 |
 
 `bid = tier bid - markup + skew`, `ask = tier ask + markup + skew`, then the minimum spread. All in ticks, so nothing needs rounding except the widening. No
-price if the bid is not positive.
+price if the bid is not positive. A discount that takes bid and ask past each other leaves the minimum spread around the same middle, so a price is never crossed.
 
 The way there is that of the tier settings, see [CONTROL.md](CONTROL.md) sections 2 and 3:
 
@@ -63,7 +63,7 @@ The way there is that of the tier settings, see [CONTROL.md](CONTROL.md) section
 - In the service a thread of its own reads, checks and drops what is not new. The rest crosses a ring to the service thread, which alone owns the map. Nothing is
   allocated when a known client changes.
 - **No client record, no price.** A client not heard of yet gets no price, and never the plain tier price: its overlay might say otherwise. Until an
-  instance has heard the whole list it answers `NOT_READY`, and the client library moves to the next one. So a restart costs that instance up to 5 seconds, while the other serves.
+  instance has heard the whole list it answers `NOT_READY`, and the client library moves to the next one. So a restart costs that instance up to 6 seconds, the list and then the next word about it, while the other serves.
 - **When has it heard the whole list?** Once a second the control service says on stream 4002, behind everything it has sent so far, how many clients it has and the digest of them,
   `ClientListState`. An instance whose own count and digest are the same at that point has all of it. From then on it is ready, and stays so: if the control service stops, it goes on with
   what it has. Both messages go through the same ring, so their order holds.
@@ -105,12 +105,22 @@ A candidate is one size band of one pair, from the client's tier, **with the cli
 A price that cannot be used is not a candidate at all: switched off for the client, either for all pairs or for this one, not positive after the overlay, withdrawn, or not heard for 2.5 s. If
 that leaves nothing for the pairs asked for, the answer is `NO_PRICE`. Only then do the filters count, so `NO_MATCH` means that there was a price.
 
+Each filter is applied to all that the one before it left. The reason is the first that left nothing: amount, client, age, then spread. It is never the pair: without a price
+for the pairs asked for, the answer is `NO_PRICE`.
+
+The limits: an age or a spread that is exactly the one asked for passes. A quote not heard for exactly 2.5 s does not.
+
+Quotes come from the network, so a band is left out when they are stored if its size or its bid is not positive, its ask is not above its bid, or its ask is above 2^60 units, which is over 11 billion.
+The engine sends none of these. Widening them would invent a price. If no band is left, the price is removed.
+
 The rest are ranked. The first difference decides, so the same quotes and request always give the same answer:
 
 1. **Lowest cost for the side asked**, in bps. Without another reference the cost is half the spread over the quote's own mid, which
    is comparable between pairs. It is the same for both sides; the side is kept for the page and for dealing later.
 2. The smaller band.
 3. The lower pair id.
+
+If a quote names a size twice, which the engine does not, the one it names first.
 
 Compare by multiplying, in 128 bits where needed as `TierThrottle.hasBrokenOut` does. No floating point.
 
@@ -127,7 +137,7 @@ Every request that can be read gets exactly one answer. One that cannot be read 
 | Status | When |
 |---|---|
 | `QUOTED` | At least one match, best first |
-| `NO_MATCH` | Prices exist, but none passes. With the first filter that left nothing: pair, amount, client, age or spread |
+| `NO_MATCH` | Prices exist, but none passes. With the first filter that left nothing: amount, client, age or spread |
 | `NO_PRICE` | There is no usable price for what was asked: the tier or client is off, the price was withdrawn, or the engine is silent |
 | `BAD_REQUEST` | A field is unknown or out of range. With the field |
 | `UNKNOWN_CLIENT` | No record of this client, though the list is complete |
@@ -155,7 +165,7 @@ the times to take it apart, and the client adds the last one:
   report the whole with percentiles.
 - **Two figures, never mixed.** *Round trip*: request sent to answer received, which is how fast we answer. *Vendor to client*: how old the market in the answer is.
   Waiting for the throttle and on the shelf is chosen, not slow, so report vendor to client also **without those waits**: that is the flight time, what the system itself costs.
-  For that the engine says how long the throttle made **that newest tick** wait, `heldNanos`: until it was free to go, so if we are late, that is our time.
+  For that the engine says how long the throttle made **that newest tick** wait, `heldNanos`, also because the tier was off: until it was free to go, so if we are late, that is our time.
   A price repeated without a newer tick adds the time since it was last sent, because that is the throttle's choice as well. Not how
   long the oldest change in the price was held, which the dashboard shows as "Held by the throttle": with ticks arriving all the time, that one is much longer.
 - These are different processes' clocks. On one machine they are one clock. Across machines the parts are sent as unknown, until clocks are synchronised. An instance is told at its start
@@ -174,7 +184,8 @@ the times to take it apart, and the client adds the last one:
   single-writer counters.
 - A quote without bands removes the price. So does a lost or replaced engine image, for what came from it.
 - The engine repeats every price within a second. One not heard for 2.5 s is not used: the engine is gone or unreachable.
-- An answer that a client's stream will not take is dropped and counted. One slow client never delays another.
+- An answer that a client's stream will not take is dropped and counted. One slow client never delays another. `ADMIN_ACTION` is no refusal: Aeron was only moving on to its next
+  buffer, so offer again.
 - It must not slow the engine. An instance that falls behind loses quotes itself, and the next repeat heals it.
 
 ## How many clients
@@ -201,6 +212,7 @@ which part gives way first. If the target is missed, that is a result too: repor
 - It knows all instances, starts with a random one and keeps to it.
 - No answer in time, 250 ms unless told otherwise, no connection, or `NOT_READY`: it moves to the next instance and asks once more, with a new
   `requestId`. Asking twice is harmless, because nothing is dealt.
+- The last attempt counts: if the second instance is `NOT_READY` too, that is the answer, and if it says nothing there is none.
 - A late answer to a request it has given up on is dropped.
 - It measures the round trip with its own clock: send to receive.
 
