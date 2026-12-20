@@ -225,8 +225,7 @@ a few dozen platforms and gateways. We take:
 One and not two, because the other may be down.
 
 **Clients supported = the highest rate one instance sustains, divided by 2.** Sustained means for a minute, with everything answered, no `BUSY` and the p99 above, in two minutes out of
-at most three. Give that number, and say
-which part gives way first. If the target is missed, that is a result too: report it and why, do not change the target.
+at most three. Give that number, and say which part gives way first. If the target is missed, that is a result too: report it and why, do not change the target.
 
 ## Rules for the client
 
