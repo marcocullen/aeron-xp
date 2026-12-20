@@ -171,7 +171,7 @@ The design, the contract and what done means for each feature are in [docs/RFQ.m
 | 25 | RFQ contracts, and proof that Aeron response channels work for us | done (GitHub #36) |
 | 26 | Last quotes and matching | done (GitHub #37) |
 | 27 | RFQ service | done (GitHub #39) |
-| 28 | RFQ client with failover, and a simulation of 5,000 clients | done (GitHub #PRNUM) |
+| 28 | RFQ client with failover, and a simulation of 5,000 clients | done (GitHub #40) |
 | 29 | RFQ page, with the live age of a price and the round trip | pending |
 | 30 | Client overlays: set by the desk, for one named client | pending |
 | 31 | Run it all with two instances, and show how many clients it carries and the time from vendor to client | pending |
