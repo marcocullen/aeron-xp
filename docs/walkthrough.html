@@ -68,14 +68,26 @@ footer{font-size:15px;color:var(--ink2)}
 <p class="note"><span>The market here is invented. The rules that decide what is sent are the engine's own, rewritten in JavaScript. Try Bronze with no breakout, then make the market jump.</span></p>
 </header>
 
-<nav aria-label="Sections"><div><a href="#idea">The idea</a><a href="#shape">The shape</a><a href="#tick">One tick</a><a href="#price">The price</a><a href="#ask">Asking</a><a href="#choices">Choices</a><a href="#trouble">Trouble</a><a href="#speed">Speed</a><a href="#missing">Missing</a><a href="#back">Explain it back</a></div></nav>
+<nav aria-label="Sections"><div><a href="#results">Results</a><a href="#idea">Overview</a><a href="#shape">The shape</a><a href="#tick">One tick</a><a href="#price">The price</a><a href="#ask">Asking</a><a href="#choices">Choices</a><a href="#trouble">Trouble</a><a href="#missing">Missing</a><a href="#back">Questions</a></div></nav>
+
+<section class="band soft" id="results">
+<h2>Results</h2>
+<h3>Pricing engine</h3>
+<p><span>From the feed handler reading a tick to the price leaving the engine, at <strong>1 million ticks a second</strong>, five times the normal load. Measured on a desktop Linux machine with 8 cores, in one window of 10 seconds.</span></p>
+<div class="big"><div><b>5.0 µs</b>half of them are faster</div><div><b>13.8 µs</b>99 in 100 are faster</div><div><b>10,900</b>client prices a second, hardly more than at 200,000 ticks</div></div>
+<p><span>Output is bounded by the throttle schedule, not by the input rate. At five times the ticks it barely changes: 28 pairs every 5 ms is 5,600 a second, whatever comes in.</span></p>
+<div class="two"><div><h3>Where the speed comes from</h3><p>Nothing is allocated on the path, so the garbage collector has nothing to do. Data sits in plain arrays, side by side. Messages are read and written in place, in Aeron's buffers. And in low latency mode, used here, six threads never sleep: in each of the three processes, one for the network and one for our work.</p></div><div><h3>Read the figures with care</h3><p>They count only prices that weren't held, mostly breakouts. A held price is meant to wait. They also leave out the way from the vendor to the feed handler. And one window is not a benchmark: no thread was pinned to a core, and 20,000 samples are too few to say anything about p99.9.</p></div></div>
+<h3 style="margin-top:34px">RFQ service</h3>
+<p><span>The design point is a news spike: 5,000 clients each asking twice within one second. One instance must serve all of it alone, since the other may be down.</span></p>
+<div class="big"><div><b>0.31 ms</b>99 in 100 answers are faster, at 10,000 a second</div><div><b>190,000</b>requests a second held for a minute by one instance, 19 times that second</div><div><b>0.25 s</b>the slowest answer when one instance was killed under load. None was lost</div></div>
+<p><span>Measured at 200,000 ticks a second in normal mode, where idle threads sleep, so don't compare it with the engine figures above, which use low latency mode. Everything ran on one desktop with 8 cores, the 5,000 simulated clients too, and other programs beside it. It isn't the best the design can do. 190,000 is the most our simulator asks for, so the instance may well carry more. It isn't free either: making one price now takes the engine about 150 ns instead of 100. <a href="https://github.com/marcocullen/aeron-xp/blob/main/docs/notes/31-run-it-all.md">All figures</a>, and <a href="https://github.com/marcocullen/aeron-xp/blob/main/docs/RFQ.md">all rules</a>.</span></p>
+</section>
 
 <section class="band" id="idea">
-<h2>The whole idea, without the jargon</h2>
-<p><span>Imagine a market stall with five suppliers shouting prices at you, thousands of times a second. Four customers want to know your price. You can't repeat every shout, and nobody could listen if you did.</span></p>
-<p><span>So you keep a board. Each supplier has one space on it, and a new shout replaces the old one. You never keep a pile of old shouts. When it's time to tell a customer something, you look at the board <em>at that moment</em>, take the best prices on it, add your margin, and speak.</span></p>
-<p><span>Each customer has a rhythm. Your best one hears from you every 5 milliseconds, the slowest every 100. If the market suddenly moves, you don't wait for the rhythm. And if you can no longer stand behind a price, you say "stop" at once.</span></p>
-<p><span>That is the system. The board is <strong>conflation</strong>. Taking the best is <strong>aggregation</strong>. The rhythm is the <strong>throttle</strong>, a sudden move is a <strong>breakout</strong>, and the margin is <strong>markup and skew</strong>. Everything else makes this fast, or keeps it honest when something breaks.</span></p>
+<h2>Overview</h2>
+<p><span>Five liquidity providers stream quotes into the engine. The engine keeps only the latest quote per provider per pair, a practice called <strong>conflation</strong>, so no history accumulates. This retained set is the board, the term the rest of the page uses.</span></p>
+<p><span>Pricing takes the best bid and offer across providers from the board. That is <strong>aggregation</strong>. Four client tiers are priced on their own schedules: Platinum every 5 ms, Bronze every 100 ms. The schedule is the <strong>throttle</strong>. A move of the mid beyond a threshold is sent ahead of schedule, a <strong>breakout</strong>.</span></p>
+<p><span><strong>Markup and skew</strong> turn the aggregated price into each tier's client price. A price the engine can no longer stand behind is withdrawn at once.</span></p>
 </section>
 
 <section class="band soft" id="shape">
@@ -127,12 +139,12 @@ the settings that made it</div></li>
 <label for="mk">Extra markup, each side <output id="mko"></output><input type="range" id="mk" min="0" max="20" value="0"></label>
 <p class="src">The book from the example, 108498 / 108501, for 1 million, in ticks. The orange line is the market's middle.</p></div>
 <div id="bars"></div></div>
-<p><span><strong>Why skew?</strong> If the desk has bought more euros than it wants, it lowers both sides. Clients find it cheaper to buy from the desk and less attractive to sell to it, so the position tends to shrink by itself.</span></p>
+<p><span><strong>Skew</strong> shades both sides of the price away from an inventory position. The quote then biases client flow toward reducing the position.</span></p>
 </section>
 
 <section class="band" id="ask">
 <h2>When a client asks</h2>
-<p><span>So far the engine speaks and clients listen. A client can also ask: "I want to sell 10 million euros, what can you do?" Going back to the stall, you don't make it wait while you think. A helper next to you has heard every price you called out and wrote down the last ones. The helper answers, and you never stop.</span></p>
+<p><span>Besides streaming, a client can request a quote (RFQ), for example to sell 10 million euros. RFQ instances subscribe to the tier streams like any client and cache the last price per tier, answering from that cache. Request load never reaches the pricing thread.</span></p>
 <figure><div class="scroll"><svg viewBox="0 0 1160 300" role="img" aria-label="The pricing engine sends a stream per tier to two RFQ instances. The control service sends clients and overlays to both. A client asks one instance and gets its answer from it. If no answer comes within 250 milliseconds it asks the other." fill="none" stroke="currentColor" font-family="system-ui,sans-serif" font-size="15">
 <g stroke-width="1.5"><rect x="10" y="40" width="200" height="80" rx="6"/><rect x="10" y="190" width="200" height="80" rx="6"/><rect x="480" y="20" width="270" height="110" rx="6" stroke="var(--blue)" stroke-width="3"/><rect x="480" y="170" width="270" height="110" rx="6"/><rect x="970" y="95" width="180" height="110" rx="6"/></g>
 <g stroke="var(--blue)" stroke-width="4"><path d="M210 65H474" marker-end="url(#a)"/><path d="M210 95L474 205" marker-end="url(#a)"/></g>
@@ -152,15 +164,12 @@ against anything, at most 3</div></li>
 from instance 1</div></li>
 </ol>
 <figure><img src="images/rfq-page-live.png" alt="The page that asks for a quote: three matches for a client that sells 10 million euros, the round trip in parts, and the way from the vendor to the client in parts, where the two waits are striped." style="width:100%;height:auto;border-radius:8px"><figcaption>The page at :8083, on the real pipeline. Most of the round trip is the browser. Most of a price's age is waiting that we chose: the throttle, and the shelf until someone asks.</figcaption></figure>
-<h3 style="margin-top:34px">How many clients can it carry?</h3>
-<p><span>We aimed at the busiest second we could think of: news breaks, and 5,000 clients ask twice within one second. One instance has to do it alone, as the other may be down.</span></p>
-<div class="big"><div><b>0.31 ms</b>99 in 100 answers are faster, at 10,000 a second</div><div><b>190,000</b>requests a second held for a minute by one instance, 19 times that second</div><div><b>0.25 s</b>the slowest answer when one instance was killed under load. None was lost</div></div>
-<p><span>Measured at 200,000 ticks a second in normal mode, where idle threads sleep, so don't compare it with the speed section further down, which uses low latency mode. Everything ran on one desktop with 8 cores, the 5,000 simulated clients too, and other programs beside it. It isn't the best the design can do. 190,000 is the most our simulator asks for, so the instance may well carry more. It isn't free either: making one price now takes the engine about 150 ns instead of 100. <a href="https://github.com/marcocullen/aeron-xp/blob/main/docs/notes/31-run-it-all.md">All figures</a>, and <a href="https://github.com/marcocullen/aeron-xp/blob/main/docs/RFQ.md">all rules</a>.</span></p>
+<p><span>Capacity and failover figures are in the <a href="#results">results</a> at the top.</span></p>
 </section>
 
 <section class="band soft" id="choices">
 <h2>Seven choices, and what each one costs</h2>
-<p><span>If you remember only one part, take this one. Nobody in a design discussion asks what you built. They ask what you gave up.</span></p>
+<p><span>These are the trade-offs behind the main design choices, what each buys and what it costs.</span></p>
 <table class="stack"><thead><tr><th style="width:22%">We chose to</th><th>Because</th><th style="width:30%">It costs</th></tr></thead><tbody>
 <tr><td>Combine only when pricing, not on every tick</td><td>Storing a quote took about 80 ns. Rebuilding a large book, 90 sources and 10 sizes, took over 10 µs. Most of those books would never be sent.</td><td>There is no finished book lying around. Whoever wants one has to ask.</td></tr>
 <tr><td>Use one thread for a set of pairs</td><td>Handing a price to a second thread took 375 ns, and 3 µs at p99.9. One thread needs no locks and has no ordering to get wrong.</td><td>While it prices, it doesn't read. A slow step delays every pair it owns.</td></tr>
@@ -189,15 +198,7 @@ from instance 1</div></li>
 </tbody></table>
 </section>
 
-<section class="band soft" id="speed">
-<h2>How fast it is</h2>
-<p><span>From the feed handler reading a tick to the price leaving the engine, at <strong>1 million ticks a second</strong>, five times the normal load. Measured on a desktop Linux machine with 8 cores, in one window of 10 seconds.</span></p>
-<div class="big"><div><b>5.0 µs</b>half of them are faster</div><div><b>13.8 µs</b>99 in 100 are faster</div><div><b>10,900</b>client prices a second, hardly more than at 200,000 ticks</div></div>
-<p><span>The last figure is the throttle doing its job. Five times the ticks, and clients notice almost nothing, because <strong>the rhythm sets the output, not the market</strong>: 28 pairs every 5 ms is 5,600 a second, whatever comes in.</span></p>
-<div class="two"><div><h3>Where the speed comes from</h3><p>Nothing is allocated on the path, so the garbage collector has nothing to do. Data sits in plain arrays, side by side. Messages are read and written in place, in Aeron's buffers. And in low latency mode, used here, six threads never sleep: in each of the three processes, one for the network and one for our work.</p></div><div><h3>Read the figures with care</h3><p>They count only prices that weren't held, mostly breakouts. A held price is meant to wait. They also leave out the way from the vendor to the feed handler. And one window is not a benchmark: no thread was pinned to a core, and 20,000 samples are too few to say anything about p99.9.</p></div></div>
-</section>
-
-<section class="band" id="missing">
+<section class="band soft" id="missing">
 <h2>What it doesn't do yet</h2>
 <table class="stack"><thead><tr><th style="width:26%">Missing</th><th>Why it matters</th></tr></thead><tbody>
 <tr class="no"><td>Prices never expire</td><td>A silent supplier keeps its place on the board. Do this before any real use.</td></tr>
@@ -208,9 +209,9 @@ from instance 1</div></li>
 </tbody></table>
 </section>
 
-<section class="band soft" id="back">
-<h2>Now explain it back</h2>
-<p><span>Say each answer out loud before you open it. Where you hesitate is where to read again.</span></p>
+<section class="band" id="back">
+<h2>Questions</h2>
+<p><span>These are the questions a reviewer would ask about the design.</span></p>
 <div class="two"><div>
 <details><summary>Why does sending less not mean sending old prices?</summary><p>Because nothing is stored for later. A held tier only has a note that something changed. The price is made from the board when it is sent.</p></details>
 <details><summary>Why is there no queue of ticks?</summary><p>A price replaces the one before it, so old ticks have no value. Each supplier has one space per pair, and each pair has at most one place in line. The work can't pile up.</p></details>
