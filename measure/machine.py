@@ -170,8 +170,8 @@ def quiet_check(own_pids, seconds=2):
     time.sleep(seconds)
     kinds = {}
     for pid, (name, spent) in cpu_seconds().items():
-        if pid not in own and pid in before:
-            share = (spent - before[pid][1]) / seconds
+        if pid not in own:
+            share = (spent - time_before(before, pid, spent)) / seconds
             kinds[kind(name)] = kinds.get(kind(name), 0) + share
     top = sorted(kinds.items(), key=lambda each: -each[1])
     return {
@@ -179,6 +179,13 @@ def quiet_check(own_pids, seconds=2):
         'otherProgramsProcessors': round(sum(kinds.values()), 2),
         'otherProgramsByKind': {name: round(share, 2) for name, share in top if share >= 0.01},
     }
+
+
+def time_before(known, pid, now):
+    """What a process had used at the last look. Nothing if it has started since, also under the number of one that has gone.
+    One that came and went between two looks is never seen, so a run also says how often something waited for a processor."""
+    before = known[pid][1] if pid in known else 0
+    return before if before <= now else 0
 
 
 class Sampler(threading.Thread):
@@ -211,8 +218,8 @@ class Sampler(threading.Thread):
         # sleeps and wakes thousands of times a second is mostly missed.
         for pid, (name, spent) in times.items():
             if pid not in ours and self.known:
-                used = spent - self.known.get(pid, ('', spent))[1]
-                self.others[kind(name)] = self.others.get(kind(name), 0) + max(0, used)
+                used = spent - time_before(self.known, pid, spent)
+                self.others[kind(name)] = self.others.get(kind(name), 0) + used
         self.known = times
         self.samples.append({
             'time': time.time(),

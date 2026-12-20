@@ -54,6 +54,7 @@ def machine(result):
 def noise(results):
     """What else ran before each run, and while it ran."""
     rows = []
+    waited = False
     for result in results:
         for each in result.get('states', [result]):
             if 'before' in each:
@@ -63,14 +64,15 @@ def noise(results):
                 kinds = ', '.join(f'{name} {value}' for name, value in list(busiest_.items())[:4])
                 name = each.get('state') or f"{result['part']}, {whole(result['rate'])}/s"
                 rows.append([name, each['before']['loadAverage'][0], each['before']['otherProgramsProcessors'],
-                             '–' if during is None else during, kinds or 'nothing'])
+                             '–' if during is None else during, share(used.get('somethingWaitedForAProcessor')), kinds or 'nothing'])
     if not rows:
         return ''
     most = max(max(row[2], 0 if row[3] == '–' else row[3]) for row in rows)
     text = '' if most <= verdict.QUIET_PROCESSORS else \
         f'\n**Not quiet:** other programs used up to {most} processors. The figures are not only ours.\n'
-    return ('## What else was running\n\nIn processors, each fully used, just before each run and during it.\n' + text + '\n'
-            + table(['Run', 'Load average', 'Other programs before', 'During', 'The busiest kinds'], rows))
+    return ('## What else was running\n\nIn processors, each fully used, just before each run and during it. "Waited" is the share of the time in which '
+            'something had to wait for a processor, ours or not. It also shows programs that live too short to be seen.\n' + text + '\n'
+            + table(['Run', 'Load average', 'Other programs before', 'During', 'Waited', 'The busiest kinds'], rows))
 
 
 def memory(result):
@@ -105,7 +107,16 @@ def engine(result):
     ]
     return ('## The engine, with and without requests\n\nTimes are those of the median second.\n\n'
             + table([''] + [state['state'] for state in result['states']], rows)
-            + f"\nTiming records the engine lost in all: {whole(result['lostTimingRecords'])}.\n")
+            + f"\nTiming records the engine lost in all: {whole(result['lostTimingRecords'])}.\n"
+            + ''.join(load_of(state) for state in result['states'] if 'load' in state))
+
+
+def load_of(state):
+    """Whether the requests of the last column were really asked and answered."""
+    load = state['load']
+    return (f"\nThe simulator with {state['state']}: {line_about(load)}. "
+            + ('It held.' if load['held'] else f"**It did not hold: {', '.join(load['whyNot'])}. So the last column is not what it says.**")
+            + '\n' + accounting(load))
 
 
 def vendor_to_client(phase, title):
@@ -114,7 +125,23 @@ def vendor_to_client(phase, title):
         one = phase['vendorToClient'][tier]
         if one['wholeNanos']['count']:
             rows.append([tier, whole(one['wholeNanos']['count']), *percentiles(one['wholeNanos']), *percentiles(one['withoutWaitsNanos'])])
-    return f'{title}\n\n' + table(['Tier', 'Prices', 'Whole p50', 'p99', 'p99.9', 'Without the waits p50', 'p99', 'p99.9'], rows)
+    return f'{title}\n\n' + table(['Tier', 'Prices', 'Whole p50', 'p99', 'p99.9', 'Without the waits p50', 'p99', 'p99.9'], rows) + doubts(phase)
+
+
+def doubts(phase):
+    """What is not in the table, or makes it doubtful."""
+    journeys = phase['vendorToClient']
+    unknown = journeys['Unknown']['wholeNanos']['count']
+    without = phase['answers']['QUOTED'] - sum(each['wholeNanos']['count'] for each in journeys.values())
+    negative = sum(each[times]['negative'] for each in journeys.values() for times in ('wholeNanos', 'withoutWaitsNanos'))
+    texts = []
+    if unknown:
+        texts.append(f'{whole(unknown)} answers from a tier that the simulator did not know, not in the table.')
+    if without:
+        texts.append(f'{whole(without)} quoted answers without these times, not in the table.')
+    if negative:
+        texts.append(f'**{whole(negative)} times below 0, counted as 0. If that is more than a few, the clocks do not compare.**')
+    return '\n' + ' '.join(texts) + '\n' if texts else ''
 
 
 def one_answer(phase):
@@ -145,15 +172,16 @@ def accounting(result):
 
 def step_row(result):
     phase, near = result['phase'], verdict.gauges(result, 'rfq-1')
-    return [whole(result['rate']), f"{phase['seconds']:.0f} s", 'yes' if result['held'] else 'no: ' + ', '.join(result['whyNot']),
+    attempt = f", attempt {result['attempt']}" if result.get('attempt', 1) > 1 else ''
+    return [whole(result['rate']), f"{phase['seconds']:.0f} s{attempt}", 'yes' if result['held'] else 'no: ' + ', '.join(result['whyNot']),
             *percentiles(phase['roundTripFromTimetableNanos']), time_of(phase['latenessNanos']['p99']),
             *[share(near[each]) for each in ('service thread', "service's Media Driver", "simulator's thread",
                                              "simulator's Media Driver", 'machine')],
-            whole((result.get('used') or {}).get('udpDrops')), result['gaveWay'] or '–']
+            f"{whole(verdict.drops_of(result, 'rfq-1'))}, {whole(verdict.drops_of(result, 'load'))}", result['gaveWay'] or '–']
 
 
 STEP_HEAD = ['Requests a second', 'For', 'Held', 'p50', 'p99', 'p99.9', 'Sent late, p99', 'Service thread', 'Its Media Driver',
-             'Simulator thread', 'Its Media Driver', 'Machine', 'UDP drops', 'Gave way']
+             'Simulator thread', 'Its Media Driver', 'Machine', 'UDP drops: service, simulator', 'Gave way']
 
 
 def run_of(title, text):
@@ -199,7 +227,7 @@ def checked(checks):
     """The limit for prices that could not be checked is the simulator's: above 0.1% the run counts as wrong."""
     prices = checks['right'] + checks['wrong'] + checks['unknown']
     text = (f"Prices checked against the tier's quote and the client's record that the answer names: {whole(checks['right'])} right, "
-            f"**{whole(checks['wrong'])} wrong**, of those {whole(checks['outdated'])} because a newer quote had replaced theirs. "
+            f"**{whole(checks['wrong'])} wrong**. {whole(checks['outdated'])} of the right ones are from a quote that a newer one had replaced. "
             f"Could not be checked: {whole(checks['unknown'])} of {whole(prices)} prices, {100 * checks['unknownShare']:.3f}% "
             f"({checks['unknownQuote']} quote not heard, {checks['unknownRecord']} record not heard, {checks['unknownEngine']} engine unknown), "
             f"and {whole(checks['skipped'])} answers skipped. ")
@@ -231,23 +259,29 @@ def kill(result):
         ['From starting it again to its first price', seconds(result['secondsFromStartToServing'])],
         ['From the kill to its first price', seconds(result['secondsFromKillToServing'])],
     ]
+    answers = ', '.join(f"{whole(phase['answers'][each])} {each}" for each in STATUSES if phase['answers'][each])
     return ('## One instance killed, and started again a second later\n\n`kill -9` in the middle of 10,000 requests a second to both. '
-            'An instance says once a second what it did, so the last three are to a second.\n\n' + table(['', ''], rows))
+            'An instance says once a second what it did, so the last three are to a second.\n\n' + table(['', ''], rows)
+            + f'\nAnswers of both instances: {answers}.\n')
 
 
 def clients(result, steps):
     if result['sustainedPerSecond'] is None:
-        head = 'No rate that was tried held for the whole time.'
+        head = '**No rate that was tried held for the whole time.**'
     else:
         least = 'at least ' if result['lowerBound'] else ''
         head = (f"**One instance sustains {least}{whole(result['sustainedPerSecond'])} requests a second, so it supports "
                 f"{least}{whole(result['clientsSupported'])} clients.**")
         if result['lowerBound']:
-            head += ' A lower bound: the service was not what ran out first.'
+            head += ' A lower bound: it is not known that the service ran out first.'
+        if result['minutesTriedAtThatRate'] > 1:
+            head += f" It held in attempt {result['minutesTriedAtThatRate']} of up to {result['attemptsEach']}, not in the first."
     return ('## How many clients\n\n' + head + f"\n\nFirst to give way: {result['gaveWayFirst']}"
-            + (f", at {whole(result['firstThatFailedPerSecond'])} a second" if result['firstThatFailedPerSecond'] else '')
+            + (f", at {whole(result['firstThatFailedPerSecond'])} a second, {result['triesOfTheFirstThatFailed']} attempts"
+               if result['firstThatFailedPerSecond'] else '')
             + f". The target of {whole(verdict.BUSIEST_SECOND)} a second is " + ('met' if result['targetMet'] else '**missed**')
-            + f".\n\nSustained means {result['confirmSeconds']} s with every request answered, none BUSY, and a round trip p99 under 1 ms. "
+            + f".\n\nSustained means {result['confirmSeconds']} s with every request answered rightly and accounted for, none BUSY, and a round trip "
+            + f"p99 under 1 ms. A rate fails only after {result['attemptsEach']} attempts, all of them in the table. "
             + f"The steps of {result['searchSeconds']} s only look for where to try that. The load is spread over 5,000 clients, none of which asks "
             + 'more than 80% of what it may, so no allowance is the limit. Shares are of the time that a thread had work.\n\n'
             + table(STEP_HEAD, [step_row(each) for each in steps]))
@@ -274,6 +308,7 @@ def summary(results, problem=None):
     if steps and 'clients' not in by_part:
         text += '## How many clients: not finished\n\n' + table(STEP_HEAD, [step_row(each) for each in steps]) + '\n'
     text += noise(results) + '\n'
+    text += 'The logs beside this file hold paths of this machine. Do not publish them.\n\n'
     if 'memory' in by_part:
         text += memory(by_part['memory'])
     return text

@@ -16,7 +16,8 @@
 | `dashboard/public/instances.js` | What the dashboard says about the instances, without the DOM |
 | `RfqCounters.ready`, `serviceWorkingNanos`, `driverWorkingNanos` | Whether an instance can answer, and how close its two threads are to their limit |
 | `measure/verdict.py` | What a figure means: whether a step held, what gave way, how many clients that makes |
-| `measure/pipeline.py`, `machine.py`, `changes.py`, `report.py` | Starting, watching and stopping; the machine; the desk's changes; the summary |
+| `measure/search.py` | Which rate to try next, and what counts as the highest. Tested against simulated services |
+| `measure/pipeline.py`, `machine.py`, `interrupts.py`, `changes.py`, `report.py` | Starting, watching and stopping, whenever Ctrl-C comes; the machine; the desk's changes; the summary |
 
 ```mermaid
 flowchart LR
@@ -31,16 +32,21 @@ flowchart LR
 
 ## How it is measured
 
-- **Sustained** is a minute with every request answered, none `BUSY`, and a round trip p99 under 1 ms, counted from when a request should have gone. Steps of 10 s look for the rate: it doubles until one
-  fails, then the gap is halved down to 5%. The result is then confirmed with a minute, and lowered by 5% until a minute holds. 10,000 a second gets its minute first, whatever comes of the rest.
+- **Sustained** is a minute with every request answered rightly and accounted for on both sides, none `BUSY`, and a round trip p99 under 1 ms, counted from when a request should have gone.
+- **The search.** 10,000 a second gets its minute first, whatever comes of the rest. Then steps of 10 s look for the rate: it doubles until one fails (or halves until one holds), and the gap is halved down to
+  5%. What was found gets its minute, also below 10,000. If that does not hold, the rate goes down by 5%, 10%, 20% and so on until a minute holds, and the gap above is searched again, with minutes.
+- **A rate fails only after three attempts.** One stall that has nothing to do with the rate would otherwise settle it, far too low. The result is the highest rate that held for one full minute. Every attempt
+  is in the table, the failed ones too, and the summary says so if it was not the first that held. So the figure is a little kind: a rate that holds one time in three counts.
 - **Clients supported** is that rate divided by 2. All requests go to instance 1, and instance 2 is up but idle.
 - **No allowance is the limit.** The load is spread over 5,000 clients, none of which asks more than 80% of what it may. The simulator refuses a rate at which that cannot be, so the search ends at
   190,000. Each step also counts how many were refused for a client's rate.
 - **What gave way first?** Each step shows the share of the time that the service's thread, its Media Driver and the simulator's two threads had work, how late requests went out, how busy the machine was, and
-  datagrams lost in a full buffer. If the simulator or the machine was at its limit, the result says "at least".
+  datagrams lost in a full buffer of the service or of the simulator. Those of the feed handler are not on the way of a request. Only if the service was at its limit in each of the three attempts is the result its limit.
+  In every other case, also if nobody knows why a rate failed, the result says "at least".
 - **Accounted for, on both sides.** What the simulator sent must be what the instances received, and what they received must be what they answered, dropped or could not read. If not, the exit code is 2.
 - **What else ran** is written down before and during each run, by kind of program and never by name. With more than one processor in use by others, the summary says "not quiet".
-- **The engine** is watched three times for a minute: with no RFQ instance, with two idle ones, and with 10,000 requests a second.
+  A program that lives for less than a second may be missed, so it also says how often something had to wait for a processor.
+- **The engine** is watched three times for a minute: with no RFQ instance, with two idle ones, and with 10,000 requests a second. Whether those were all answered stands beside it.
 - **Killed and started again.** Clients that have moved to the other instance stay there, so nobody would notice when the first one serves again. So a second, small simulator asks only that one, from the
   moment it is started.
 

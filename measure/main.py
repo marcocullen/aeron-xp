@@ -2,15 +2,16 @@
 import argparse
 import json
 import os
-import signal
 import sys
 import threading
 import time
 
 import machine
 import report
+import search
 import verdict
 from changes import Changer
+from interrupts import Interrupts
 from pipeline import CONFIG_CHANNEL, INSTANCES, TIERS_CHANNEL, CannotMeasure, Pipeline
 
 PARTS = {
@@ -30,8 +31,9 @@ WARMUP_SECONDS = 5
 
 
 class Measurement:
-    def __init__(self, options, out):
+    def __init__(self, options, out, interrupts):
         self.options = options
+        self.interrupts = interrupts
         self.out = out
         self.quick = options.quick
         self.minute = 6 if options.quick else verdict.SUSTAINED_SECONDS
@@ -50,7 +52,17 @@ class Measurement:
     def run(self):
         self.keep({'part': 'machine', 'trial': self.quick, 'ticksPerSecond': self.options.ticks, **machine.describe()})
         say('Starting the pipeline')
-        self.pipeline = Pipeline(self.options.ticks, self.out)
+        self.pipeline = Pipeline(self.options.ticks, self.out, self.interrupts)
+        try:
+            self.measure()
+        finally:
+            # Nothing before the stopping that could fail, such as writing to a full disk.
+            self.pipeline.stop()
+        peak = self.pipeline.sampler.peak_memory
+        if peak['totalMB']:
+            self.keep({'part': 'memory', **peak, 'limitMB': 8192, 'underLimit': peak['totalMB'] < 8192})
+
+    def measure(self):
         try:
             self.pipeline.start_base()
             self.sleep(5 if self.quick else 15, 'Warming up')
@@ -62,10 +74,8 @@ class Measurement:
                 if part != 'engine':
                     self.part(part)
         finally:
-            if self.pipeline.sampler.peak_memory['totalMB']:
-                self.keep({'part': 'memory', **self.pipeline.sampler.peak_memory, 'limitMB': 8192,
-                           'underLimit': self.pipeline.sampler.peak_memory['totalMB'] < 8192})
-            self.pipeline.stop()
+            # A signal at this very moment still ends up in the `finally` of our caller, and is the last one.
+            self.interrupts.ignore()
 
     def start_rfq(self):
         self.pipeline.start_rfq()
@@ -155,15 +165,11 @@ class Measurement:
             say(f'  NOT ACCOUNTED FOR: {json.dumps(result)}')
         return result
 
-    def plain(self, part, rate, seconds, accounted=True, **options):
+    def plain(self, part, rate, seconds, **options):
         """A run, kept with everything about it."""
         loaded = self.load(rate, seconds, **options)
-        run = loaded['runs'][-1]
-        result = {'part': part, 'rate': rate, 'before': loaded['before'], **run, 'held': verdict.holds(run['phase']),
-                  'whyNot': verdict.why_not(run['phase']), 'gaveWay': verdict.gave_way(run, 'rfq-1')}
-        if accounted:
-            result['accounting'] = self.account(loaded)
-        return result, loaded
+        result = {'part': part, 'rate': rate, 'before': loaded['before'], **loaded['runs'][-1], 'accounting': self.account(loaded)}
+        return judged(result, result['phase']), loaded
 
     # --- The parts
 
@@ -194,10 +200,10 @@ class Measurement:
         self.start_rfq()
         self.sleep(5, 'Both instances are ready')
         watch('two idle instances')
-        loaded = self.load(verdict.BUSIEST_SECOND, self.minute)
-        run = loaded['runs'][-1]
-        states.append({'state': f'{verdict.BUSIEST_SECOND:,} requests a second', 'before': loaded['before'], 'used': run['used'],
-                       **run['engine']})
+        load, _ = self.plain('engine', verdict.BUSIEST_SECOND, self.minute)
+        # With what the simulator saw: if half the requests had no answer, this was not a state with so many requests.
+        states.append({'state': f'{verdict.BUSIEST_SECOND:,} requests a second', 'before': load['before'], 'used': load['used'],
+                       **load['engine'], 'load': load})
         self.keep({'part': 'engine', 'states': states,
                    'lostTimingRecords': (self.pipeline.heard('engine-1') or {}).get('lostRecords')})
 
@@ -222,9 +228,7 @@ class Measurement:
         # The client's own refusals are what should happen. Nobody else's are.
         result['busyForOthers'] = phase['answers']['BUSY'] - phase['heavyClient']['BUSY']
         others = {**phase, 'answers': {**phase['answers'], 'BUSY': result['busyForOthers']}}
-        result.update(held=verdict.holds(others), whyNot=verdict.why_not(others),
-                      gaveWay=verdict.gave_way({**result, 'phase': others}, 'rfq-1'))
-        self.keep(result)
+        self.keep(judged(result, others))
 
     def overlays(self):
         changer = Changer(100)
@@ -262,10 +266,13 @@ class Measurement:
             pipeline.start('rfq-1')
 
             def ask():
-                asking = pipeline.start('prober', pipeline.java(
-                    'prober', '256m', 'org.starquake.rfqload.RfqLoadMain', 'scenario=calm', 'rate=100', 'seconds=15', 'warmup=0',
-                    'connections=1', 'requests=aeron:udp?endpoint=localhost:40031',
-                    'answers=aeron:udp?control-mode=response|control=localhost:40041'))
+                try:
+                    asking = pipeline.start('prober', pipeline.java(
+                        'prober', '256m', 'org.starquake.rfqload.RfqLoadMain', 'scenario=calm', 'rate=100', 'seconds=15', 'warmup=0',
+                        'connections=1', 'requests=aeron:udp?endpoint=localhost:40031',
+                        'answers=aeron:udp?control-mode=response|control=localhost:40041'))
+                except CannotMeasure:
+                    return  # Everything is being stopped.
                 prober['code'] = asking.wait()
                 pipeline.forget('prober')
 
@@ -304,58 +311,40 @@ class Measurement:
         pipeline.await_that('rfq-1 to be ready again', lambda: pipeline.is_ready('rfq-1'), 30)
 
     def clients(self):
-        """Doubles the rate until it does not hold, halves the gap, and confirms with a minute.
+        """Doubles the rate until it does not hold, halves the gap, and confirms with a minute. See `search`.
 
         No client's allowance is the limit: the load is spread over 5,000 clients, none of which asks more than 80% of what it
         may, and the simulator refuses a rate at which that would not be so. Each step also counts refusals for a client's rate.
         """
         steps = []
 
-        def step(rate, seconds):
+        def attempt(rate, seconds, number):
             result, _ = self.plain('step', rate, seconds)
+            result['attempt'] = number
             result['sustainedSeconds'] = self.minute
             result['overAllowancePerSecond'] = ((result['service'] or {}).get('rfq-1') or {}).get('busyOverRate')
             steps.append(result)
             self.keep(result)
+            if not result['held']:
+                say(f"  Did not hold, attempt {number} of {search.ATTEMPTS}: {', '.join(result['whyNot'])}. Gave way: {result['gaveWay']}")
             return result['held']
 
-        search_seconds = 4 if self.quick else SEARCH_SECONDS
-        # The target first, for the whole minute, whatever comes of the rest.
-        held = verdict.BUSIEST_SECOND if step(verdict.BUSIEST_SECOND, self.minute) else None
-        failed = None if held else verdict.BUSIEST_SECOND
-        rate = verdict.BUSIEST_SECOND * 2 if held else verdict.BUSIEST_SECOND // 2
-        tries = 4 if self.quick else 14
-        while held is None and rate >= 500:
-            if step(rate, self.minute):
-                held = rate
-            else:
-                failed, rate = rate, rate // 2
-        while held is not None and tries > 0:
-            rate = verdict.next_rate(held, failed, CEILING)
-            if rate is None:
-                break
-            tries -= 1
-            if step(rate, search_seconds):
-                held = rate
-            else:
-                failed = rate
-        # The search only found where to look. What counts is a minute.
-        rate = held
-        while rate is not None and rate > verdict.BUSIEST_SECOND and not step(rate, self.minute):
-            rate = max(verdict.BUSIEST_SECOND, int(round(rate * 0.95, -2)))
-        self.keep({'part': 'clients', 'searchSeconds': search_seconds, 'confirmSeconds': self.minute,
+        short = 4 if self.quick else SEARCH_SECONDS
+        search.highest_rate(attempt, CEILING, self.minute, short, 4 if self.quick else 14)
+        self.keep({'part': 'clients', 'searchSeconds': short, 'confirmSeconds': self.minute, 'attemptsEach': search.ATTEMPTS,
                    **verdict.capacity(steps, CEILING)})
+
+
+def judged(result, phase):
+    """Whether it held, why not, and what gave way. `phase` may leave out what is meant to happen."""
+    accounting = result['accounting']
+    result.update(held=verdict.holds(phase, accounting), whyNot=verdict.why_not(phase, accounting),
+                  gaveWay=verdict.gave_way({**result, 'phase': phase}, 'rfq-1'))
+    return result
 
 
 def say(text):
     print(f"{time.strftime('%H:%M:%S')} {text}", flush=True)
-
-
-def interrupted(*_):
-    # Once is enough. What follows is the stopping, and nothing may cut that short.
-    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(number, signal.SIG_IGN)
-    raise KeyboardInterrupt
 
 
 def parse():
@@ -379,9 +368,9 @@ def main():
         sys.exit('Only the normal mode is measured. Leave LOW_LATENCY out.')
     out = os.path.join('build', 'measure-rfq', time.strftime('%Y-%m-%d-%H%M%S'))
     os.makedirs(out)
-    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(number, interrupted)
-    measurement = Measurement(options, out)
+    interrupts = Interrupts()
+    interrupts.listen()
+    measurement = Measurement(options, out, interrupts)
     code, problem = 0, None
     try:
         measurement.run()

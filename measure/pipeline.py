@@ -1,4 +1,5 @@
 """The pipeline of run.sh, started, watched and stopped from here."""
+import contextlib
 import glob
 import http.client
 import json
@@ -41,7 +42,8 @@ def ports_taken():
 
 
 class Pipeline:
-    def __init__(self, ticks, out):
+    def __init__(self, ticks, out, interrupts):
+        self.interrupts = interrupts
         taken = ports_taken()
         if taken:
             raise CannotMeasure(f'Ports {", ".join(map(str, taken))} are taken. Is a pipeline running already? Stop it first.')
@@ -69,17 +71,25 @@ class Pipeline:
 
     # --- Processes
 
+    @contextlib.contextmanager
+    def locked(self):
+        """Changes what is running, all of it or nothing: a signal waits until it is done."""
+        with self.interrupts.postponed(), self.lock:
+            yield
+
     def start(self, name, command=None, **options):
         command = command or self.commands[name]
         if 'stdout' not in options:
-            options['stdout'] = open(os.path.join(self.logs, name + '.log'), 'a')
-        # In a session of its own, or Ctrl-C would stop it before we have taken our leave of it.
-        process = subprocess.Popen(command, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
-                                   env={**os.environ, 'LOW_LATENCY': '0'}, **options)
-        with self.lock:
-            self.running[name] = process
+            with open(os.path.join(self.logs, name + '.log'), 'a') as log:
+                return self.start(name, command, stdout=log, **options)
+        with self.locked():
+            # Another thread may come late, and nobody would stop what it starts.
             if self.stopping:
-                process.kill()
+                raise CannotMeasure(f'{name} was not started, as everything is being stopped')
+            # In a session of its own, or Ctrl-C would stop it before we have taken our leave of it.
+            process = self.running[name] = subprocess.Popen(
+                command, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
+                env={**os.environ, 'LOW_LATENCY': '0'}, **options)
         return process
 
     def java(self, name, heap, *arguments):
@@ -93,7 +103,7 @@ class Pipeline:
         return command + list(arguments)
 
     def pids(self):
-        with self.lock:
+        with self.locked():
             return {name: process.pid for name, process in self.running.items() if process.poll() is None}
 
     def check_alive(self):
@@ -135,16 +145,19 @@ class Pipeline:
 
     def forget(self, name):
         """Stops one process, and waits until it is gone."""
-        with self.lock:
-            process = self.running.pop(name, None)
-        if process is not None and process.poll() is None:
+        process = self.running.get(name)
+        if process is not None:
+            # Still noted as running until it is gone, or a signal now would leave it behind.
             end([process])
+            with self.locked():
+                self.running.pop(name, None)
 
     def kill(self, name):
-        with self.lock:
-            process = self.running.pop(name)
+        process = self.running[name]
         process.send_signal(signal.SIGKILL)
         process.wait()
+        with self.locked():
+            self.running.pop(name)
         self.remove_buffers(name)
 
     def remove_buffers(self, name=''):
@@ -152,9 +165,9 @@ class Pipeline:
             shutil.rmtree(path, ignore_errors=True)
 
     def stop(self):
-        self.stopping = True
         self.sampler.stopped.set()
-        with self.lock:
+        with self.locked():
+            self.stopping = True
             processes = list(self.running.values())
         end(processes)
         self.remove_buffers()
@@ -230,12 +243,16 @@ def slim(message):
     }
 
 
+#: After that a process is killed.
+PATIENCE_SECONDS = 15
+
+
 def end(processes):
     """Asks each to stop, and makes those that do not."""
     for process in processes:
         if process.poll() is None:
             process.terminate()
-    give_up = time.time() + 15
+    give_up = time.time() + PATIENCE_SECONDS
     for process in processes:
         try:
             process.wait(max(0.1, give_up - time.time()))
