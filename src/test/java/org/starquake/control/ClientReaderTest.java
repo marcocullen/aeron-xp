@@ -7,6 +7,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.starquake.config.ClientRecord;
 import org.starquake.config.Overlay;
+import org.starquake.json.StrictJson;
 import org.starquake.refdata.PairRegistry;
 
 import java.nio.charset.StandardCharsets;

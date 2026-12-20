@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-service="control">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -19,8 +19,9 @@
   <h1>Client overlays</h1>
   <span id="status" class="status" role="status"></span>
   <span class="spacer"></span>
-  <a href="../" data-keep>Price control</a>
-  <a href="#" data-port="8082" data-path="/">Dashboard</a>
+  <a href="#" data-service="dashboard" data-path="/">Dashboard</a>
+  <a href="#" data-service="control" data-path="/control/">Price control</a>
+  <a href="#" data-service="rfq" data-path="/rfq/">Ask for a quote</a>
   <label>Theme
     <select id="theme">
       <option value="">System</option>

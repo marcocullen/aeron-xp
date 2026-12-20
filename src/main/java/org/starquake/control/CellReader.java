@@ -3,6 +3,7 @@ package org.starquake.control;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.starquake.config.ConfigProblem;
 import org.starquake.config.TierConfig;
+import org.starquake.json.StrictJson;
 import org.starquake.refdata.ClientTier;
 import org.starquake.refdata.PairRegistry;
 

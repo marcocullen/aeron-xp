@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.starquake.config.ClientRecord;
 import org.starquake.config.Overlay;
 import org.starquake.config.OverlayProblem;
+import org.starquake.json.StrictJson;
 import org.starquake.refdata.ClientTier;
 import org.starquake.refdata.PairRegistry;
 

@@ -8,6 +8,7 @@
   --axis: #c2c2c2;
   --border: rgba(11, 11, 11, 0.10);
   --accent: #257de0;
+  --accent-strong: #1f6fca;
   --line: #f47230;
   --wash: rgba(37, 125, 224, 0.09);
   --missing: rgba(11, 11, 11, 0.06);
@@ -87,6 +88,14 @@ select {
   font: inherit; color: var(--ink); background: var(--surface); max-width: 100%;
   border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; margin-left: 4px;
 }
+button {
+  font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px;
+  padding: 3px 10px; cursor: pointer; white-space: nowrap;
+}
+button:hover:not(:disabled) { background: var(--wash); }
+button:disabled { color: var(--ink-2); opacity: 0.55; cursor: default; }
+button.primary { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; font-weight: 600; }
+[hidden] { display: none !important; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* State is always an icon and words, never colour alone. */
