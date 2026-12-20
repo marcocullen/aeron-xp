@@ -1,4 +1,4 @@
-package org.starquake.control;
+package org.starquake.json;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.StreamReadFeature;
@@ -17,9 +17,9 @@ import java.util.List;
  *
  * @param <P> a problem, as it goes into the answer
  */
-final class StrictJson<P> {
+public final class StrictJson<P> {
     /** What the text at hand is about, so that a problem can say so. */
-    interface Place<P> {
+    public interface Place<P> {
         P problem(String field, String text);
     }
 
@@ -31,7 +31,7 @@ final class StrictJson<P> {
      * A problem repeats text from the request. Without these two limits a small request could ask for an answer that
      * fills the memory.
      */
-    static final int MAX_PROBLEMS = 200;
+    public static final int MAX_PROBLEMS = 200;
     static final int MAX_TEXT_LENGTH = 200;
     private static final String NOT_WHOLE = "Must be a whole number, and not a huge one";
 
@@ -40,21 +40,21 @@ final class StrictJson<P> {
     private int problemCount;
 
     /** What was wrong, up to {@link #MAX_PROBLEMS}. */
-    List<P> problems() {
+    public List<P> problems() {
         return problems;
     }
 
-    int problemCount() {
+    public int problemCount() {
         return problemCount;
     }
 
     /** Whether there is no point in looking for more. */
-    boolean isFull() {
+    public boolean isFull() {
         return problemCount >= MAX_PROBLEMS;
     }
 
     /** @return null if it is not JSON, which is then reported */
-    JsonNode parse(byte[] json, Place<P> place) {
+    public JsonNode parse(byte[] json, Place<P> place) {
         try {
             return JSON.readTree(json);
         } catch (IOException e) {
@@ -65,7 +65,7 @@ final class StrictJson<P> {
         }
     }
 
-    boolean hasExactly(JsonNode node, List<String> fields, Place<P> place) {
+    public boolean hasExactly(JsonNode node, List<String> fields, Place<P> place) {
         if (!node.isObject()) {
             report(place, null, "Must be an object with " + String.join(", ", fields));
             return false;
@@ -85,7 +85,7 @@ final class StrictJson<P> {
     }
 
     /** Whether it is a list of 1 to so many. */
-    boolean isList(JsonNode list, int most, String field, Place<P> place) {
+    public boolean isList(JsonNode list, int most, String field, Place<P> place) {
         if (!list.isArray() || list.isEmpty() || list.size() > most) {
             report(place, field, "Must be a list of 1 to " + most);
             return false;
@@ -93,7 +93,7 @@ final class StrictJson<P> {
         return true;
     }
 
-    boolean yesOrNo(JsonNode node, String field, Place<P> place) {
+    public boolean yesOrNo(JsonNode node, String field, Place<P> place) {
         JsonNode value = node.get(field);
         if (!value.isBoolean()) {
             report(place, field, "Must be true or false");
@@ -101,7 +101,7 @@ final class StrictJson<P> {
         return value.booleanValue();
     }
 
-    int wholeInt(JsonNode node, String field, Place<P> place) {
+    public int wholeInt(JsonNode node, String field, Place<P> place) {
         JsonNode value = node.get(field);
         if (!isInt(value)) {
             report(place, field, NOT_WHOLE);
@@ -109,7 +109,7 @@ final class StrictJson<P> {
         return value.intValue();
     }
 
-    long wholeLong(JsonNode node, String field, Place<P> place) {
+    public long wholeLong(JsonNode node, String field, Place<P> place) {
         JsonNode value = node.get(field);
         if (!value.isIntegralNumber() || !value.canConvertToLong()) {
             report(place, field, NOT_WHOLE);
@@ -117,18 +117,18 @@ final class StrictJson<P> {
         return value.longValue();
     }
 
-    void report(Place<P> place, String field, String text) {
+    public void report(Place<P> place, String field, String text) {
         problemCount++;
         if (problems.size() < MAX_PROBLEMS) {
             problems.add(place.problem(shortened(field), shortened(text)));
         }
     }
 
-    static String shortened(String text) {
+    public static String shortened(String text) {
         return text == null || text.length() <= MAX_TEXT_LENGTH ? text : text.substring(0, MAX_TEXT_LENGTH) + "...";
     }
 
-    static boolean isInt(JsonNode value) {
+    public static boolean isInt(JsonNode value) {
         return value.isIntegralNumber() && value.canConvertToInt();
     }
 }

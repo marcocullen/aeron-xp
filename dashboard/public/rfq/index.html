@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en" data-service="rfq">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ask for a quote</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="rfq.css">
+<script>
+  // Before the first paint, so that the page never flashes in the wrong theme.
+  document.documentElement.dataset.theme = localStorage.getItem('theme') ?? '';
+</script>
+<script src="../vendor/echarts-5.6.0.min.js" defer></script>
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <h1>Ask for a quote</h1>
+  <span id="status" class="status" role="status"></span>
+  <span class="spacer"></span>
+  <a href="#" data-service="dashboard" data-path="/">Dashboard</a>
+  <a href="#" data-service="control" data-path="/control/">Price control</a>
+  <a href="#" data-service="control" data-path="/control/clients/">Clients</a>
+  <label>Theme
+    <select id="theme">
+      <option value="">System</option>
+      <option value="light">Light</option>
+      <option value="dark">Dark</option>
+    </select>
+  </label>
+</header>
+
+<main>
+  <form id="form" class="card" novalidate aria-label="What to ask">
+    <div class="field">
+      <label for="find">Ask as</label>
+      <input id="find" type="search" placeholder="Find by name or id" autocomplete="off" spellcheck="false" aria-controls="client">
+      <select id="client" size="5" aria-label="Clients found" aria-describedby="client-note client-problem"></select>
+      <p id="client-note" class="sub"></p>
+      <p id="client-problem" class="problem"></p>
+    </div>
+    <fieldset class="field">
+      <legend>The client</legend>
+      <div class="sides">
+        <label><input type="radio" name="side" value="BUY"><span>buys</span></label>
+        <label><input type="radio" name="side" value="SELL" checked><span>sells</span></label>
+        <label><input type="radio" name="side" value="TWO_WAY"><span>both ways</span></label>
+      </div>
+      <p id="side-problem" class="problem"></p>
+    </fieldset>
+    <div class="field">
+      <label for="amount">Amount, in base currency</label>
+      <input id="amount" value="10M" autocomplete="off" spellcheck="false" aria-describedby="amount-problem">
+      <p id="amount-problem" class="problem"></p>
+    </div>
+    <div class="field">
+      <label for="about">Pair or base currency</label>
+      <select id="about" aria-describedby="about-problem"></select>
+      <p id="about-problem" class="problem"></p>
+    </div>
+    <div class="two">
+      <div class="field">
+        <label for="spread">Widest spread, bps</label>
+        <input id="spread" inputmode="decimal" placeholder="No limit" autocomplete="off" aria-describedby="spread-problem">
+        <p id="spread-problem" class="problem"></p>
+      </div>
+      <div class="field">
+        <label for="count">Matches, at most</label>
+        <select id="count" aria-describedby="count-problem"></select>
+        <p id="count-problem" class="problem"></p>
+      </div>
+    </div>
+    <div class="buttons">
+      <button type="submit" class="primary">Ask</button>
+      <button type="button" id="keep">Keep asking</button>
+    </div>
+  </form>
+
+  <div class="results" id="results">
+    <section class="card" id="answer" aria-labelledby="answer-title">
+      <p id="asked" class="sub"></p>
+      <h2><span id="answer-mark" class="mark"></span><span id="answer-title" role="status"></span></h2>
+      <p id="answer-text"></p>
+      <div class="scroll" id="matches-box"><table id="matches">
+        <thead><tr>
+          <th scope="col">Pair</th><th scope="col" id="bid-head">Bid</th><th scope="col" id="ask-head">Ask</th>
+          <th scope="col">Good for</th><th scope="col">Spread, pips</th>
+          <th scope="col" title="As a share of the price. The lowest is the best match">Spread, bps</th><th scope="col">Age</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table></div>
+      <p id="answer-from" class="sub"></p>
+    </section>
+
+    <div class="pictures">
+      <section class="card" aria-labelledby="trip-title">
+        <h2 id="trip-title">Round trip <span id="trip-whole" class="whole"></span></h2>
+        <p id="trip-words"></p>
+        <div id="trip-bar" class="bar" aria-hidden="true"></div>
+        <table id="trip-parts" class="parts"><tbody></tbody></table>
+        <p id="trip-empty" class="sub">How long you wait for the answer, and where.</p>
+        <h3>One after the other</h3>
+        <p id="history-words" class="sub"></p>
+        <div id="history" class="chart" role="img" aria-label="Each round trip over time. The line above has the figures."></div>
+        <p class="legend" id="history-legend"><span><i class="page"></i>This page</span><span><i class="aeron"></i>Over Aeron</span><span><b>▲</b> Not answered</span></p>
+      </section>
+
+      <section class="card" aria-labelledby="way-title">
+        <h2 id="way-title">From vendor to client <span id="way-whole" class="whole"></span></h2>
+        <p id="way-words"></p>
+        <div id="way-bars" aria-hidden="true">
+          <p class="scale" id="way-scale"></p>
+          <div id="way-bar" class="bar"></div>
+          <p class="scale" id="flight-scale"></p>
+          <div id="flight-bar" class="bar"></div>
+        </div>
+        <table id="way-parts" class="parts"><tbody></tbody></table>
+        <p id="way-empty" class="sub"></p>
+      </section>
+    </div>
+  </div>
+</main>
+</body>
+</html>

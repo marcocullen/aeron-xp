@@ -13,11 +13,9 @@ dashboard_port=${DASHBOARD_PORT:-8082}
 control_port=${CONTROL_PORT:-8081}
 dashboard=http://localhost:$dashboard_port/
 panel=http://localhost:$control_port/control/
-if [[ $dashboard_port != 8082 || $control_port != 8081 ]]; then
-    # The pages link to each other, and expect the usual ports unless told.
-    dashboard+="?other=$control_port"
-    panel+="?other=$dashboard_port"
-fi
+# The pages link to each other, and expect the usual ports unless told.
+[[ $control_port == 8081 ]] || dashboard+="?control=$control_port"
+[[ $dashboard_port == 8082 ]] || panel+="?dashboard=$dashboard_port"
 logs=build/run
 stream='control-mode=dynamic'
 observation='aeron:udp?endpoint=localhost:40010'
