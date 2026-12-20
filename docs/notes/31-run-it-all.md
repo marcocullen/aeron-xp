@@ -1,6 +1,7 @@
 # 31: Run it all
 
-> **NOT MEASURED YET.** Every place for a figure below says "not measured yet". They are filled from one run of `./measure-rfq.sh` with nothing else on the machine.
+> **In short:** on a shared desktop, one instance answers 10,000 requests a second from 5,000 clients, the busiest second we size for, with a p99 of 0.31 ms. The target was 1 ms. It also held 190,000 a second, 19 times as many. That is the most our
+> simulator asks for, so the instance may well carry more. The engine pays a little for it: its rates are the same, but a price takes longer to make.
 
 ## What changed
 
@@ -54,45 +55,77 @@ flowchart LR
 
 ## Figures
 
-Machine: not measured yet. Ticks a second: 200,000. Normal mode, two instances, no pinned threads.
+Measured on 20 December 2026 from `main` at 6071ee9, with `./measure-rfq.sh`, 23 minutes. Machine: AMD Ryzen 7 9800X3D, 8 cores and 16 processors, 31 GB, Linux 7.0, Corretto 25.0.2, frequency governor
+`powersave`. Ticks a second: 200,000. Normal mode, two instances, no pinned threads. A browser, an editor and the desktop ran beside it and used 0.6 to 0.8 of a processor.
+
+**These are honest figures for one shared desktop, with the simulator on the same machine. They are not the best the design can do.**
 
 **How many clients**
 
 | | |
 |---|---|
-| Highest rate that one instance sustains for a minute | not measured yet |
-| Clients supported | not measured yet |
-| What gave way first, and at which rate | not measured yet |
-| 10,000 a second for a minute | not measured yet |
+| Highest rate that one instance sustains for a minute | **at least 190,000 a second**, held in 2 of 2 minutes |
+| Clients supported | By the definition in RFQ.md, half the rate: **at least 95,000**. The target is 5,000. This is about requests only: 5,000 clients were loaded, never more. With the 128 MB heap that `run.sh` gives an instance, so many client records do not fit (a trial ran out of memory at 85,000). They need a larger heap, and were not tried |
+| What gave way first, and at which rate | Nothing did. 190,000 is the most our simulator asks for, so it is a lower bound. (It spreads the load evenly and gives no ordinary client more than 80% of what a Bronze client may ask. All clients together may ask for 600,000.) The closest to its limit was the service's Media Driver, at work 80% of the time. Its service thread was at 22% |
+| 10,000 a second for a minute | Target met, in 2 of 2 minutes: all 600,000 answered each time, none `BUSY`, p99 307 and 305 µs against 1 ms |
 
-| Requests a second | Held | p50 | p99 | p99.9 | Service thread | Its Media Driver | Simulator | Machine |
+| Requests a second | Held | p50 | p99 | p99.9 | Service thread | Its Media Driver | Simulator, its Media Driver | Machine |
 |---|---|---|---|---|---|---|---|---|
-| not measured yet | | | | | | | | |
+| 10,000 for 60 s | yes | 132 µs | 307 µs | 754 µs | 3% | 11% | 8%, 7% | 35% |
+| 10,000 for 60 s, again | yes | 132 µs | 305 µs | 770 µs | 3% | 10% | 8%, 7% | 35% |
+| 20,000 for 10 s | yes | 123 µs | 282 µs | 647 µs | 4% | 16% | 10%, 11% | 37% |
+| 40,000 for 10 s | yes | 113 µs | 274 µs | 557 µs | 6% | 25% | 13%, 20% | 40% |
+| 80,000 for 10 s | yes | 103 µs | 268 µs | 587 µs | 10% | 41% | 17%, 33% | 42% |
+| 160,000 for 10 s | yes | 99.5 µs | 214 µs | 683 µs | 20% | 71% | 23%, 57% | 44% |
+| 190,000 for 10 s | yes | 102 µs | 263 µs | 1.07 ms | 23% | 78% | 24%, 64% | 45% |
+| 190,000 for 60 s | yes | 102 µs | 294 µs | 1.62 ms | 22% | 80% | 24%, 64% | 45% |
+| 190,000 for 60 s, again | yes | 101 µs | 269 µs | 1.24 ms | 22% | 78% | 24%, 64% | 45% |
+
+The median gets shorter as the rate rises, as threads that have work do not sleep. The slowest do not: p99.9 goes from 0.75 ms to between 1.2 and 1.6 ms.
 
 **Vendor to client at 10,000 a second**
 
 | Tier | Whole p50 | p99 | p99.9 | Without the waits p50 | p99 | p99.9 |
 |---|---|---|---|---|---|---|
-| Platinum | not measured yet | | | | | |
-| Gold | not measured yet | | | | | |
-| Silver | not measured yet | | | | | |
-| Bronze | not measured yet | | | | | |
+| Platinum | 2.66 ms | 5.82 ms | 8.05 ms | 233 µs | 437 µs | 1.19 ms |
+| Gold | 5.32 ms | 10.5 ms | 12.9 ms | 238 µs | 445 µs | 1.38 ms |
+| Silver | 12.9 ms | 25.2 ms | 27 ms | 240 µs | 440 µs | 1.93 ms |
+| Bronze | 50.3 ms | 99.4 ms | 101 ms | 237 µs | 446 µs | 2.29 ms |
 
-One answer in parts: not measured yet.
+So a lower tier mostly waits longer by choice. Without the two waits, all four are the same at p50 and p99. At p99.9 they are not: 1.19 ms for Platinum and 2.29 ms for Bronze, and we do not know why.
+
+One answer in parts, for Platinum, near the median: market to engine 33.4 µs, pricing 42 µs, *held by the throttle 940 µs*, to the service 19.5 µs, *on the shelf 1.54 ms*, answering 0.24 µs, flight 83.3 µs. Whole: 2.66 ms. Without
+the two waits: 178 µs.
 
 **The rest**
 
 | | |
 |---|---|
-| The busiest second as a burst out of a calm | not measured yet |
-| Nine in ten requests for one pair | not measured yet |
-| Nine in ten requests from one client | not measured yet |
-| 100 clients changed a second: prices checked, right, wrong, unknown | not measured yet |
-| One instance killed: timed out, never answered, slowest answer | not measured yet |
-| Started again: until its first price | not measured yet |
-| Every request accounted for | not measured yet |
-| The engine without RFQ, with two idle instances, with 10,000 a second | not measured yet |
-| Memory, shared memory included | not measured yet |
+| The busiest second as a burst out of a calm | All 10,000 answered, p50 128 µs, p99 283 µs, p99.9 1.11 ms |
+| Nine in ten requests for one pair | No difference: p99 301 µs, all answered |
+| Nine in ten requests from one client | 486,144 of its 547,143 were `BUSY`, and none of the others'. Their p99 was 302 µs |
+| 100 clients changed a second: prices checked, right, wrong, unknown | 1,459,420 checked and right, 0 wrong, 0 unknown. 6,259 changes |
+| One instance killed: timed out, never answered, slowest answer | 896 timed out and were asked again, 0 of 600,000 never answered, slowest 252 ms. Of all requests: p50 129 µs, p99 340 µs, p99.9 250 ms |
+| Started again: until its first price | 6.1 s after the start, 7.2 s after the kill |
+| Every request accounted for | Yes, in each part, except that `kill` cannot check it on the side of the instance that died |
+| The engine without RFQ, with two idle instances, with 10,000 a second | Same rates (200,000 in, 10,614 to 10,619 out), no tick missed, nothing refused. Tick to quote p50 62.8, 60.3, 58.8 µs and p99 141, 147, 149 µs. Feed handler to engine p99 141, 146, 152 µs. Processors used by the engine 0.64, 0.73, 0.78 |
+| Datagrams lost in a full buffer, and sent again by Aeron | On the whole machine in a minute: 99, 333 and 714 in the same three states. Mostly the feed handler's, 611 to 823 in a run. The engine lost 26 while clients were changed, the RFQ service and the simulator none |
+| Memory, shared memory included | At most 5,989 MB, of which 4,503 MB is shared memory |
+
+**The engine before and after Features 25 to 31**, two runs of each in turn (25 s to warm up, 30 s measured, requests idle): rates the same, nothing lost or refused. **It did get slower**, so the condition in RFQ.md, "it must not get slower", is not met:
+
+| Stage of the engine, on average | Before | After |
+|---|---|---|
+| Aggregate | 87 ns | 101 ns |
+| Price | 100 ns | 149 ns |
+| Publish | 212 ns | 240 ns |
+| Tick to quote, p50 | 62.8 µs | 59.7 µs |
+| Tick to quote, p99 | 141 µs | 149 µs |
+
+Feature 25, which puts more times on each quote, had cost 14 ns in the pricing stage by itself. Where the rest comes from has not been looked into. The machine also does more than before: two instances take every quote.
+Against a price every 5 ms it is little, but it is not nothing.
+
+**Not measured:** where an instance really gives way. Up to 190,000 a second, nothing says so.
 
 ## Worth understanding
 

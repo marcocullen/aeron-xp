@@ -38,8 +38,8 @@ It builds the jar, starts nine processes and opens the pages if it can. Ctrl-C s
 | Send fewer ticks | `./run.sh 20000` |
 | Not open a browser | `NO_OPEN=1 ./run.sh` |
 | Use other ports | `DASHBOARD_PORT=9082 CONTROL_PORT=9081 RFQ_PORT=9083 ./run.sh` |
-| See one RFQ instance take over from the other | Kill `rfq-1` while you keep asking. `run.sh` starts it again |
-| Have 5,000 clients ask | `./gradlew rfqLoad` beside it, 10,000 requests a second |
+| See one RFQ instance take over from the other | `pkill -9 -f -- '-rfq-1 '` while the page keeps asking, with the number of the instance that the page names, and at least 10 s after the start (an instance that dies sooner stops everything). `run.sh` starts it again. Docker does not |
+| Have 5,000 clients ask | `./gradlew rfqLoad` beside it, 10,000 requests a second. With it, up to 6 GB in all |
 | Measure how many clients it supports | `./measure-rfq.sh`, with nothing else running ([note 31](docs/notes/31-run-it-all.md)) |
 | Spin the threads on the price's path | `LOW_LATENCY=1 ./run.sh`. Needs 6 free cores. Meant for Linux: on a Mac it was slower than the default ([note 24](docs/notes/24-six-spinning-threads.md)) |
 | Go back to the standard settings | Stop it and remove `state/control`, where the desk's settings and their audit file are kept |
@@ -48,8 +48,8 @@ Logs are in `build/run/`. Run one pipeline at a time: the UDP ports are fixed.
 
 ### In Docker
 
-One container per host, each with its own Media Driver, on separate vendor, internal and client networks. It shows the
-topology; use `run.sh` for latency.
+One container per host, each with its own Media Driver, on separate vendor, internal and client networks. It starts the
+same nine processes, with both RFQ instances and their page. It shows the topology; use `run.sh` for latency.
 
 ```bash
 ./gradlew shadowJar
@@ -92,6 +92,11 @@ The conditions, and the latency figures so far, are in [note 22](docs/notes/22-t
 On a Linux desktop with 8 cores (9800X3D), with `LOW_LATENCY=1` and no pinned threads, tick to quote was 5.0 µs at p50 and 13.8 µs at
 p99 with 1,000,000 ticks a second coming in. That is one window of 10 seconds, counts only prices the throttle did not hold, and leaves
 out the way from the vendor to the feed handler. A proper benchmark, with pinned threads, is still to come.
+
+**Asking for a quote:** on the same desktop in normal mode, at 200,000 ticks a second and with everything on one machine, one RFQ instance answered 10,000
+requests a second from 5,000 clients with a round trip of 0.13 ms at p50 and 0.31 ms at p99. It also held 190,000 a second for a minute, the most our
+simulator asks for. With an instance killed under load, every request was answered, the slowest after 0.25 s. The engine's rates stayed the same, but a price
+takes longer to make than before: 149 ns instead of 100. All figures are in [note 31](docs/notes/31-run-it-all.md).
 
 ## Where to read on
 

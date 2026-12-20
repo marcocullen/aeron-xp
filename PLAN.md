@@ -3,9 +3,9 @@
 Features of the FX pricing engine, one branch and PR each (`feature/NN-name`, titled "Feature N: ..."). **"Feature N" is always our own number.** GitHub numbers its PRs separately, so those are written "GitHub #N". Features 0 to 6 were built on `slice/NN-name` branches, with PRs titled "PRn". Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/TOPOLOGY.md](docs/TOPOLOGY.md).
 
 ## Order
-Feature numbers are names, not an order. Done: 0 to 6, 8 to 10, 13 to 15, 17 to 22. Then:
+Feature numbers are names, not an order. Done: 0 to 6, 8 to 10, 13 to 15, 17 to 22, 25 to 31. Then:
 
-**25 → 26 to 30 side by side → 31**, the request for quote service. Then rest of 16, on Linux → 7 → 11 → 12
+Rest of 16, on Linux → 7 → 11 → 12
 
 | Epic | Features |
 |---|---|
@@ -174,7 +174,7 @@ The design, the contract and what done means for each feature are in [docs/RFQ.m
 | 28 | RFQ client with failover, and a simulation of 5,000 clients | done (GitHub #40) |
 | 29 | RFQ page, with the live age of a price and the round trip | done (GitHub #41) |
 | 30 | Client overlays: set by the desk, for one named client | done (GitHub #38) |
-| 31 | Run it all with two instances, and show how many clients it carries and the time from vendor to client | built, to be measured (GitHub #43) |
+| 31 | Run it all with two instances, and show how many clients it carries and the time from vendor to client | done (GitHub #43) |
 
 ## Backlog
 Before a second feed handler joins one subscription: tell feeds apart by the `feedId` in the message. Today they would replace each other's prices ([review C1](docs/reviews/2026-12-19-tier-1-review.md)).

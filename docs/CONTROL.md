@@ -74,7 +74,7 @@ For each band of the book:
 4. No price if twice `half` is above the maximum spread. This is before rounding, or a price on the limit would flicker.
 5. The bid is rounded down to a tick and the ask up. No price if the bid is not positive.
 
-The pricer depends on nothing but the book and the configuration. An RFQ service will want to price one request with it.
+The pricer depends on nothing but the book and the configuration. The RFQ service does not use it: it answers from the last price each tier was sent, see [RFQ.md](RFQ.md).
 
 ## 5. When a price is sent
 
