@@ -26,14 +26,30 @@ class PhaseResultTest {
     }
 
     @Test
+    void moreThanOneInAThousandUnknownIsNotRight() {
+        result.checks.wanted = true;
+        result.checks.right = 9_990;
+        result.checks.unknownQuote = 5;
+        result.checks.unknownEngine = 2;
+        result.checks.unknownRecord = 3;
+        assertTrue(result.isRight(), result.summary());
+        assertTrue(result.summary().contains("10 unknown (0.10%)"), result.summary());
+        result.checks.unknownQuote++;
+        assertFalse(result.isRight(), result.summary());
+    }
+
+    @Test
     void oneThatCouldCheckNothingIsNotRight() {
         result.checks.wanted = true;
         result.checks.unknownQuote = 3;
         result.checks.unknownRecord = 2;
         result.checks.skipped = 1;
         assertFalse(result.isRight());
-        assertTrue(result.summary().contains("0 right, 0 wrong, 0 outdated, not checked: 3 quote not heard, 0 several "
-                + "engines, 2 record not heard, 1 skipped"), result.summary());
+        assertTrue(result.summary().contains("0 right, 0 wrong, 0 outdated, 5 unknown (100.00%): 3 quote not heard, "
+                + "0 several engines, 2 record not heard | 1 answers skipped"), result.summary());
+        result.checks.unknownQuote = 0;
+        result.checks.unknownRecord = 0;
+        assertFalse(result.isRight(), "all were skipped");
         result.checks.right = 1;
         assertTrue(result.isRight());
         result.checks.wrong = 1;

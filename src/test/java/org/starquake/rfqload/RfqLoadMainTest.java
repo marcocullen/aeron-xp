@@ -8,11 +8,13 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -37,6 +39,23 @@ class RfqLoadMainTest {
         assertTrue(burst.get("busy").get("loadThread").asDouble() > 0);
         assertTrue(burst.get("busy").get("driverThreadWorking").asDouble() > 0);
         assertTrue(burst.get("vendorToClient").get("Platinum").get("oneAnswer").get("flightNanos").asLong() > 0);
+    }
+
+    @Test
+    void aRunThatWasToCheckPricesAndCheckedNoneIsNotRight() throws Exception {
+        List<PhaseResult> results = new ArrayList<>();
+        List<String> lines = new ArrayList<>();
+        try (PlayedMarket market = new PlayedMarket(100, 1_000, 0);
+             RfqLoad load = new RfqLoad(LoadOptions.parse("echo=1", "clients=100", "connections=2", "rate=100", "seconds=1",
+                     "warmup=0", "checkOneIn=1000000", "quotesFrom=" + market.quotesFrom(),
+                     "clientsFrom=" + market.clientsFrom()))) {
+            assertFalse(load.run(results::add, lines::add));
+        }
+        assertTrue(lines.getLast().contains("not one price could be checked"), lines.toString());
+        // The phase by itself had nothing to check, and says so.
+        PhaseResult phase = results.getFirst();
+        assertTrue(phase.isRight(), phase.summary());
+        assertTrue(phase.summary().contains("prices: 0 right, 0 wrong"), phase.summary());
     }
 
     @Test

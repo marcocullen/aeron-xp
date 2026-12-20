@@ -106,12 +106,11 @@ final class PhaseResult {
     }
 
     /**
-     * Whether nothing happened that must never happen, whatever the load. If prices were looked at and not one could be
-     * checked, that is not right either: it would look the same if all were wrong.
+     * Whether nothing happened that must never happen, whatever the load. Too many prices that could not be judged are
+     * not right either: it would look the same if they were wrong.
      */
     boolean isRight() {
-        return isAccountedFor() && unmatched == 0 && wrong == 0 && malformed == 0 && checks.wrong == 0
-                && (checks.checked() > 0 || checks.notChecked() == 0);
+        return isAccountedFor() && unmatched == 0 && wrong == 0 && malformed == 0 && checks.isRight();
     }
 
     GaveWay gaveWay() {
