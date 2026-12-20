@@ -75,7 +75,7 @@ footer{font-size:15px;color:var(--ink2)}
 <h3>Pricing engine</h3>
 <p><span>From the feed handler reading a tick to the price leaving the engine, at <strong>1 million ticks a second</strong>, five times the normal load. Measured on a desktop Linux machine with 8 cores, in one window of 10 seconds.</span></p>
 <div class="big"><div><b>5.0 µs</b>half of them are faster</div><div><b>13.8 µs</b>99 in 100 are faster</div><div><b>10,900</b>client prices a second, hardly more than at 200,000 ticks</div></div>
-<p><span>The last figure is the throttle bounding output. Five times the ticks, and client output barely changes, because the schedule sets the output, not the input rate: 28 pairs every 5 ms is 5,600 a second, whatever comes in.</span></p>
+<p><span>Output is bounded by the throttle schedule, not by the input rate. At five times the ticks it barely changes: 28 pairs every 5 ms is 5,600 a second, whatever comes in.</span></p>
 <div class="two"><div><h3>Where the speed comes from</h3><p>Nothing is allocated on the path, so the garbage collector has nothing to do. Data sits in plain arrays, side by side. Messages are read and written in place, in Aeron's buffers. And in low latency mode, used here, six threads never sleep: in each of the three processes, one for the network and one for our work.</p></div><div><h3>Read the figures with care</h3><p>They count only prices that weren't held, mostly breakouts. A held price is meant to wait. They also leave out the way from the vendor to the feed handler. And one window is not a benchmark: no thread was pinned to a core, and 20,000 samples are too few to say anything about p99.9.</p></div></div>
 <h3 style="margin-top:34px">RFQ service</h3>
 <p><span>The design point is a news spike: 5,000 clients each asking twice within one second. One instance must serve all of it alone, since the other may be down.</span></p>
@@ -86,8 +86,8 @@ footer{font-size:15px;color:var(--ink2)}
 <section class="band" id="idea">
 <h2>Overview</h2>
 <p><span>Five liquidity providers stream quotes into the engine. The engine keeps only the latest quote per provider per pair, a practice called <strong>conflation</strong>, so no history accumulates. This retained set is the board, the term the rest of the page uses.</span></p>
-<p><span>Pricing takes the best bid and offer across providers from the board. That is <strong>aggregation</strong>. Four client tiers are priced on their own schedules: Platinum every 5 ms, Bronze every 100. The schedule is the <strong>throttle</strong>. A move of the mid beyond a threshold is sent ahead of schedule, a <strong>breakout</strong>.</span></p>
-<p><span>The client price adds <strong>markup and skew</strong> to the top of book. A price the engine can no longer stand behind is withdrawn at once.</span></p>
+<p><span>Pricing takes the best bid and offer across providers from the board. That is <strong>aggregation</strong>. Four client tiers are priced on their own schedules: Platinum every 5 ms, Bronze every 100 ms. The schedule is the <strong>throttle</strong>. A move of the mid beyond a threshold is sent ahead of schedule, a <strong>breakout</strong>.</span></p>
+<p><span><strong>Markup and skew</strong> turn the aggregated price into each tier's client price. A price the engine can no longer stand behind is withdrawn at once.</span></p>
 </section>
 
 <section class="band soft" id="shape">
@@ -144,7 +144,7 @@ the settings that made it</div></li>
 
 <section class="band" id="ask">
 <h2>When a client asks</h2>
-<p><span>Besides streaming, a client can request a quote: an RFQ. A client asks to sell 10 million euros. RFQ instances subscribe to the tier streams like any client and cache the last price per tier, answering from that cache. Request load never reaches the pricing thread.</span></p>
+<p><span>Besides streaming, a client can request a quote (RFQ), for example to sell 10 million euros. RFQ instances subscribe to the tier streams like any client and cache the last price per tier, answering from that cache. Request load never reaches the pricing thread.</span></p>
 <figure><div class="scroll"><svg viewBox="0 0 1160 300" role="img" aria-label="The pricing engine sends a stream per tier to two RFQ instances. The control service sends clients and overlays to both. A client asks one instance and gets its answer from it. If no answer comes within 250 milliseconds it asks the other." fill="none" stroke="currentColor" font-family="system-ui,sans-serif" font-size="15">
 <g stroke-width="1.5"><rect x="10" y="40" width="200" height="80" rx="6"/><rect x="10" y="190" width="200" height="80" rx="6"/><rect x="480" y="20" width="270" height="110" rx="6" stroke="var(--blue)" stroke-width="3"/><rect x="480" y="170" width="270" height="110" rx="6"/><rect x="970" y="95" width="180" height="110" rx="6"/></g>
 <g stroke="var(--blue)" stroke-width="4"><path d="M210 65H474" marker-end="url(#a)"/><path d="M210 95L474 205" marker-end="url(#a)"/></g>
