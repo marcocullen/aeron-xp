@@ -67,6 +67,8 @@ public final class SnapshotServer implements AutoCloseable {
                 exchange.getResponseHeaders().set("Location", home);
                 reply(exchange, 302, "text/plain", "");
             } else {
+                // Ask each time, or after an update a page could run on modules of two versions.
+                exchange.getResponseHeaders().set("Cache-Control", "no-cache");
                 files.handle(exchange);
             }
         });

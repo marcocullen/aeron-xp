@@ -1,10 +1,11 @@
 import { $, el } from '../page.js';
 import { count, duration } from '../format.js';
-import { age, row } from './answer.js';
-import { Asker, postTo, summary } from './asker.js';
+import { age, keyOf, placeOf, row } from './answer.js';
+import { Asker, elapsed, instant, postTo, summary } from './asker.js';
 import { RoundTripChart } from './chart.js';
+import { headline } from './headline.js';
 import { journeyOf, percent, roundTrip, roundTripInWords, shares } from './parts.js';
-import { ANYTHING, baseCurrencies, ofBase, ofPair, question, read } from './request.js';
+import { ANYTHING, baseCurrencies, idIn, ofBase, ofPair, question, read } from './request.js';
 
 const CLIENTS = '../clients';
 const TYPING_MILLIS = 150;
@@ -13,16 +14,14 @@ const LOOK_AGAIN_MILLIS = 5000;
 const LOOK_SOON_MILLIS = 1000;
 /** Fast enough to see an age move by tenths. */
 const AGE_MILLIS = 100;
-/** Before this nobody needs to be told that we are waiting. */
-const PATIENCE_MILLIS = 300;
 const FIELDS = ['client', 'side', 'amount', 'about', 'spread', 'count'];
 
 /** As the gateway gave it. Kept when a search does not find it. */
 let client = null;
 let found = null;
 let reachable = null;
-/** The place of the match whose way is shown. It stays when asking again. */
-let picked = 0;
+/** The match whose way is shown, by `keyOf`. It stays when asking again. Null for the best one. */
+let picked = null;
 let problems = {};
 
 /** Only if it is different, so that nothing is read out twice and no selection is lost. */
@@ -36,9 +35,6 @@ const asker = new Asker(postTo('../quotes'), redraw);
 const chart = new RoundTripChart($('history'));
 
 // --- Who to ask as
-
-/** The client in the address, as on the desk's page: /rfq/#2. */
-const inAddress = () => Number(location.hash.slice(1)) || 1;
 
 async function load(text) {
     const response = await fetch(`${CLIENTS}?${new URLSearchParams({ find: text })}`, { signal: AbortSignal.timeout(3000) });
@@ -59,10 +55,12 @@ async function search() {
     try {
         answer = await load($('find').value);
         if (client === null && answer.total > 0) {
-            // It may not be among the first, so it is asked for by its id.
-            const wanted = inAddress();
-            const there = (list) => list.clients.find(({ id }) => id === wanted);
-            client = there(answer) ?? there(await load(String(wanted))) ?? answer.clients[0] ?? null;
+            // It may not be among the first, so it is asked for by its id. If there is no such client, nobody is picked in its place.
+            const wanted = idIn(location.hash);
+            const named = wanted === null ? answer.clients[0]
+                : (await load(String(wanted))).clients.find(({ id }) => id === wanted);
+            // Unless one was picked by hand in the meantime.
+            client ??= named ?? null;
         }
     } catch {
         // Not there. The status says so, and we look again.
@@ -75,9 +73,12 @@ async function search() {
         found = answer;
         drawClients();
         drawPairs();
+        redraw();
     }
     drawStatus();
-    lookAgain = setTimeout(search, found?.total > 0 ? LOOK_AGAIN_MILLIS : LOOK_SOON_MILLIS);
+    if (!document.hidden) {
+        lookAgain = setTimeout(search, found?.total > 0 ? LOOK_AGAIN_MILLIS : LOOK_SOON_MILLIS);
+    }
 }
 
 const tierOf = ({ tier }) => found.tiers.find(({ id }) => id === tier)?.label ?? `Tier ${tier}`;
@@ -97,7 +98,9 @@ function drawClients() {
     const shown = found.clients.length;
     const more = found.total === 0 ? 'None heard of yet' : found.matched === 0 ? 'None found'
         : shown < found.matched ? `First ${shown} of ${count(found.matched)}` : `${found.matched} of ${count(found.total)}`;
-    $('client-note').replaceChildren(...client ? [el('b', '', `As ${client.name}, ${tierOf(client)}`)] : [], `${more}.`);
+    const wanted = idIn(location.hash);
+    const who = client ? `As ${client.name}, ${tierOf(client)}` : found.total > 0 && wanted !== null ? `There is no client ${wanted}. Pick one` : null;
+    $('client-note').replaceChildren(...who ? [el('b', '', who)] : [], `${more}.`);
 }
 
 function drawPairs() {
@@ -144,18 +147,21 @@ function choose(id) {
     client = found.clients.find((each) => each.id === id) ?? client;
     history.replaceState(null, '', `#${client.id}`);
     drawClients();
+    redraw();
 }
 $('client').addEventListener('change', () => choose(Number($('client').value)));
 
 // --- Asking
 
+/** As from `read`. */
+const readForm = () => read({
+    client, side: $('form').elements.side.value,
+    about: $('about').value || ANYTHING, amount: $('amount').value, spread: $('spread').value, count: $('count').value,
+});
+
 /** The question as the form has it now, or null. What is wrong with it is shown next to the field. */
 function current() {
-    const form = {
-        client, side: $('form').elements.side.value,
-        about: $('about').value || ANYTHING, amount: $('amount').value, spread: $('spread').value, count: $('count').value,
-    };
-    const { request, problems: wrong } = read(form);
+    const { request, problems: wrong } = readForm();
     problems = wrong;
     drawProblems();
     return Object.keys(wrong).length > 0 ? null : { request, text: question(request, client.name) };
@@ -170,6 +176,8 @@ function drawProblems() {
     }
 }
 
+// The answer on the page may not be to what the form says now.
+$('form').addEventListener('input', redraw);
 $('form').addEventListener('submit', (event) => {
     event.preventDefault();
     const asking = current();
@@ -215,19 +223,20 @@ function draw() {
         } else if (shown.outcome.kind !== 'STRANGE') {
             reachable = true;
         }
-        if (Object.keys(shown.outcome.problems).length > 0) {
+        // Those of an earlier question are not about what is in the fields now.
+        if (Object.keys(shown.outcome.problems).length > 0 && !headlineNow().earlier) {
             problems = shown.outcome.problems;
             drawProblems();
         }
-        picked = Math.min(picked, Math.max(0, (shown.outcome.answer?.matches.length ?? 1) - 1));
         drawMatches();
         drawTrip();
         chart.draw(asker.history);
     }
     drawAnswer();
+    drawAges();
     drawWay();
     drawStatus();
-    $('keep').setAttribute('aria-pressed', String(asker.keeping));
+    $('keep').classList.toggle('on', asker.keeping);
     write($('keep'), asker.keeping ? 'Stop asking' : 'Keep asking');
     drawHistoryWords();
 }
@@ -242,77 +251,101 @@ function drawStatus() {
     }
 }
 
-let askedAt = null;
+const headlineNow = () => headline(asker, readForm().request, asker.isLate());
 
 function drawAnswer() {
-    const { shown, waiting } = asker;
-    askedAt = waiting ? askedAt ?? performance.now() : null;
-    const late = waiting && performance.now() - askedAt > PATIENCE_MILLIS;
-    const { level, title, text } = late ? { level: 'info', title: 'Waiting for an answer', text: '' }
-        : shown ? shown.outcome : { level: '', title: 'Nothing asked yet', text: 'Pick a client and what it wants, and press Ask.' };
-    write($('asked'), (late ? waiting : shown?.question)?.text ?? '');
+    const { earlier, asked, level, title, text, answer } = headlineNow();
+    $('results').classList.toggle('earlier', earlier);
+    write($('asked'), asked);
     $('answer-mark').className = `mark ${level}`;
     write($('answer-title'), title);
     write($('answer-text'), text);
-    const answer = late ? null : shown?.outcome.answer;
     $('matches-box').hidden = !answer?.matches.length;
-    write($('answer-from'), answer ? `From instance ${answer.instance}${answer.attempts > 1 ? ', asked second: the first one had no answer' : ''}.${
+    write($('answer-from'), answer ? `From instance ${answer.instance}${answer.attempts > 1 ? ', asked second: the first one could not answer' : ''}.${
         answer.matches.length > 0 ? ' Indicative: nothing can be dealt on it.' : ''}` : '');
+}
+
+/**
+ * The rows of the table. They are kept and only what is in them changes, or a click would miss a row that is replaced under the mouse,
+ * and the focus would be lost with it.
+ */
+const rows = [];
+
+function newRow() {
+    const name = el('button');
+    name.type = 'button';
+    name.title = 'Show the way of this price from the vendor';
+    const head = el('th', '', name);
+    head.scope = 'row';
+    const price = () => el('td', 'price', el('span'), el('b'), el('span'));
+    const line = {
+        name, bid: price(), ask: price(), amount: el('td'), spread: el('td'), spreadBps: el('td'),
+        mark: el('span', 'mark'), much: el('span', 'much'), words: el('span', 'words sub'),
+    };
+    line.element = el('tr', '', head, line.bid, line.ask, line.amount, line.spread, line.spreadBps,
+        el('td', 'age', line.mark, line.much, ' ', line.words));
+    line.element.addEventListener('click', () => {
+        picked = line.key;
+        redraw();
+    });
+    return line;
 }
 
 function drawMatches() {
     const { question: { request }, outcome: { answer } } = asker.shown;
     const matches = answer?.matches ?? [];
-    const price = ({ big, pips, tenth }, isAsked) => el('td', `price${isAsked ? ' asked' : ''}`, big, el('b', '', pips), tenth);
     const body = $('matches').tBodies[0];
-    const focused = body.contains(document.activeElement);
-    body.replaceChildren(...matches.map((match, i) => {
-        const { pair, asked, bid, ask, amount, spread, cost } = row(match, request.side);
-        const name = el('button', '', pair);
-        name.type = 'button';
-        name.title = 'Show the way of this price from the vendor';
-        const head = el('th', '', name);
-        head.scope = 'row';
-        const line = el('tr', '', head, price(bid, asked.includes('bid')), price(ask, asked.includes('ask')),
-            el('td', '', amount), el('td', '', spread), el('td', '', cost),
-            el('td', 'age', el('span', 'mark'), el('span', 'much'), ' ', el('span', 'words sub')));
-        line.addEventListener('click', () => {
-            picked = i;
-            redraw();
-        });
-        return line;
-    }));
-    if (focused) {
-        body.rows[picked]?.querySelector('button').focus();
+    while (rows.length < matches.length) {
+        rows.push(newRow());
+        body.append(rows.at(-1).element);
     }
+    while (rows.length > Math.max(1, matches.length)) {
+        const { element } = rows.pop();
+        if (element.contains(document.activeElement)) {
+            rows.at(-1).name.focus({ preventScroll: true });
+        }
+        element.remove();
+    }
+    matches.forEach((match, i) => {
+        const shown = row(match, request.side);
+        // What can be read in the row, and not what a newer answer has there.
+        rows[i].key = keyOf(match);
+        for (const side of ['bid', 'ask']) {
+            rows[i][side].className = `price${shown.asked.includes(side) ? ' asked' : ''}`;
+            const { big, pips, tenth } = shown[side];
+            [big, pips, tenth].forEach((text, part) => write(rows[i][side].children[part], text));
+        }
+        write(rows[i].name, shown.pair);
+        for (const name of ['amount', 'spread', 'spreadBps']) {
+            write(rows[i][name], shown[name]);
+        }
+    });
     const asked = request.side === 'TWO_WAY' ? ['bid', 'ask'] : request.side === 'BUY' ? ['ask'] : ['bid'];
     const words = { bid: 'Bid', ask: 'Ask' };
     for (const side of ['bid', 'ask']) {
         $(`${side}-head`).classList.toggle('asked', asked.includes(side));
         write($(`${side}-head`), request.side === 'TWO_WAY' || !asked.includes(side) ? words[side] : `${words[side]}, the client ${side === 'bid' ? 'gets' : 'pays'}`);
     }
-    drawAges();
 }
 
 /** Runs all the time, as a price gets older also when nobody asks. */
 function drawAges() {
-    const matches = asker.shown?.outcome.answer?.matches ?? [];
-    const { wholeNanos = 0, receivedMillis = 0 } = asker.shown ?? {};
-    const rows = $('matches').tBodies[0].rows;
+    const { asked, outcome } = asker.shown ?? {};
+    const matches = outcome?.answer?.matches ?? [];
+    const since = matches.length > 0 ? elapsed(asked, instant()) : 0;
+    const place = placeOf(picked, matches);
     matches.forEach((match, i) => {
-        if (!rows[i]) {
+        // An answer may be here before its rows are.
+        const line = rows[i];
+        if (!line) {
             return;
         }
-        const browser = Math.max(0, wholeNanos - asker.shown.outcome.answer.gatewayNanos);
-        const { state, level, words, text } = age(match.ageNanos, browser, performance.now() - receivedMillis);
-        const wanted = `${state}${i === picked ? ' picked' : ''}`;
-        if (rows[i].className !== wanted) {
-            rows[i].className = wanted;
-            rows[i].querySelector('.mark').className = `mark ${level}`;
-            write(rows[i].querySelector('.words'), words);
-            rows[i].querySelector('button').setAttribute('aria-pressed', String(i === picked));
-        }
-        write(rows[i].querySelector('.much'), text);
+        const { state, level, words, text } = age(match.ageNanos, outcome.answer.gatewayNanos, since);
+        line.element.className = `${state}${i === place ? ' picked' : ''}`;
+        line.name.setAttribute('aria-pressed', String(i === place));
+        line.mark.className = `mark ${level}`;
+        write(line.words, words);
+        write(line.much, text);
     });
 }
 
@@ -355,7 +388,8 @@ function drawTrip() {
 let wayDrawn = null;
 
 function drawWay() {
-    const match = asker.shown?.outcome.answer?.matches[picked] ?? null;
+    const matches = asker.shown?.outcome.answer?.matches ?? [];
+    const match = matches[placeOf(picked, matches)] ?? null;
     if (wayDrawn !== null && wayDrawn === match) {
         return;
     }
@@ -404,6 +438,12 @@ setInterval(() => {
         drawAnswer();
     }
 }, AGE_MILLIS);
+document.addEventListener('visibilitychange', () => {
+    asker.pause(document.hidden);
+    if (!document.hidden) {
+        search();
+    }
+});
 // The drawing has its colours from the page.
 new MutationObserver(() => chart.draw(asker.history)).observe(document.documentElement, { attributeFilter: ['data-theme'] });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => chart.draw(asker.history));

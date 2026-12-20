@@ -105,6 +105,7 @@ class SnapshotServerTest {
         HttpResponse<String> response = get("/");
         assertEquals("<p>dashboard</p>", response.body());
         assertEquals("*", header(response, "Access-Control-Allow-Origin"));
+        assertEquals("no-cache", header(response, "Cache-Control"));
         assertEquals(404, get("/nothing.js").statusCode());
     }
 

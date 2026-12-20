@@ -160,7 +160,7 @@ export class MockRfq {
                     },
                 };
             });
-        const fitting = all.filter(({ costMilliBps }) => maxSpreadMilliBps === 0 || 2 * costMilliBps <= maxSpreadMilliBps);
+        const fitting = all.filter(({ bid, ask }) => maxSpreadMilliBps === 0 || (2e7 * (ask - bid)) / (ask + bid) <= maxSpreadMilliBps);
         if (fitting.length === 0) {
             return { status: 'NO_MATCH', reason: 'SPREAD' };
         }
