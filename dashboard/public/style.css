@@ -146,6 +146,14 @@ main { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); transiti
   border: solid var(--axis); border-width: 1px 1px 0 0; transform: rotate(45deg);
 }
 
+.rfq { display: grid; grid-template-columns: minmax(104px, 0.6fr) minmax(0, 7fr); align-items: center; }
+.rfq-head { margin-bottom: 6px; color: var(--ink-2); }
+.rfq-head b { color: var(--ink); font-size: 14px; font-weight: 600; margin-right: 10px; }
+#rfq-instances { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); }
+.rfq-tables { display: grid; gap: 0 24px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr)); align-items: start; }
+#rfq-instances .loud > * { color: var(--ink); font-weight: 600; }
+#rfq-instances dl { max-width: 24em; }
+
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px 20px; }
 .columns { display: grid; gap: 12px; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); }
 .columns .card { display: flex; flex-direction: column; }
@@ -201,6 +209,7 @@ summary { cursor: pointer; color: var(--ink-2); }
   .columns { grid-template-columns: minmax(0, 1fr); }
   .pipeline { grid-template-columns: minmax(0, 1fr); }
   .link { padding: 8px 0; }
+  .rfq { grid-template-columns: minmax(0, 1fr); }
   .link .spark { width: 160px; margin: 0 auto; }
   .link .arrow { height: 14px; width: 1px; margin: 4px auto 6px; }
   .link .arrow::after { top: auto; bottom: 1px; right: -3px; transform: rotate(135deg); }

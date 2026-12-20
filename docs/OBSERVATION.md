@@ -73,6 +73,13 @@ The message is [`dashboard/sample-snapshot.json`](../dashboard/sample-snapshot.j
 - `silentMillis` is the time since the process was last heard. `lostRecords` is since it started, and must be shown when it
   is not 0: records are lost when it is busiest, which flatters the numbers.
 
+An RFQ instance looks like [`dashboard/sample-rfq-instance.json`](../dashboard/sample-rfq-instance.json). A test checks that an instance reports exactly these counters. `ready` is 1 once it has heard of
+every client. The page shows, for each instance, requests a second, answers by status with their share, what was lost or refused, its connections and its three stages:
+
+- One that is silent keeps its last totals, greyed, without rates or times. The other one's rate rises by what it took over.
+- One that was started again counts from 0. The page never shows a negative rate, says that it restarted, and shows it as not ready until it has every client.
+- With no instance at all there is an empty frame, and no alarm: prices do not need one.
+
 ## Addresses
 
 | | Native | Docker |

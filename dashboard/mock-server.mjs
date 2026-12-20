@@ -13,6 +13,11 @@ const FAULTS = {
     lost: 'The feed handler loses timing records',
     silent: 'The engine goes silent',
     'no-engine': 'The engine is not there yet',
+    'no-rfq': 'No RFQ instance was ever started',
+    'one-rfq': 'Only one RFQ instance was ever started',
+    'rfq-killed': 'RFQ instance 1 is killed. Switched off again, it starts anew',
+    'rfq-starting': 'RFQ instance 2 has not heard of every client',
+    'rfq-busy': 'RFQ instance 2 cannot keep up',
     'no-ticks': 'The vendor stops sending',
     quiet: 'The stream stays open and says nothing',
     down: 'The stream is cut and refused',
@@ -57,6 +62,13 @@ const ENGINE_STAGES = [
     ['total.tick-to-quote', 'Tick to quote', 21_600, 0.5, true],
     ['total.oldest-quote', 'Oldest quote in the price', 22_900, 0.6, true],
 ];
+
+const RFQ_STAGES = [
+    ['rfq.hop', 'Engine to RFQ service', 26_000, 0.5, true],
+    ['rfq.shelf', 'Price waits to be asked for', 9_000_000, 1],
+    ['rfq.answer', 'Answer a request', 900, 0.4],
+];
+const REQUESTS = 10_000;
 
 /** A histogram with buckets 1% wide. */
 class Samples {
@@ -166,6 +178,10 @@ class Process {
 
 const newFeed = () => new Process('feed-handler-1', 'feed-handler', FEED_STAGES);
 const newEngine = () => new Process('engine-1', 'engine', ENGINE_STAGES);
+const newRfq = (id) => new Process(`rfq-${id}`, 'rfq', RFQ_STAGES);
+/** By number, those that were ever started. */
+const rfqs = new Map();
+let rfqEarlier = uptimeSeconds;
 let feed = newFeed();
 let engine = newEngine();
 let feedEarlier = uptimeSeconds;
@@ -218,12 +234,54 @@ function nextMessage() {
         engineEarlier = 0;
     }
 
+    nextRfq();
+
     const now = Date.now();
-    const present = faults.has('no-engine') ? [feed] : [feed, engine];
+    const present = [feed, ...faults.has('no-engine') ? [] : [engine], ...rfqs.values()];
     return {
         time: now, bucketUpperNanos: bounds, processes: present.map((each) => each.json(now)),
         stages: present.flatMap((each) => each.stages.filter((stage) => stage.buckets).map((stage) => stage.json())),
     };
+}
+
+/** Clients keep to one instance while it answers, and those of one that is killed go to the other. */
+function nextRfq() {
+    const wanted = faults.has('no-rfq') ? [] : faults.has('one-rfq') ? [1] : [1, 2];
+    const answering = wanted.filter((id) => !(id === 1 && faults.has('rfq-killed')) && !(id === 2 && faults.has('rfq-starting')));
+    for (const id of wanted) {
+        if (id === 1 && faults.has('rfq-killed')) {
+            continue;
+        }
+        const before = rfqs.get(id);
+        const restarted = before && Date.now() - before.heard > 2500;
+        const instance = before && !restarted ? before : newRfq(id);
+        rfqs.set(id, instance);
+        const earlier = before ? 0 : rfqEarlier;
+        const ready = answering.includes(id);
+        const isBusy = id === 2 && faults.has('rfq-busy');
+        const all = Math.round(REQUESTS / answering.length * (1 + 0.05 * normal()));
+        const requests = ready ? all : 40;
+        const busy = isBusy ? Math.round(requests * 0.2) : 0;
+        const noMatch = Math.round(requests * 0.06);
+        const dropped = isBusy ? 3 : 0;
+        const answers = ready ? { answeredQuoted: requests - busy - noMatch - dropped, answeredNoMatch: noMatch, answeredNotReady: 0, answeredBusy: busy }
+            : { answeredQuoted: 0, answeredNoMatch: 0, answeredNotReady: requests, answeredBusy: 0 };
+        instance.count({
+            quotesReceived: 9800, quotesMalformed: 0, quotesRefused: 0, quotesKept: 9800, quotesMissed: isBusy ? 12 : 0,
+            requestsReceived: requests, requestsUnreadable: 0, ...answers, answeredNoPrice: 0, answeredBadRequest: 0, answeredUnknownClient: 0,
+            answersDropped: dropped, busyOverRate: 0, busyWaiting: busy, sessionsRefused: 0, enginesLost: 0,
+            clientsReceived: 1000, clientsRefused: 0, clientsRingFull: 0,
+        }, 1 + earlier);
+        Object.assign(instance.counters, { ready: ready ? 1 : 0, sessionsOpened: 32, sessionsClosed: 0 });
+        const samples = { 'rfq.hop': 9800, 'rfq.shelf': answers.answeredQuoted, 'rfq.answer': requests };
+        instance.stages.forEach((stage) => stage.second(samples[stage.key], { earlier, slower: isBusy && stage.key === 'rfq.answer' ? 40 : 1 }));
+    }
+    for (const id of rfqs.keys()) {
+        if (!wanted.includes(id)) {
+            rfqs.delete(id);
+        }
+    }
+    rfqEarlier = 0;
 }
 
 function restart(what) {
@@ -232,7 +290,7 @@ function restart(what) {
         engineEarlier = 0;
     } else {
         // The processes carry on counting. Only what the service merged itself is lost.
-        for (const stage of [...feed.stages, ...engine.stages]) {
+        for (const stage of [feed, engine, ...rfqs.values()].flatMap((each) => each.stages)) {
             stage.recent = [];
             stage.sinceStart = new Samples();
             stage.buckets = null;

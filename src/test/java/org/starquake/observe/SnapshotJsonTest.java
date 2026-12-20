@@ -1,11 +1,17 @@
 package org.starquake.observe;
 
 import org.HdrHistogram.Histogram;
+import org.agrona.concurrent.UnsafeBuffer;
+import org.agrona.concurrent.status.CountersManager;
 import org.junit.jupiter.api.Test;
+import org.starquake.rfq.ClientCounters;
+import org.starquake.rfq.RfqCounters;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
@@ -31,6 +37,22 @@ class SnapshotJsonTest {
                         "heldSilver", "breakoutsSilver", "sentBronze", "heldBronze", "breakoutsBronze"), 0)), 1, 1);
 
         assertEquals(withoutNumbers(Files.readString(SAMPLE)), withoutNumbers(json));
+    }
+
+    /** The page names the counters of an RFQ instance. So its sample must have exactly those that an instance reports. */
+    @Test
+    void hasExactlyTheShapeOfTheSampleOfAnRfqInstance() throws IOException {
+        CountersManager counters = new CountersManager(new UnsafeBuffer(ByteBuffer.allocateDirect(64 * 1024)),
+                new UnsafeBuffer(ByteBuffer.allocateDirect(16 * 1024)));
+        new RfqCounters(counters);
+        new ClientCounters(counters);
+        List<String> labels = new ArrayList<>();
+        counters.forEach((id, label) -> labels.add(label));
+
+        String json = SnapshotJson.write(List.of(new ProcessHistory(report("rfq-1", ProcessKind.RFQ,
+                labels.toArray(String[]::new)), 0)), 1, 1);
+
+        assertEquals(withoutNumbers(Files.readString(Path.of("dashboard/sample-rfq-instance.json"))), withoutNumbers(json));
     }
 
     @Test

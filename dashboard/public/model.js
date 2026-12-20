@@ -156,6 +156,7 @@ export class Model {
             vendor: sum(feeds.map((feed) => feed.rates.received)),
             feed: sum(feeds.map((feed) => sum([feed.rates.published, feed.rates.withdrawalsPublished]))),
             clients: sum(engines.map((engine) => this.clientQuotes(engine))),
+            requests: sum(this.ofKind('rfq').map((instance) => instance.rates.requestsReceived)),
         };
     }
 
@@ -223,9 +224,9 @@ export class Model {
         return gaps;
     }
 
-    /** What an operator should know now, worst first. */
-    problems() {
-        const problems = [];
+    /** What an operator should know now, worst first. @param more from elsewhere, put in their place among these */
+    problems(more = []) {
+        const problems = [...more];
         const add = (level, text) => problems.push({ level, text });
         for (const process of this.processes.values()) {
             if (process.state === 'gone') {
