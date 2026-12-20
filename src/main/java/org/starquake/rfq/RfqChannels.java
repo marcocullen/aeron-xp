@@ -4,6 +4,8 @@ import io.aeron.ChannelUri;
 import io.aeron.CommonContext;
 import io.aeron.driver.MediaDriver;
 import io.aeron.driver.ThreadingMode;
+import org.agrona.concurrent.BackoffIdleStrategy;
+import org.agrona.concurrent.IdleStrategy;
 
 /**
  * The streams of the request for quote service, and how a request and its answers are tied together.
@@ -16,7 +18,28 @@ public final class RfqChannels {
     public static final int REQUEST_STREAM_ID = 5001;
     public static final int ANSWER_STREAM_ID = 5002;
 
+    /**
+     * Aeron maps three terms for each stream and takes 16 MB for each unless told. With 32 connections that would be 1.5 GB
+     * in each direction. Half a term may wait to be sent, so these hold 2 MB of answers, more than all the requests that
+     * fit in a session's window of 128 KB can cause, and 5,000 requests.
+     */
+    private static final String ANSWER_TERM_LENGTH = "4m";
+    private static final String REQUEST_TERM_LENGTH = "1m";
+    /** If the system allows less, the driver prints a warning and goes on. */
+    private static final int SOCKET_BUFFER_LENGTH = 2 * 1024 * 1024;
+    private static final long MIN_PARK_NANOS = 1_000;
+    /** Aeron's own is 1 ms, the whole of what a round trip may take. */
+    private static final long MAX_PARK_NANOS = 100_000;
+
     private RfqChannels() {
+    }
+
+    /**
+     * For the threads a request and its answer go through, the driver's and ours, at both ends. It gives up the core when
+     * there is nothing to do, but looks again within about a tenth of a millisecond.
+     */
+    public static IdleStrategy idleStrategy() {
+        return new BackoffIdleStrategy(10, 20, MIN_PARK_NANOS, MAX_PARK_NANOS);
     }
 
     /**
@@ -27,6 +50,10 @@ public final class RfqChannels {
         return new MediaDriver.Context()
                 .aeronDirectoryName(CommonContext.generateRandomDirName())
                 .threadingMode(ThreadingMode.SHARED)
+                .sharedIdleStrategy(idleStrategy())
+                // When many ask at once, a datagram that does not fit has to be sent again.
+                .socketSndbufLength(SOCKET_BUFFER_LENGTH)
+                .socketRcvbufLength(SOCKET_BUFFER_LENGTH)
                 .enableExperimentalFeatures(true)
                 .dirDeleteOnShutdown(true);
     }
@@ -38,7 +65,7 @@ public final class RfqChannels {
      * @param registrationId of the subscription for its answers, which must be open already
      */
     public static String requestsAnsweredOn(String requestChannel, long registrationId) {
-        return withCorrelation(requestChannel, registrationId);
+        return withCorrelation(requestChannel, registrationId, REQUEST_TERM_LENGTH);
     }
 
     /**
@@ -48,12 +75,15 @@ public final class RfqChannels {
      * @param imageCorrelationId of the image that the requests arrive on
      */
     public static String answersTo(String answerChannel, long imageCorrelationId) {
-        return withCorrelation(answerChannel, imageCorrelationId);
+        return withCorrelation(answerChannel, imageCorrelationId, ANSWER_TERM_LENGTH);
     }
 
-    private static String withCorrelation(String channel, long id) {
+    private static String withCorrelation(String channel, long id, String termLength) {
         ChannelUri uri = ChannelUri.parse(channel);
         uri.put(CommonContext.RESPONSE_CORRELATION_ID_PARAM_NAME, Long.toString(id));
+        if (!uri.containsKey(CommonContext.TERM_LENGTH_PARAM_NAME)) {
+            uri.put(CommonContext.TERM_LENGTH_PARAM_NAME, termLength);
+        }
         return uri.toString();
     }
 }

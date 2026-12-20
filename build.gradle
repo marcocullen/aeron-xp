@@ -124,6 +124,14 @@ tasks.register('clientSim', JavaExec) {
     jvmArgs '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED'
 }
 
+tasks.register('rfqLoad', JavaExec) {
+    group = 'application'
+    description = 'Simulates 5,000 clients that ask for quotes. Default: 10,000 requests a second to the two instances of run.sh. Optional: --args="<key>=<value> ...", any wrong one lists them'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'org.starquake.rfqload.RfqLoadMain'
+    jvmArgs '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED'
+}
+
 test {
     useJUnitPlatform()
     // Aeron and Agrona reach into JDK internals for off-heap memory access.
