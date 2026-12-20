@@ -549,6 +549,24 @@ class AeronRfqClientTest {
     }
 
     @Test
+    void afterAPauseEvenMoreAnswersThanOnePollReadsAreNotLate() throws InterruptedException {
+        FakeRfqService service = start(1, 1_024).getFirst();
+        for (int i = 0; i < 500; i++) {
+            ask(1, 1);
+        }
+        while (service.requestCount < 500) {
+            service.serve();
+            Thread.onSpinWait();
+        }
+        Thread.sleep(100);
+        now += 10 * TIMEOUT;
+        client.doWork();
+        assertEquals(0, counters.timeouts.get(), counters.toString());
+        assertEquals(500, heard.size(), "all in one turn");
+        assertTrue(heard.values().stream().allMatch(answer -> answer.status == RfqStatus.QUOTED));
+    }
+
+    @Test
     void aNewTermOfTheLogDelaysNothing() {
         FakeRfqService service = start(1, 1_024).getFirst();
         // More than two terms of 1 MB, a few at a time, so the window never closes.
