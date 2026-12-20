@@ -180,6 +180,39 @@ class TierThrottleTest {
     }
 
     @Test
+    void aBreakoutIsFreeFromTheFloorIfTheMoveWasSeenBeforeAndElseFromNow() {
+        config.intervalMicros = 10_000;
+        config.breakoutMilliBps = 100;
+        config.breakoutFloorMicros = 20;
+        mid = MID + 20_000;
+        assertNull(change(19, BOTH));
+        // Nobody came back when the floor was over, so this one is 25 late.
+        assertEquals(BREAKOUT, decide(45, BOTH));
+        assertEquals(nanos(20), throttle.freeSince(CELL, config, BREAKOUT, nanos(45)));
+        assertEquals(BREAKOUT, visit(45, BOTH));
+
+        // The floor is long over, but nobody could have sent a move that had not happened.
+        mid += 20_000;
+        throttle.onQuoteChanged(CELL);
+        assertEquals(BREAKOUT, decide(95, BOTH));
+        assertEquals(nanos(95), throttle.freeSince(CELL, config, BREAKOUT, nanos(95)));
+    }
+
+    @Test
+    void aRetryIsPendingOnlyWithinAMillisecondOfARefusal() {
+        throttle.onQuoteChanged(CELL);
+        assertNull(visit(50, BOTH));
+        assertFalse(throttle.isRetryPending(CELL), "held by the interval, not by a refusal");
+        assertEquals(INTERVAL, decide(100, BOTH));
+        throttle.onRefused(CELL, nanos(100));
+
+        assertNull(visit(1_099, BOTH));
+        assertTrue(throttle.isRetryPending(CELL));
+        assertEquals(INTERVAL, visit(1_100, BOTH));
+        assertFalse(throttle.isRetryPending(CELL));
+    }
+
+    @Test
     void aSlowDriftAddsUpToABreakout() {
         config.breakoutMilliBps = 100;
         for (int i = 1; i < 10; i++) {

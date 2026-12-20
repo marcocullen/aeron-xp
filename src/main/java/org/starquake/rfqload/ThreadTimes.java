@@ -1,5 +1,7 @@
 package org.starquake.rfqload;
 
+import org.agrona.concurrent.status.AtomicCounter;
+
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
 
@@ -11,17 +13,17 @@ final class ThreadTimes {
 
     private final long loadThreadId;
     private final long driverThreadId;
-    private final WatchedIdle driverIdle;
+    private final AtomicCounter driverWorkingNanos;
     private long start;
     private long load;
     private long driver;
     private long driverWorking;
     private long process;
 
-    ThreadTimes(Thread loadThread, Thread driverThread, WatchedIdle driverIdle) {
+    ThreadTimes(Thread loadThread, Thread driverThread, AtomicCounter driverWorkingNanos) {
         loadThreadId = loadThread.threadId();
         driverThreadId = driverThread.threadId();
-        this.driverIdle = driverIdle;
+        this.driverWorkingNanos = driverWorkingNanos;
     }
 
     void start(PhaseResult result) {
@@ -29,7 +31,7 @@ final class ThreadTimes {
         start = System.nanoTime();
         load = THREADS.getThreadCpuTime(loadThreadId);
         driver = THREADS.getThreadCpuTime(driverThreadId);
-        driverWorking = driverIdle.workingNanos();
+        driverWorking = driverWorkingNanos.get();
         process = SYSTEM.getProcessCpuTime();
     }
 
@@ -37,7 +39,7 @@ final class ThreadTimes {
         double took = System.nanoTime() - start;
         result.loadThreadBusy = (THREADS.getThreadCpuTime(loadThreadId) - load) / took;
         result.driverThreadBusy = (THREADS.getThreadCpuTime(driverThreadId) - driver) / took;
-        result.driverThreadWorking = (driverIdle.workingNanos() - driverWorking) / took;
+        result.driverThreadWorking = (driverWorkingNanos.get() - driverWorking) / took;
         result.processBusy = (SYSTEM.getProcessCpuTime() - process) / took;
     }
 }

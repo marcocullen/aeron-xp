@@ -10,6 +10,7 @@ import org.agrona.concurrent.status.CountersReader;
 import org.starquake.observe.Observations;
 import org.starquake.observe.ProcessKind;
 import org.starquake.refdata.PairRegistry;
+import org.starquake.runtime.WatchedIdle;
 
 import java.nio.ByteBuffer;
 import java.util.concurrent.Executors;
@@ -38,8 +39,10 @@ public final class RfqServiceMain {
                 new UnsafeBuffer(ByteBuffer.allocateDirect(MAX_COUNTERS * CountersReader.METADATA_LENGTH)),
                 new UnsafeBuffer(ByteBuffer.allocateDirect(MAX_COUNTERS * CountersReader.COUNTER_LENGTH)));
 
+        WatchedIdle driverIdle = new WatchedIdle(RfqChannels.idleStrategy(),
+                countersManager.newCounter(RfqCounters.DRIVER_WORKING_NANOS));
         ShutdownSignalBarrier barrier = new ShutdownSignalBarrier();
-        try (MediaDriver driver = MediaDriver.launch(RfqChannels.driverContext());
+        try (MediaDriver driver = MediaDriver.launch(RfqChannels.driverContext().sharedIdleStrategy(driverIdle));
              Aeron aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(driver.aeronDirectoryName()));
              Observations observations = Observations.launch(aeron, "rfq-" + service.instanceId(), ProcessKind.RFQ,
                      service.observationChannel(), countersManager);

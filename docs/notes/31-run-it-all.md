@@ -1,0 +1,138 @@
+# 31: Run it all
+
+> **NOT MEASURED YET.** Every place for a figure below says "not measured yet". They are filled from one run of `./measure-rfq.sh` with nothing else on the machine.
+
+## What changed
+
+`./run.sh` starts the whole pipeline with two RFQ instances and the page that asks for quotes. The dashboard shows how the instances do. And `./measure-rfq.sh` measures, with one command, everything that
+[RFQ.md](../RFQ.md) asks for.
+
+![The RFQ instances on the dashboard. The figures are the mock's](../images/dashboard-rfq.png)
+
+| | |
+|---|---|
+| `run.sh` | Nine processes, each with a heap of its own size. Kill an RFQ instance and the other one takes over. It is started again a moment later |
+| `docker-compose-topology.yml` | The same, with a container for each instance and the gateway |
+| `dashboard/public/instances.js` | What the dashboard says about the instances, without the DOM |
+| `RfqCounters.ready`, `serviceWorkingNanos`, `driverWorkingNanos` | Whether an instance can answer, and how close its two threads are to their limit |
+| `measure/verdict.py` | What a figure means: whether a step held, what gave way, how many clients that makes |
+| `measure/search.py` | Which rate to try next, and what counts as the highest. Tested against simulated services |
+| `measure/pipeline.py`, `machine.py`, `interrupts.py`, `changes.py`, `report.py` | Starting, watching and stopping, whenever Ctrl-C comes; the machine; the desk's changes; the summary |
+
+```mermaid
+flowchart LR
+    M["measure-rfq.sh"] -->|"the commands of run.sh"| P["pipeline"]
+    M -->|"one run for each step"| L["rfqLoad<br/>5,000 clients"]
+    L <-->|"requests, answers"| P
+    M -->|"100 clients a second"| C["control service"] --> P
+    P -->|"counters, once a second"| M
+    S["/proc: threads, sockets, memory"] --> M
+    M --> R["summary.md<br/>results.jsonl"]
+```
+
+## How it is measured
+
+- **Sustained** means two good minutes out of at most three. In a good minute every request is answered rightly and accounted for on both sides, none `BUSY`, with a round trip p99 under 1 ms, counted from when
+  a request should have gone. The target of 10,000 a second has to pass the same. The summary prints the count, such as "held in 2 of 3 minutes".
+- **Why not one, why not all three?** If one bad minute settled it, a stall that has nothing to do with the rate would make the result far too low. If one good minute were enough, a rate that fails two times in
+  three could be the result. Two of three allows for one chance either way.
+- **The search.** 10,000 a second gets its minutes first, whatever comes of the rest. Then steps of 10 s look for the rate: it doubles until one fails (or halves until one holds), and the gap is halved down to
+  5%. A step may be tried three times and needs to hold once, as it only says where to look. What was found gets its minutes, also below 10,000. If it is not sustained, the rate goes down by 5%, 10%, 20% and so
+  on until one is, and the gap above is searched again, with minutes. Every attempt is in the table, the failed ones too.
+- **Clients supported** is that rate divided by 2. All requests go to instance 1, and instance 2 is up but idle.
+- **No allowance is the limit.** The load is spread over 5,000 clients, none of which asks more than 80% of what it may. The simulator refuses a rate at which that cannot be, so the search ends at
+  190,000. Each step also counts how many were refused for a client's rate.
+- **What gave way first?** Each step shows the share of the time that the service's thread, its Media Driver and the simulator's two threads had work, how late requests went out, how busy the machine was, and
+  datagrams lost in a full buffer of the service or of the simulator. Those of the feed handler are not on the way of a request. Only if the service was at its limit in each attempt that failed is the result its limit.
+  In every other case, also if nobody knows why a rate failed, the result says "at least".
+- **Accounted for, on both sides.** What the simulator sent must be what the instances received, and what they received must be what they answered, dropped or could not read. If not, the exit code is 2.
+- **What else ran** is written down before and during each run, by kind of program and never by name. With more than one processor in use by others, the summary says "not quiet".
+  A program that lives for less than a second may be missed, so it also says how often something had to wait for a processor.
+- **The engine** is watched three times for a minute: with no RFQ instance, with two idle ones, and with 10,000 requests a second. Whether those were all answered stands beside it.
+- **Killed and started again.** Clients that have moved to the other instance stay there, so nobody would notice when the first one serves again. So a second, small simulator asks only that one, from the
+  moment it is started.
+
+## Figures
+
+Machine: not measured yet. Ticks a second: 200,000. Normal mode, two instances, no pinned threads.
+
+**How many clients**
+
+| | |
+|---|---|
+| Highest rate that one instance sustains for a minute | not measured yet |
+| Clients supported | not measured yet |
+| What gave way first, and at which rate | not measured yet |
+| 10,000 a second for a minute | not measured yet |
+
+| Requests a second | Held | p50 | p99 | p99.9 | Service thread | Its Media Driver | Simulator | Machine |
+|---|---|---|---|---|---|---|---|---|
+| not measured yet | | | | | | | | |
+
+**Vendor to client at 10,000 a second**
+
+| Tier | Whole p50 | p99 | p99.9 | Without the waits p50 | p99 | p99.9 |
+|---|---|---|---|---|---|---|
+| Platinum | not measured yet | | | | | |
+| Gold | not measured yet | | | | | |
+| Silver | not measured yet | | | | | |
+| Bronze | not measured yet | | | | | |
+
+One answer in parts: not measured yet.
+
+**The rest**
+
+| | |
+|---|---|
+| The busiest second as a burst out of a calm | not measured yet |
+| Nine in ten requests for one pair | not measured yet |
+| Nine in ten requests from one client | not measured yet |
+| 100 clients changed a second: prices checked, right, wrong, unknown | not measured yet |
+| One instance killed: timed out, never answered, slowest answer | not measured yet |
+| Started again: until its first price | not measured yet |
+| Every request accounted for | not measured yet |
+| The engine without RFQ, with two idle instances, with 10,000 a second | not measured yet |
+| Memory, shared memory included | not measured yet |
+
+## Worth understanding
+
+- **Busy is not the same as near the limit.** A Media Driver with 32 sockets takes most of a core to look at them, with little to do. So we add up the time of the turns that had work, in the service and in the
+  simulator. Processor time is shown next to it.
+- **Linux's total is too low here.** `/proc/stat` looks at each processor now and then, and mostly misses a thread that sleeps and wakes thousands of times a second. In a trial our processes had used more time than
+  the whole machine. So the machine's share is the sum of all programs' own times.
+- **A goodbye holds up the others.** The first trials had one stall of 17 to 20 ms in nearly every run, in the service's driver, with no part near its limit. At 40,000 a second it decided whether a short step held.
+  It was the *previous* simulator: some 10 to 18 s after a client has gone, the driver gives back the buffers of its 32 connections, and on one shared thread nothing is sent meanwhile. So the script waits until
+  those buffers are gone before the next run.
+- **A shorter stall or no lost answers?** With answer streams of 1 MB a term instead of 4, the stall was 5 to 6 ms instead of 19 to 27, and the whole pipeline took 1.2 GB less. We tried it and went back. Only half
+  a term may wait to be sent, so of 5,000 requests at once on one connection some 1,600 to 3,100 answers were dropped if the client paused for 60 ms. With 4 MB none were. A stall makes an answer late, and it
+  only comes when many connections come or go. A dropped answer is gone. A figure from a steady load hid it: spread over 32 connections, nothing was ever lost.
+- **One list of commands.** `LIST=1 ./run.sh` prints what it would start, and the measurement starts exactly that. Two lists would drift apart, and then it would measure something else than we run.
+- **A killed process leaves its shared memory behind.** Only a Media Driver that stops in order removes its buffers, and an instance with 32 connections has hundreds of megabytes of them. So each process has a
+  directory with a name we know, and whoever started it removes what is left.
+- **Percentiles of seconds cannot be added up to those of a minute.** The observation service sends them for each second. So the engine's times are those of the median second, and say so. The simulator keeps its own
+  histograms for the whole minute.
+
+## Trade-offs
+
+| Choice | Gain | Cost |
+|---|---|---|
+| The simulator runs on the same machine | One command, and one clock for vendor to client | It takes cores from the service. So the result says what gave way first |
+| A fresh simulator for each step | Nothing left over from an overloaded step | Some 12 s more for each |
+| Instance 2 runs along | As in production, where it takes every quote too | It uses about half a processor |
+| Instances are asked once a second what they did | No extra work for them | When one serves again is known to a second |
+| `run.sh` starts a dead instance again | The other pages go on, and you can watch it recover | One that dies within 10 s stops everything, or a mistake would go round for ever |
+
+## Known gaps
+
+- With other programs running, the figures are not only ours. The summary says how much they used.
+- On a Mac there is no share of each thread's processor time and no loss for each socket.
+- If the script itself is killed with `kill -9`, what it started goes on. Any other way to stop it cleans up.
+- When 32 connections come or go at once, everybody else waits 19 to 27 ms. An instance whose driver had a thread of its own for that would not have it, but would take more of the machine.
+
+## Check your understanding
+
+1. A step at 80,000 a second has a p99 of 1.4 ms. The service's thread had work 40% of the time, the simulator's 90%. What do we know about the service?
+2. Why does a search with steps of 10 s not settle how many clients we support?
+3. Requests come from 5,000 clients at 100,000 a second. Why does nobody run into an allowance of 50 a second?
+4. An instance was killed and all requests were answered. Where do you see the kill in the figures?
+5. Why does the engine have to be watched with two idle instances too, and not only without any and with load?

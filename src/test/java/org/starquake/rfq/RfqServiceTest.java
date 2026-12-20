@@ -14,6 +14,7 @@ import org.starquake.config.ClientListStateCodec;
 import org.starquake.config.ClientRecord;
 import org.starquake.config.ClientRecordCodec;
 import org.starquake.observe.RfqObserver;
+import org.starquake.refdata.CurrencyCode;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -342,6 +343,31 @@ class RfqServiceTest {
         assertEquals(1, session.received.getFirst().requestId);
     }
 
+    /** As many as its stream of requests holds. A gateway does that after a pause, and may then pause again. */
+    @Test
+    void noAnswerToFiveThousandRequestsAtOnceIsDroppedThoughNobodyReadsThemYet() {
+        RfqRig.Engine engine = price();
+        for (String symbol : List.of("EURGBP", "EURJPY")) {
+            engine.send(quote(Boards.pairId(symbol), BID, ASK));
+        }
+        awaitKept(3);
+        rig.controlWith(client(7, ClientRecord.MAX_REQUESTS_PER_SECOND));
+        RfqRig.Session session = rig.session();
+        session.stopped = true;
+        RfqRequest request = Boards.request(RfqRequest.ANY_PAIR, 1_000_000);
+        request.baseCurrency = CurrencyCode.of("EUR");
+        for (int i = 0; i < 5_000; i++) {
+            session.send(request);
+            rig.turn();
+        }
+        rig.await(() -> rig.counters.requestsReceived.get() == 5_000);
+        assertEquals(0, rig.counters.answersDropped.get());
+
+        session.stopped = false;
+        rig.await(() -> session.received.size() == 5_000);
+        assertTrue(session.received.stream().allMatch(answer -> answer.matchCount == 3));
+    }
+
     @Test
     void aSessionThatStopsReadingLosesItsOwnAnswersAndDelaysNobody() {
         price();
@@ -514,6 +540,7 @@ class RfqServiceTest {
             control.sendList(RfqRig.INSTANCE);
             rig.await(() -> rig.service.clientCounters().refused.get() == 1);
             assertEquals(RfqStatus.NOT_READY, session.statusOf(eurusd()), "another instance's list says nothing");
+            assertEquals(0, rig.counters.ready.get());
             control.sendList();
             rig.await(() -> rig.service.clientCounters().lists.get() == 2);
             assertEquals(RfqStatus.QUOTED, session.statusOf(eurusd()));
@@ -522,6 +549,7 @@ class RfqServiceTest {
             control.sendList();
             rig.await(() -> rig.service.clientCounters().lists.get() == 3);
             assertEquals(RfqStatus.QUOTED, session.statusOf(eurusd()), "once ready, always ready");
+            assertEquals(1, rig.counters.ready.get());
         }
         rig.now += 3600 * SECOND;
         price();

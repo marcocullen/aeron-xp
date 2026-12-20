@@ -1,5 +1,6 @@
 import { HistoryChart, Histogram, Sparkline, StagesChart, bucketRange, readColours } from './charts.js';
 import { count, duration, rate } from './format.js';
+import { instanceProblems, instances, overview } from './instances.js';
 import { CLOCK_STEP_NANOS, MIN_SAMPLES_BEYOND, Model, enoughSamples, isPerTier, isTrouble, samplesBeyond, stageId, sum } from './model.js';
 import { $, el } from './page.js';
 import { Stream } from './stream.js';
@@ -66,6 +67,7 @@ const links = {
     vendor: makeLink('link-vendor', 'ticks'),
     feed: makeLink('link-feed', 'quotes'),
     clients: makeLink('link-clients', 'client quotes'),
+    requests: makeLink('link-requests', 'requests'),
 };
 const stagesChart = new StagesChart($('stages-chart'), pick);
 const histogram = new Histogram($('histogram'));
@@ -102,6 +104,7 @@ function draw() {
     }
     drawProblems();
     drawPipeline();
+    drawInstances();
     drawStagePicker();
     drawStages();
     drawSelected();
@@ -131,7 +134,7 @@ function drawStatus() {
 }
 
 function drawProblems() {
-    const items = model.problems();
+    const items = model.problems(instanceProblems(model));
     const key = JSON.stringify(items);
     if ($('problems').dataset.key !== key) {
         $('problems').dataset.key = key;
@@ -206,16 +209,52 @@ function processCard(process) {
     }
 }
 
+// --- The RFQ instances
+
+function drawInstances() {
+    const { level, text } = overview(model);
+    $('rfq-state').replaceChildren(el('span', `mark ${level}`), text);
+    const all = instances(model, summaryWindow);
+    $('rfq-instances').replaceChildren(...all.length > 0 ? all.map(instanceCard)
+        : [el('div', 'node missing', el('h2', '', 'RFQ instance'), el('p', 'state', 'Nothing to show. The prices above do not need one.'))]);
+}
+
+function instanceCard(instance) {
+    const [level, text] = instance.state;
+    const table = (head, rows) => el('table', 'tiers', el('thead', '', tableRow('th', '', ...head)), el('tbody', '', ...rows));
+    const answered = instance.requests.now > 0 ? (now) => `${(100 * now / instance.requests.now).toFixed(1)}%` : () => '–';
+    const loss = ({ label, name, now, total }) => {
+        const row = tableRow('td', total > 0 ? 'loud' : '', name, rate(now), count(total));
+        if (now > 0 || label === 'lostRecords') {
+            row.firstChild.prepend(el('span', 'mark warning'));
+        }
+        return row;
+    };
+    const stage = ({ name, summary }) => el('tr', '', el('th', '', name),
+        ...PERCENTILES.filter(([key]) => key !== 'p90').map(([key, , percentile]) => percentileCell(summary, key, percentile)));
+    return el('div', `node process ${instance.live ? '' : 'silent'}`,
+        el('h2', '', instance.name), el('p', 'state', el('span', `mark ${level}`), text),
+        el('dl', '', el('dt', '', 'Requests'), el('dd', '', rate(instance.requests.now)), el('dd', 'total', count(instance.requests.total)),
+            el('dt', '', 'Connections'), el('dd', '', count(instance.sessions)), el('dd'),
+            ...instance.threads.flatMap(({ name, share }) => [el('dt', '', name), el('dd', '', share == null ? '–' : `${(100 * share).toFixed(1)}%`), el('dd')])),
+        el('div', 'rfq-tables',
+            table(['Answers', 'now', 'share', 'total'],
+                instance.answers.map(({ name, now, total }) => tableRow('td', '', name, rate(now), now == null ? '–' : answered(now), count(total)))),
+            el('div', '', table(['Lost or refused', 'now', 'total'], instance.losses.map(loss)),
+                table([summaryWindow === 'lastSecond' ? 'Last second' : 'Last 10 s', 'p50', 'p99', 'p99.9'], instance.stages.map(stage)))));
+}
+
+const tableRow = (tag, className, name, ...cells) => el('tr', className, el('th', '', name), ...cells.map((text) => el(tag, '', text)));
+
 /** What each client tier is sent, held and let through early, a second. */
 function tierTable(process, tiers) {
-    const row = (tag, className, ...cells) => el('tr', className, el('th', '', cells[0]), ...cells.slice(1).map((text) => el(tag, '', text)));
     const perSecond = (value) => rate(value).replace('/s', '');
     const ticks = model.ticksPerClientQuote(process);
     const total = (key) => perSecond(sum(tiers.map((tier) => tier[key])));
     const table = el('table', 'tiers',
-        el('thead', '', row('th', '', 'A second', 'Quotes', 'Breakouts', 'Held')),
-        el('tbody', '', ...tiers.map((tier) => row('td', '', tier.name, perSecond(tier.sent), perSecond(tier.breakouts), perSecond(tier.held))),
-            row('td', 'sum', 'All clients', total('sent'), total('breakouts'), total('held'))));
+        el('thead', '', tableRow('th', '', 'A second', 'Quotes', 'Breakouts', 'Held')),
+        el('tbody', '', ...tiers.map((tier) => tableRow('td', '', tier.name, perSecond(tier.sent), perSecond(tier.breakouts), perSecond(tier.held))),
+            tableRow('td', 'sum', 'All clients', total('sent'), total('breakouts'), total('held'))));
     return el('div', '', table, el('p', 'state', ticks === null ? 'Ticks per client quote: –' : `${ticks.toFixed(1)} ticks per client quote`));
 }
 
@@ -302,6 +341,9 @@ function stageNote(stage, summary) {
             + 'so it says nothing about speed. Prices and breakouts sent at once are not in it.',
         'total.tick-to-quote': 'From the feed handler reading the newest tick in a price to the quote leaving for the client. '
             + 'Only prices that were not held, and breakouts sent at once.',
+        'rfq.hop': 'From the engine sending a price to this instance storing it.',
+        'rfq.shelf': 'Not slow, but up to an interval by design: how long the best price in an answer had been here when somebody asked.',
+        'rfq.answer': 'From starting on a request to sending its answer. What a request waited before that is not in it.',
         'total.oldest-quote': 'The same for the oldest tick waiting in that price. It shows what conflation hides.',
     }[stage.key] ?? `Measured in ${stage.process}.`;
 }

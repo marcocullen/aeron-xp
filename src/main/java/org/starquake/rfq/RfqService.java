@@ -16,6 +16,7 @@ import org.starquake.observe.RfqObserver;
 import org.starquake.refdata.ClientTier;
 import org.starquake.refdata.PairRegistry;
 import org.starquake.runtime.Channels;
+import org.starquake.runtime.WatchedIdle;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -68,9 +69,11 @@ public final class RfqService implements AutoCloseable {
         streams.add(aeron.addSubscription(args.requestChannel(), RfqChannels.REQUEST_STREAM_ID, requests::onImage,
                 image -> { }));
 
-        serviceAgent = new RfqServiceAgent(args.instanceId(), quotes, clients, requests, toControl, clock);
+        serviceAgent = new RfqServiceAgent(args.instanceId(), quotes, clients, requests, toControl, clock,
+                counters);
         recordAgent = new ClientRecordAgent(records, ring, clientCounters);
-        serviceRunner = new AgentRunner(RfqChannels.idleStrategy(), Throwable::printStackTrace, null, serviceAgent);
+        serviceRunner = new AgentRunner(new WatchedIdle(RfqChannels.idleStrategy(), counters.serviceWorkingNanos),
+                Throwable::printStackTrace, null, serviceAgent);
         recordRunner = new AgentRunner(new BackoffIdleStrategy(), Throwable::printStackTrace, null, recordAgent);
     }
 

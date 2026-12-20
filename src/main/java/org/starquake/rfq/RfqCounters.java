@@ -11,6 +11,17 @@ import java.util.stream.Collectors;
  * None ever goes down, because the dashboard takes that for a restart.
  */
 public final class RfqCounters {
+    /**
+     * How long the Media Driver's thread had something to do. Only that thread writes it, so it is made where the driver is
+     * started.
+     */
+    public static final String DRIVER_WORKING_NANOS = "driverWorkingNanos";
+
+    /** How long our own thread had something to do. Its share of the time says how close it is to its limit. */
+    public final AtomicCounter serviceWorkingNanos;
+    /** 1 once every client has been heard of, and then for good. Until then every answer is {@code NOT_READY}. */
+    public final AtomicCounter ready;
+
     public final AtomicCounter quotesReceived;
     // Every quote received is counted in exactly one of these.
     public final AtomicCounter quotesMalformed;
@@ -49,6 +60,8 @@ public final class RfqCounters {
     public final AtomicCounter sessionsRefused;
 
     public RfqCounters(CountersManager counters) {
+        serviceWorkingNanos = counters.newCounter("serviceWorkingNanos");
+        ready = counters.newCounter("ready");
         quotesReceived = counters.newCounter("quotesReceived");
         quotesMalformed = counters.newCounter("quotesMalformed");
         quotesRefused = counters.newCounter("quotesRefused");
@@ -88,7 +101,8 @@ public final class RfqCounters {
 
     @Override
     public String toString() {
-        StringBuilder text = new StringBuilder("quotes: received=" + quotesReceived.get()
+        StringBuilder text = new StringBuilder((ready.get() == 0 ? "not ready" : "ready")
+                + " | quotes: received=" + quotesReceived.get()
                 + " malformed=" + quotesMalformed.get() + " refused=" + quotesRefused.get()
                 + " superseded=" + quotesSuperseded.get() + " kept=" + quotesKept.get()
                 + " missed=" + quotesMissed.get() + " boundReached=" + quoteBoundReached.get()

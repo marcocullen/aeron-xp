@@ -25,19 +25,22 @@ final class RfqServiceAgent implements Agent {
     private final RequestServer requests;
     private final ExclusivePublication toControl;
     private final NanoClock clock;
+    private final RfqCounters counters;
 
     private final ClientListState list = new ClientListState();
     private final ClientListStateCodec codec = new ClientListStateCodec();
     private final BufferClaim claim = new BufferClaim();
     private long nextListNanos;
+    private boolean saidReady;
 
     RfqServiceAgent(int instanceId, QuoteReader quotes, ClientBook clients, RequestServer requests,
-                    ExclusivePublication toControl, NanoClock clock) {
+                    ExclusivePublication toControl, NanoClock clock, RfqCounters counters) {
         this.quotes = quotes;
         this.clients = clients;
         this.requests = requests;
         this.toControl = toControl;
         this.clock = clock;
+        this.counters = counters;
         list.instanceId = instanceId;
         nextListNanos = clock.nanoTime();
     }
@@ -47,6 +50,10 @@ final class RfqServiceAgent implements Agent {
         int work = quotes.poll();
         long now = clock.nanoTime();
         work += clients.applyChanges(now);
+        if (!saidReady && clients.isReady()) {
+            saidReady = true;
+            counters.ready.incrementOrdered();
+        }
         if (now - nextListNanos >= 0) {
             nextListNanos = now + LIST_INTERVAL_NANOS;
             sayWhatWeHave();

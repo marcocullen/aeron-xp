@@ -3,11 +3,11 @@
 # Each container has its own Media Driver, in its own /dev/shm, so nothing can pass between them except over the network.
 # Addresses are fixed because some containers are on two networks, and a name could resolve to either.
 #
-# The dashboard is at http://localhost:8082, the control panel at http://localhost:8081/control/. For latency numbers use
-# ./run.sh instead: on a Mac, this is a virtual machine.
+# The dashboard is at http://localhost:8082, the control panel at http://localhost:8081/control/, and the page that asks for a
+# quote at http://localhost:8083/rfq/. For latency numbers use ./run.sh instead: on a Mac, this is a virtual machine.
 #
-# If a port is taken, set DASHBOARD_PORT or CONTROL_PORT. Then tell the other page, or its link goes to the usual port. With the
-# dashboard on 9082: http://localhost:8081/control/?dashboard=9082
+# If a port is taken, set DASHBOARD_PORT, CONTROL_PORT or RFQ_PORT. Then tell the other pages, or their links go to the usual
+# port. With the dashboard on 9082: http://localhost:8081/control/?dashboard=9082
 
 name: aeron-topology
 
@@ -70,6 +70,68 @@ services:
       client-net:
         ipv4_address: 10.77.3.100
 
+  rfq-1:
+    <<: *host
+    # It believes who a request says it is from. So here only the gateway should be able to reach port 40031, and on a real
+    # network only those gateways that have checked. Both clocks compare, as all containers are on one machine.
+    command: [ "java", "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED", "-Xmx128m", "-cp", "/app/application.jar",
+               "org.starquake.rfq.RfqServiceMain",
+               "1", "aeron:udp?endpoint=10.77.3.51:40005|control=10.77.3.20:40004|control-mode=dynamic",
+               "aeron:udp?endpoint=10.77.2.51:40022|control=10.77.2.40:40020|control-mode=dynamic",
+               "aeron:udp?endpoint=10.77.2.40:40023",
+               "aeron:udp?endpoint=10.77.3.51:40031", "aeron:udp?control-mode=response|control=10.77.3.51:40041",
+               "aeron:udp?endpoint=10.77.2.30:40010", "true" ]
+    networks:
+      internal-net:
+        ipv4_address: 10.77.2.51
+      client-net:
+        ipv4_address: 10.77.3.51
+    depends_on:
+      - observation
+      - control
+
+  rfq-2:
+    <<: *host
+    command: [ "java", "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED", "-Xmx128m", "-cp", "/app/application.jar",
+               "org.starquake.rfq.RfqServiceMain",
+               "2", "aeron:udp?endpoint=10.77.3.52:40005|control=10.77.3.20:40004|control-mode=dynamic",
+               "aeron:udp?endpoint=10.77.2.52:40022|control=10.77.2.40:40020|control-mode=dynamic",
+               "aeron:udp?endpoint=10.77.2.40:40023",
+               "aeron:udp?endpoint=10.77.3.52:40031", "aeron:udp?control-mode=response|control=10.77.3.52:40041",
+               "aeron:udp?endpoint=10.77.2.30:40010", "true" ]
+    networks:
+      internal-net:
+        ipv4_address: 10.77.2.52
+      client-net:
+        ipv4_address: 10.77.3.52
+    depends_on:
+      - observation
+      - control
+
+  gateway:
+    <<: *host
+    # Ours, so it may hear the clients' names on internal-net. There is no login, so its web server listens on ops-net only.
+    command: [ "java", "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED", "-Xmx128m", "-cp", "/app/application.jar",
+               "org.starquake.gateway.GatewayMain",
+               "aeron:udp?endpoint=10.77.3.51:40031,aeron:udp?endpoint=10.77.3.52:40031",
+               "aeron:udp?control-mode=response|control=10.77.3.51:40041,aeron:udp?control-mode=response|control=10.77.3.52:40041",
+               "aeron:udp?endpoint=10.77.2.50:40022|control=10.77.2.40:40020|control-mode=dynamic",
+               "10.77.4.50", "8083", "/dashboard" ]
+    volumes:
+      - ./dashboard/public:/dashboard:ro
+    ports:
+      - "127.0.0.1:${RFQ_PORT:-8083}:8083"
+    networks:
+      internal-net:
+        ipv4_address: 10.77.2.50
+      client-net:
+        ipv4_address: 10.77.3.50
+      ops-net:
+        ipv4_address: 10.77.4.50
+    depends_on:
+      - rfq-1
+      - rfq-2
+
   engine-1:
     <<: *host
     command: [ "java", "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED", "-cp", "/app/application.jar",
@@ -116,7 +178,7 @@ services:
       - engine-1
 
 # Internal: no way in or out. The vendor can reach only the feed handler. A client can reach the engine, and the control
-# service's end of the tier streams, but not its web server.
+# service's end of the tier streams, but not its web server. On client-net a client can reach the RFQ instances too, see rfq-1.
 networks:
   vendor-net:
     internal: true

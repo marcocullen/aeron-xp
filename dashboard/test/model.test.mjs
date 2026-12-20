@@ -77,12 +77,12 @@ test('a process that disappears is remembered, and one never seen is asked for',
     assert.equal(engine(model).rates.received, 20_000);
 });
 
-/** Until Feature 31 the dashboard knows nothing of them. They must not disturb what it shows of the others. */
-test('a process of a kind it does not know changes nothing for the pipeline', () => {
-    const rfq = { name: 'rfq-1', kind: 'rfq', silentMillis: 100, lostRecords: 0 };
+/** What the page says about the RFQ instances is in instances.test.mjs. */
+test('an RFQ instance changes nothing for the rest of the pipeline', () => {
+    const rfq = JSON.parse(readFileSync(new URL('../sample-rfq-instance.json', import.meta.url)));
     const withRfq = (second) => message(second, (next) => {
-        next.processes.push({ ...rfq, counters: { quotesReceived: second * 10_000, answeredQuoted: second * 100, answersDropped: 0 } });
-        next.stages.push({ ...next.stages[0], process: 'rfq-1', key: 'rfq.answer', label: 'Answer a request' });
+        next.processes.push(rfq.processes[0]);
+        next.stages.push(...rfq.stages);
     });
     const plain = new Model();
     const model = new Model();
@@ -90,14 +90,10 @@ test('a process of a kind it does not know changes nothing for the pipeline', ()
         plain.ingest(message(second));
         model.ingest(withRfq(second));
     }
-    assert.deepEqual(model.flow(), plain.flow());
+    assert.deepEqual({ ...model.flow(), requests: null }, plain.flow());
     assert.deepEqual(model.problems(), plain.problems());
     assert.deepEqual(model.events, []);
-    const instance = model.processes.get('rfq-1');
-    assert.equal(instance.state, 'live');
-    assert.equal(instance.rates.answeredQuoted, 100);
-    assert.deepEqual(model.tiers(instance), [], 'none of its counters looks like a tier\'s');
-    assert.ok(model.stage('rfq-1|rfq.answer'));
+    assert.deepEqual(model.tiers(model.processes.get('rfq-1')), [], 'none of its counters looks like a tier\'s');
 });
 
 test('client quotes are the books taken, or failing that the tick-to-quote samples', () => {
