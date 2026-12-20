@@ -21,7 +21,12 @@ public enum Stage {
     /** The newest quote in a price that was not held: feed handler receive to client quote sent. */
     TICK_TO_QUOTE(20, "total.tick-to-quote", "Tick to quote"),
     /** The same for the oldest quote waiting to be priced, held or not, so it shows what conflation hides. */
-    QUOTE_AGE(21, "total.oldest-quote", "Oldest quote in the price");
+    QUOTE_AGE(21, "total.oldest-quote", "Oldest quote in the price"),
+
+    RFQ_HOP(30, "rfq.hop", "Engine to RFQ service"),
+    /** Chosen, not slow: how long the best price in an answer had been there when somebody asked. */
+    RFQ_SHELF(31, "rfq.shelf", "Price waits to be asked for"),
+    RFQ_ANSWER(32, "rfq.answer", "Answer a request");
 
     public final int id;
     /** The name in the JSON. */

@@ -10,7 +10,7 @@ How the pieces of the Observation epic fit together. Each boundary below is fixe
 
 ## 1. Critical thread → observer
 
-`FeedObserver` and `EngineObserver`, in `org.starquake.observe`. The critical thread passes plain times and works nothing out.
+`FeedObserver`, `EngineObserver` and `RfqObserver`, in `org.starquake.observe`. The critical thread passes plain times and works nothing out.
 The observer subtracts them and records one value for each `Stage`. `NONE` switches observation off.
 
 | Stage | From | To |
@@ -29,6 +29,9 @@ The observer subtracts them and records one value for each `Stage`. `NONE` switc
 | `CLIENT_PUBLISH` | priced | sent |
 | `TICK_TO_QUOTE` | newestReceived | sent. Only for a price that was not held: waiting on purpose says nothing about speed. A breakout counts, if it went in the turn that first saw the move |
 | `QUOTE_AGE` | oldestReceived | sent |
+| `RFQ_HOP` | engineSent | stored, in an RFQ instance. Only if it was told that the clocks compare |
+| `RFQ_SHELF` | stored | started, for the best match of an answer. Waiting to be asked for, so not slow |
+| `RFQ_ANSWER` | started | sent, for every answer |
 
 One book is priced for several tiers. `DIRTY_WAIT` and `AGGREGATE` are recorded once for the book, the stages after them once
 for each tier that is sent a price.
@@ -39,7 +42,7 @@ One call in each main, whatever the process:
 
 ```java
 try (Observations observations = Observations.launch(aeron, "engine-1", ProcessKind.ENGINE, channel, countersReader)) {
-    ... observations.engine() ...   // or observations.feed()
+    ... observations.engine() ...   // or observations.feed(), observations.rfq()
 }
 ```
 

@@ -106,6 +106,7 @@ Java is in `src/main/java/org/starquake`, the message schemas in `src/main/resou
 | `feed` | Feed handler: vendor format to ours, cleansing |
 | `engine` | Conflation, aggregation, tier pricing, throttle |
 | `config`, `control` | The desk's settings on their way to the engine, and the service behind the control panel |
+| `rfq` | Request for quote: last quotes, matching, and the service that answers. Not in `run.sh` yet |
 | `observe` | Timings, histograms and the service behind the dashboard |
 | `client` | A stand-in client of every tier |
 | `codec`, `refdata`, `runtime`, `web` | Shared pieces |

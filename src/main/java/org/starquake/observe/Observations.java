@@ -56,6 +56,11 @@ public final class Observations implements AutoCloseable {
         return observer.ring();
     }
 
+    /** For the service thread of an RFQ instance, and only that thread. */
+    public RfqObserver rfq() {
+        return observer.ring();
+    }
+
     /** The last second's total latency in one line, for a console. Empty until the first second is over. */
     public String summary() {
         return observer.summary();

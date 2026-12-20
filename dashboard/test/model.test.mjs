@@ -77,6 +77,29 @@ test('a process that disappears is remembered, and one never seen is asked for',
     assert.equal(engine(model).rates.received, 20_000);
 });
 
+/** Until Feature 31 the dashboard knows nothing of them. They must not disturb what it shows of the others. */
+test('a process of a kind it does not know changes nothing for the pipeline', () => {
+    const rfq = { name: 'rfq-1', kind: 'rfq', silentMillis: 100, lostRecords: 0 };
+    const withRfq = (second) => message(second, (next) => {
+        next.processes.push({ ...rfq, counters: { quotesReceived: second * 10_000, answeredQuoted: second * 100, answersDropped: 0 } });
+        next.stages.push({ ...next.stages[0], process: 'rfq-1', key: 'rfq.answer', label: 'Answer a request' });
+    });
+    const plain = new Model();
+    const model = new Model();
+    for (const second of [0, 1, 2]) {
+        plain.ingest(message(second));
+        model.ingest(withRfq(second));
+    }
+    assert.deepEqual(model.flow(), plain.flow());
+    assert.deepEqual(model.problems(), plain.problems());
+    assert.deepEqual(model.events, []);
+    const instance = model.processes.get('rfq-1');
+    assert.equal(instance.state, 'live');
+    assert.equal(instance.rates.answeredQuoted, 100);
+    assert.deepEqual(model.tiers(instance), [], 'none of its counters looks like a tier\'s');
+    assert.ok(model.stage('rfq-1|rfq.answer'));
+});
+
 test('client quotes are the books taken, or failing that the tick-to-quote samples', () => {
     const model = new Model();
     model.ingest(message(0, (next) => { next.processes[1].counters = {}; }));

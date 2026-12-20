@@ -45,6 +45,20 @@ class ObservationRingTest {
     }
 
     @Test
+    void timesEveryStageOfAnRfqInstance() {
+        ring.onPriceStored(1_000, 1_300);
+        ring.onAnswerSent(1_300, 5_000, 5_070);
+        assertEquals(2, ring.drain(10));
+        assertEquals(ProcessKind.RFQ.stages, recorded.keySet());
+        assertEquals(Map.of(Stage.RFQ_HOP, 300L, Stage.RFQ_SHELF, 3_700L, Stage.RFQ_ANSWER, 70L), recorded);
+
+        recorded.clear();
+        ring.onAnswerSent(RfqObserver.NO_PRICE, 5_000, 5_070);
+        ring.drain(10);
+        assertEquals(Map.of(Stage.RFQ_ANSWER, 70L), recorded, "without a price nothing was on the shelf");
+    }
+
+    @Test
     void dropsAndCountsWhenFullAndWorksAgainOnceDrained() {
         // 40 bytes of times and 8 of header, so 21 records fit in 1024 bytes.
         for (int i = 0; i < 100; i++) {
@@ -96,6 +110,8 @@ class ObservationRingTest {
             ring.onQuoteStored(1, 2, 3);
             ring.onBookBuilt(1, 2, 3);
             ring.onPriceSent(1, 2, 3, 4, 5, 6);
+            ring.onPriceStored(1, 2);
+            ring.onAnswerSent(1, 2, 3);
             if (i % 50 == 0) {
                 ring.drain(1_000);
             }
