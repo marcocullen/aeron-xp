@@ -26,6 +26,7 @@ import org.starquake.runtime.Channels;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -67,26 +68,51 @@ final class AnswerChecker {
             return right + wrong;
         }
 
-        long notChecked() {
-            return unknownQuote + unknownEngine + unknownRecord + skipped;
+        /** Prices that we looked at and could not judge. */
+        long unknown() {
+            return unknownQuote + unknownEngine + unknownRecord;
+        }
+
+        /** Of all that we looked at. */
+        double unknownShare() {
+            return unknown() == 0 ? 0 : (double) unknown() / (checked() + unknown());
+        }
+
+        /**
+         * Whether none was wrong, and enough could be judged to say so. If all were skipped, that is not enough either.
+         */
+        boolean isRight() {
+            return wrong == 0 && unknownShare() <= MAX_UNKNOWN_SHARE && (checked() > 0 || skipped == 0);
         }
 
         String toJson() {
             return "{\"wanted\":" + wanted + ",\"right\":" + right + ",\"wrong\":" + wrong + ",\"unknownQuote\":"
                     + unknownQuote + ",\"unknownEngine\":" + unknownEngine + ",\"unknownRecord\":" + unknownRecord
-                    + ",\"skipped\":" + skipped + ",\"outdated\":" + outdated + "}";
+                    + ",\"skipped\":" + skipped + ",\"outdated\":" + outdated + ",\"unknown\":" + unknown()
+                    + ",\"unknownShare\":" + String.format(Locale.ROOT, "%.6f", unknownShare()) + "}";
         }
 
         /** For people. */
         String summary() {
-            return !wanted ? "prices not checked" : "prices: " + right + " right, " + wrong + " wrong, " + outdated
-                    + " outdated, not checked: " + unknownQuote + " quote not heard, " + unknownEngine
-                    + " several engines, " + unknownRecord + " record not heard, " + skipped + " skipped";
+            return !wanted ? "prices not checked" : String.format(Locale.ROOT, "prices: %d right, %d wrong, %d outdated, "
+                            + "%d unknown (%.2f%%): %d quote not heard, %d several engines, %d record not heard | "
+                            + "%d answers skipped", right, wrong, outdated, unknown(), 100 * unknownShare(),
+                    unknownQuote, unknownEngine, unknownRecord, skipped);
         }
     }
 
     /** An answer may overtake the quote and the record it was made from, on their way to us. So wait before looking. */
     static final long WAIT_NANOS = TimeUnit.MILLISECONDS.toNanos(300);
+    /** The service may not use a quote that it stored this long ago: docs/RFQ.md, "How matches are found". */
+    static final long SILENT_NANOS = 2_500_000_000L;
+    /** Nor, then, one that was sent this long ago. Half a second more, for one that was long on its way. */
+    static final long MAX_SENT_AGO_NANOS = SILENT_NANOS + 500_000_000L;
+    /**
+     * More unknown prices than this, and the phase proves too little. One in a thousand: the pairs asked for least get
+     * 5 in a thousand requests, unless a burst is for one pair. So a fault in all prices of one pair cannot hide as
+     * unknown. We expect none, as Aeron sends again what was lost.
+     */
+    static final double MAX_UNKNOWN_SHARE = 0.001;
     /** A newer quote that was sent this long before the service began should have been used. */
     static final long OUTDATED_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
     private static final int MAX_WAITING = 4_096;
@@ -206,6 +232,12 @@ final class AnswerChecker {
     private void check(long amount, RfqAnswer answer) {
         ClientRecord record = recordOf(answer.clientId, answer.clientRevision);
         for (int match = 0; match < answer.matchCount; match++) {
+            String tooOld = tooOld(answer, match);
+            if (tooOld != null) {
+                // For this we need neither the quote nor the record, and we may not have kept a quote that is this old.
+                countWrong(answer, match, tooOld);
+                continue;
+            }
             if (record == null) {
                 result.unknownRecord++;
                 continue;
@@ -231,12 +263,7 @@ final class AnswerChecker {
                 }
             }
             if (problem != null) {
-                result.wrong++;
-                if (result.examples.size() < MAX_EXAMPLES) {
-                    result.examples.add("client " + answer.clientId + " revision " + answer.clientRevision + " pair "
-                            + answer.pairIds[match] + " size " + answer.volumes[match] + " quote "
-                            + answer.quoteSequences[match] + ": " + problem);
-                }
+                countWrong(answer, match, problem);
                 continue;
             }
             result.right++;
@@ -244,6 +271,26 @@ final class AnswerChecker {
                 result.outdated++;
             }
         }
+    }
+
+    private void countWrong(RfqAnswer answer, int match, String problem) {
+        result.wrong++;
+        if (result.examples.size() < MAX_EXAMPLES) {
+            result.examples.add("client " + answer.clientId + " revision " + answer.clientRevision + " pair "
+                    + answer.pairIds[match] + " size " + answer.volumes[match] + " quote " + answer.quoteSequences[match]
+                    + ": " + problem);
+        }
+    }
+
+    /** @return what is wrong, or null if the price was young enough when the service began on the request */
+    private static String tooOld(RfqAnswer answer, int match) {
+        long stored = answer.startTimeNanos - answer.storeTimeNanos[match];
+        if (stored >= SILENT_NANOS) {
+            return "stored " + stored / 1_000_000 + " ms before the request";
+        }
+        long sent = answer.startTimeNanos - answer.quoteSendTimeNanos[match];
+        return answer.quoteSendTimeNanos[match] != RfqAnswer.UNKNOWN_TIME && sent >= MAX_SENT_AGO_NANOS
+                ? "sent " + sent / 1_000_000 + " ms before the request" : null;
     }
 
     /**

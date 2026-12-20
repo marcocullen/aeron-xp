@@ -87,7 +87,7 @@ class RealServiceTest {
 
         assertTrue(steady.checks.right > 1_000, steady.checks.toJson());
         assertEquals(0, steady.checks.wrong, steady.checks.examples.toString());
-        assertTrue(steady.checks.unknownQuote + steady.checks.unknownRecord < 50, steady.checks.toJson());
+        assertTrue(steady.checks.isRight(), steady.checks.summary());
         for (int tier = 1; tier <= 4; tier++) {
             assertTrue(steady.journeys[tier].whole.histogram.getTotalCount() > 0, "tier " + tier);
         }
