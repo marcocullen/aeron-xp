@@ -4,6 +4,7 @@ import io.aeron.Aeron;
 import io.aeron.ExclusivePublication;
 import io.aeron.Publication;
 import io.aeron.Subscription;
+import io.aeron.exceptions.AeronException;
 import io.aeron.logbuffer.BufferClaim;
 import io.aeron.logbuffer.FragmentHandler;
 import org.agrona.DirectBuffer;
@@ -28,7 +29,7 @@ import java.util.random.RandomGenerator;
  * window opens. Its time to wait for an answer runs from {@link #ask}, not from then. Only with {@code maxInFlight} requests
  * waiting already does {@code ask} return {@link #NOT_SENT}, as it does with no connection to any instance.
  *
- * <p>Nothing is allocated after the constructor. The listener may call {@link #ask}, but not {@link #doWork}.
+ * <p>Nothing is allocated after the constructor, except when an instance has gone and its streams are opened anew. The listener may call {@link #ask}, but not {@link #doWork}.
  */
 public final class AeronRfqClient implements RfqClient {
     public static final long DEFAULT_TIMEOUT_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
@@ -44,6 +45,7 @@ public final class AeronRfqClient implements RfqClient {
 
     private static final int MAX_ATTEMPTS = 2;
     private static final int FRAGMENT_LIMIT = 64;
+    private static final long MAX_CONNECT_NANOS = TimeUnit.SECONDS.toNanos(5);
 
     private final Link[] links;
     private final NanoClock clock;
@@ -123,18 +125,19 @@ public final class AeronRfqClient implements RfqClient {
     public int doWork() {
         int work = 0;
         for (Link link : links) {
+            if (!link.isOpen()) {
+                link.finishOpening();
+                continue;
+            }
             work += link.sendWaiting();
             boolean connected = link.isConnected();
             int read = link.answers.poll(link.handler, FRAGMENT_LIMIT);
             work += read;
-            if (connected && !link.wasConnected) {
-                link.failed = false;
-            }
-            link.wasConnected = connected;
             // After a pause of this thread the answers may all be here and only wait to be read. Those are not late, so
             // give up on nothing until the stream is empty.
             if (read == 0) {
                 work += connected ? giveUpOnOverdue(link) : giveUpOnAll(link);
+                link.lookAfterConnection(connected);
             }
         }
         return work;
@@ -157,8 +160,7 @@ public final class AeronRfqClient implements RfqClient {
     @Override
     public void close() {
         for (Link link : links) {
-            link.requests.close();
-            link.answers.close();
+            link.close();
         }
     }
 
@@ -315,8 +317,18 @@ public final class AeronRfqClient implements RfqClient {
     /** One instance: the streams, and the attempts that wait for its answer, the oldest first. */
     private final class Link {
         private final int index;
-        private final Subscription answers;
-        private final ExclusivePublication requests;
+        private final Aeron aeron;
+        private final Instance instance;
+        /** Both null while they are being opened anew. */
+        private Subscription answers;
+        private ExclusivePublication requests;
+        private long answersId;
+        private long requestsId;
+        private boolean isOpening;
+        private long openingSince;
+        /** Since when only one direction has been connected. Only if {@link #isHalfConnected}. */
+        private long halfConnectedSince;
+        private boolean isHalfConnected;
         private final FragmentHandler handler = (buffer, offset, length, header) -> onAnswer(this, buffer, offset, length);
         /** It did not do its job when last asked. */
         private boolean failed;
@@ -329,15 +341,94 @@ public final class AeronRfqClient implements RfqClient {
 
         private Link(int index, Aeron aeron, Instance instance) {
             this.index = index;
+            this.aeron = aeron;
+            this.instance = instance;
+            // Here it may wait, and a wrong channel is heard of at once.
             answers = aeron.addSubscription(instance.answerChannel(), RfqChannels.ANSWER_STREAM_ID);
             requests = aeron.addExclusivePublication(
                     RfqChannels.requestsAnsweredOn(instance.requestChannel(), answers.registrationId()),
                     RfqChannels.REQUEST_STREAM_ID);
         }
 
+        private boolean isOpen() {
+            return requests != null;
+        }
+
         /** In both directions. Until the service has opened the stream for our answers, it could not answer. */
         private boolean isConnected() {
-            return requests.isConnected() && answers.isConnected();
+            return isOpen() && requests.isConnected() && answers.isConnected();
+        }
+
+        /**
+         * Aeron ties a subscription for answers to one service for good. If that one is started again, requests reach it, but its
+         * answers never reach us. So both streams are replaced once a connection is lost, and also when one direction
+         * has been missing for longer than it could take to connect.
+         */
+        private void lookAfterConnection(boolean connected) {
+            if (connected) {
+                failed &= wasConnected;
+                wasConnected = true;
+                isHalfConnected = false;
+                return;
+            }
+            boolean half = requests.isConnected() || answers.isConnected();
+            long now = clock.nanoTime();
+            if (half && !isHalfConnected) {
+                halfConnectedSince = now;
+            }
+            isHalfConnected = half;
+            if (wasConnected || half && now - halfConnectedSince >= MAX_CONNECT_NANOS) {
+                wasConnected = false;
+                isHalfConnected = false;
+                close();
+                startOpening();
+            }
+        }
+
+        private void startOpening() {
+            isOpening = true;
+            openingSince = clock.nanoTime();
+            answersId = aeron.asyncAddSubscription(instance.answerChannel(), RfqChannels.ANSWER_STREAM_ID);
+            requestsId = aeron.asyncAddExclusivePublication(
+                    RfqChannels.requestsAnsweredOn(instance.requestChannel(), answersId), RfqChannels.REQUEST_STREAM_ID);
+            counters.reopened.incrementOrdered();
+        }
+
+        /** Looks whether the driver is done with it. If it refused, such as for a host name gone with its host, try later. */
+        private void finishOpening() {
+            if (!isOpening) {
+                if (clock.nanoTime() - openingSince >= MAX_CONNECT_NANOS) {
+                    startOpening();
+                }
+                return;
+            }
+            try {
+                if (answers == null) {
+                    answers = aeron.getSubscription(answersId);
+                }
+                if (answers != null) {
+                    requests = aeron.getExclusivePublication(requestsId);
+                }
+                isOpening = requests == null;
+            } catch (AeronException e) {
+                if (answers == null) {
+                    aeron.asyncRemovePublication(requestsId);
+                }
+                close();
+                isOpening = false;
+            }
+        }
+
+        /** What is still being opened is closed with the Aeron client. */
+        private void close() {
+            if (requests != null) {
+                requests.close();
+                requests = null;
+            }
+            if (answers != null) {
+                answers.close();
+                answers = null;
+            }
         }
 
         private void add(Slot slot) {

@@ -18,6 +18,8 @@ public final class RfqClientCounters {
     public final AtomicCounter secondAttempts;
     /** Times that an instance was left for another one. */
     public final AtomicCounter moves;
+    /** Times that the streams to an instance were opened anew, because it had gone. */
+    public final AtomicCounter reopened;
     /** Attempts that could not go out at once, because the window was full. They are kept and sent as soon as possible. */
     public final AtomicCounter backPressured;
 
@@ -42,6 +44,7 @@ public final class RfqClientCounters {
         disconnected = counters.newCounter("rfqDisconnected");
         secondAttempts = counters.newCounter("rfqSecondAttempts");
         moves = counters.newCounter("rfqMoves");
+        reopened = counters.newCounter("rfqReopened");
         backPressured = counters.newCounter("rfqBackPressured");
         notConnected = counters.newCounter("rfqNotConnected");
         tooManyInFlight = counters.newCounter("rfqTooManyInFlight");
@@ -49,5 +52,18 @@ public final class RfqClientCounters {
         duplicate = counters.newCounter("rfqDuplicate");
         wrong = counters.newCounter("rfqWrong");
         malformed = counters.newCounter("rfqMalformed");
+    }
+
+    @Override
+    public String toString() {
+        return "rfqAsked=" + asked.get()
+                + " rfqAnswered=" + answered.get() + " rfqUnanswered=" + unanswered.get()
+                + " rfqTimeouts=" + timeouts.get() + " rfqDisconnected=" + disconnected.get()
+                + " rfqSecondAttempts=" + secondAttempts.get() + " rfqMoves=" + moves.get()
+                + " rfqReopened=" + reopened.get()
+                + " rfqBackPressured=" + backPressured.get() + " rfqNotConnected=" + notConnected.get()
+                + " rfqTooManyInFlight=" + tooManyInFlight.get() + " rfqLate=" + late.get()
+                + " rfqDuplicate=" + duplicate.get() + " rfqWrong=" + wrong.get()
+                + " rfqMalformed=" + malformed.get();
     }
 }

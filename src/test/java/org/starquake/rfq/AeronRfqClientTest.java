@@ -37,11 +37,15 @@ class AeronRfqClientTest {
     }
 
     private final List<FakeRfqService> services = new ArrayList<>();
-    private final MediaDriver driver = MediaDriver.launch(RfqChannels.driverContext());
+    private final MediaDriver driver = MediaDriver.launch(RfqChannels.driverContext()
+            // So that an instance that is gone is noticed sooner than after 5 and 10 s.
+            .publicationConnectionTimeoutNs(500_000_000).imageLivenessTimeoutNs(1_000_000_000));
     private final Aeron aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(driver.aeronDirectoryName()));
     private final RfqClientCounters counters = new RfqClientCounters(new CountersManager(
             new UnsafeBuffer(ByteBuffer.allocateDirect(16 * 1024)), new UnsafeBuffer(ByteBuffer.allocateDirect(4 * 1024))));
     private final Map<Long, Heard> heard = new HashMap<>();
+    /** By the real clock. */
+    private final Map<Long, Long> heardAt = new HashMap<>();
     private final RfqRequest request = new RfqRequest();
     private AeronRfqClient client;
     private long now = 5_000_000_000L;
@@ -121,7 +125,6 @@ class AeronRfqClientTest {
 
         // A request each 100 us, and after 200 ms the instance is gone with some of them in flight.
         Map<Long, Long> askedAt = new HashMap<>();
-        Map<Long, Long> heardAt = new HashMap<>();
         long start = System.nanoTime();
         long killAt = start + 200_000_000;
         long stopAt = start + 800_000_000;
@@ -139,12 +142,9 @@ class AeronRfqClientTest {
                 services.remove(inUse);
             }
             askedAt.put(ask(7, 1_000), System.nanoTime());
-            heard.keySet().forEach(ticket -> heardAt.putIfAbsent(ticket, System.nanoTime()));
         }
-        while (heard.size() < askedAt.size()) {
-            turnAll();
-            heard.keySet().forEach(ticket -> heardAt.putIfAbsent(ticket, System.nanoTime()));
-        }
+        assertTrue(!askedAt.containsKey(RfqClient.NOT_SENT), counters.toString());
+        await(() -> heard.size() == askedAt.size());
 
         assertEquals(askedAt.keySet(), heard.keySet());
         long slowest = askedAt.keySet().stream().mapToLong(ticket -> heardAt.get(ticket) - askedAt.get(ticket)).max()
@@ -334,12 +334,12 @@ class AeronRfqClientTest {
         FakeRfqService stuck = both.get(client.currentInstance());
         // It is there, but it does not read, so the window stays shut.
         services.remove(stuck);
-        for (int i = 1; i <= 4_000; i++) {
+        for (int i = 1; i <= 8_000; i++) {
             ask(1, i);
         }
-        assertTrue(counters.backPressured.get() > 1_000);
+        assertTrue(counters.backPressured.get() > 1_000, counters.toString());
         now += TIMEOUT;
-        await(() -> heard.size() == 4_000);
+        await(() -> heard.size() == 8_000);
         services.add(stuck);
         assertTrue(heard.values().stream().allMatch(answer -> answer.status == RfqStatus.QUOTED));
         assertAllAccountedFor();
@@ -399,6 +399,37 @@ class AeronRfqClientTest {
     }
 
     @Test
+    void anInstanceThatWasReplacedBeforeWeNoticedIsReachedAgain() {
+        FakeRfqService first = start(1, 64).getFirst();
+        first.close();
+        services.remove(first);
+        FakeRfqService again = new FakeRfqService(9, first.at);
+        services.add(again);
+        await(() -> counters.reopened.get() > 0 && client.connectedInstances() == 1 && again.hasSessions(1));
+        long ticket = ask(1, 1);
+        await(() -> heard.containsKey(ticket));
+        assertEquals(9, heard.get(ticket).instanceId);
+    }
+
+    @Test
+    void theClientMayBeThereFirst() {
+        AeronRfqClient.Instance at;
+        try (FakeRfqService neverUsed = new FakeRfqService(1)) {
+            at = neverUsed.at;
+        }
+        client = new AeronRfqClient(aeron, List.of(at), () -> now, new SplittableRandom(1), TIMEOUT, 64, counters,
+                new Recorder());
+        turnAll();
+        assertEquals(RfqClient.NOT_SENT, ask(1, 1));
+        FakeRfqService service = new FakeRfqService(1, at);
+        services.add(service);
+        await(() -> client.connectedInstances() == 1 && service.hasSessions(1));
+        long ticket = ask(1, 1);
+        await(() -> heard.containsKey(ticket));
+        assertEquals(0, counters.reopened.get());
+    }
+
+    @Test
     void aPauseOfOurOwnThreadIsNoTimeout() throws InterruptedException {
         FakeRfqService service = start(1, 64).getFirst();
         ask(1, 1);
@@ -449,10 +480,9 @@ class AeronRfqClientTest {
     void onceWarmItAllocatesNothing() throws InterruptedException {
         List<FakeRfqService> both = new ArrayList<>(List.of(new FakeRfqService(1), new FakeRfqService(2)));
         services.addAll(both);
-        // One is never ready, so the second attempt is in it too.
+        // Every other request is asked twice.
         both.forEach(service -> service.behaviour = (asked, session) -> session.send(
-                asked.amount == 1 && service == both.getFirst() ? service.answer(asked, RfqStatus.NOT_READY)
-                        : service.quoted(asked)));
+                asked.amount == 1 ? service.answer(asked, RfqStatus.NOT_READY) : service.quoted(asked)));
         long[] count = new long[1];
         client = new AeronRfqClient(aeron, both.stream().map(service -> service.at).toList(), System::nanoTime,
                 new SplittableRandom(1), TimeUnit.SECONDS.toNanos(20), 64, counters, new RfqClient.Listener() {
@@ -479,10 +509,11 @@ class AeronRfqClientTest {
                 Thread.sleep(1);
             }
             request.clientId = 1;
-            request.amount = 1;
+            request.side = Side.BUY.id;
             long allocated = Allocations.onceWarm(() -> {
                 for (int i = 0; i < 5_000; i++) {
                     long before = count[0];
+                    request.amount = 1 + i % 2;
                     client.ask(request);
                     while (count[0] == before) {
                         client.doWork();
@@ -491,7 +522,7 @@ class AeronRfqClientTest {
                 }
             });
             assertTrue(allocated < 5_000, allocated + " bytes for 5,000 requests");
-            assertTrue(counters.secondAttempts.get() > 0);
+            assertEquals(5_000, counters.secondAttempts.get());
         } finally {
             serving.interrupt();
             serving.join();
@@ -531,7 +562,8 @@ class AeronRfqClientTest {
         while (!condition.getAsBoolean()) {
             turnAll();
             if (Thread.interrupted()) {
-                throw new AssertionError("waited in vain. Heard " + heard.size());
+                throw new AssertionError("waited in vain. Heard " + heard.size() + ", connected "
+                        + client.connectedInstances() + ", " + counters);
             }
             Thread.onSpinWait();
         }
@@ -555,6 +587,7 @@ class AeronRfqClientTest {
         }
 
         private void hear(long ticket, Heard what) {
+            heardAt.put(ticket, System.nanoTime());
             if (heard.put(ticket, what) != null) {
                 throw new AssertionError("heard twice of " + ticket);
             }
