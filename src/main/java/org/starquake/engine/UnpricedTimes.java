@@ -72,13 +72,18 @@ final class UnpricedTimes {
 
     /** The throttle holds back what is unpriced. Only the first time counts. */
     void onHeld(int cell, long now) {
-        if (!newestKept[cell]) {
-            newestKept[cell] = true;
-            newestKeptSince[cell] = now;
-        }
+        onNotSent(cell, now);
         if (!held[cell]) {
             held[cell] = true;
             heldSince[cell] = now;
+        }
+    }
+
+    /** The rules, and not a refusal, kept back what there is: held by the throttle, or the tier is off or unknown. */
+    void onNotSent(int cell, long now) {
+        if (!newestKept[cell]) {
+            newestKept[cell] = true;
+            newestKeptSince[cell] = now;
         }
     }
 

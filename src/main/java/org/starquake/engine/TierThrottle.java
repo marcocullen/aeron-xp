@@ -120,15 +120,22 @@ final class TierThrottle {
         return moveSeen[cell];
     }
 
+    /** Whether the last {@link #decide} gave no reason only because it is too soon after a refusal. */
+    boolean isRetryPending(int cell) {
+        return refused[cell];
+    }
+
     /**
      * Since when the rules would have let a price go that {@link #decide} gave this reason for. Not after {@code now}: if it
      * is earlier, we are late.
      */
-    long freeSince(int cell, SendReason reason, long now) {
+    long freeSince(int cell, TierConfig config, SendReason reason, long now) {
         return switch (reason) {
             case INTERVAL -> due[cell];
             case REFRESH -> later(due[cell], sentAt[cell] + REFRESH_NANOS);
-            case BREAKOUT, CONFIG, WITHDRAWAL -> now;
+            // One that an earlier look saw had only the floor to wait for. Nobody comes back just for that, so it may go late.
+            case BREAKOUT -> moveSeen[cell] ? sentAt[cell] + config.breakoutFloorMicros * NANOS_PER_MICRO : now;
+            case CONFIG, WITHDRAWAL -> now;
         };
     }
 
