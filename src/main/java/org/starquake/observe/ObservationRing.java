@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>If the ring is full the record is dropped and counted: the critical thread never waits. One writer, one reader.
  */
-final class ObservationRing implements FeedObserver, EngineObserver {
+final class ObservationRing implements FeedObserver, EngineObserver, RfqObserver {
     /** Receives the stages, on the observer thread. */
     @FunctionalInterface
     interface StageRecorder {
@@ -28,11 +28,15 @@ final class ObservationRing implements FeedObserver, EngineObserver {
     private static final int QUOTE_STORED = 2;
     private static final int PRICE_SENT = 3;
     private static final int BOOK_BUILT = 4;
+    private static final int RFQ_PRICE_STORED = 5;
+    private static final int RFQ_ANSWER_SENT = 6;
 
     private static final int QUOTE_SENT_LENGTH = 5 * BitUtil.SIZE_OF_LONG;
     private static final int QUOTE_STORED_LENGTH = 3 * BitUtil.SIZE_OF_LONG;
     private static final int PRICE_SENT_LENGTH = 6 * BitUtil.SIZE_OF_LONG;
     private static final int BOOK_BUILT_LENGTH = 3 * BitUtil.SIZE_OF_LONG;
+    private static final int RFQ_PRICE_STORED_LENGTH = 2 * BitUtil.SIZE_OF_LONG;
+    private static final int RFQ_ANSWER_SENT_LENGTH = 3 * BitUtil.SIZE_OF_LONG;
 
     private final OneToOneRingBuffer ring;
     private final AtomicBuffer buffer;
@@ -107,6 +111,31 @@ final class ObservationRing implements FeedObserver, EngineObserver {
         ring.commit(index);
     }
 
+    @Override
+    public void onPriceStored(long engineSent, long stored) {
+        int index = ring.tryClaim(RFQ_PRICE_STORED, RFQ_PRICE_STORED_LENGTH);
+        if (index < 0) {
+            countLost();
+            return;
+        }
+        buffer.putLong(index, engineSent);
+        buffer.putLong(index + 8, stored);
+        ring.commit(index);
+    }
+
+    @Override
+    public void onAnswerSent(long stored, long started, long sent) {
+        int index = ring.tryClaim(RFQ_ANSWER_SENT, RFQ_ANSWER_SENT_LENGTH);
+        if (index < 0) {
+            countLost();
+            return;
+        }
+        buffer.putLong(index, stored);
+        buffer.putLong(index + 8, started);
+        buffer.putLong(index + 16, sent);
+        ring.commit(index);
+    }
+
     private void countLost() {
         // There is one writer, so this needs no atomic read-modify-write.
         lost.setRelease(lost.getPlain() + 1);
@@ -159,6 +188,15 @@ final class ObservationRing implements FeedObserver, EngineObserver {
                 long taken = from.getLong(index + 8);
                 recorder.record(Stage.DIRTY_WAIT, taken - from.getLong(index));
                 recorder.record(Stage.AGGREGATE, from.getLong(index + 16) - taken);
+            }
+            case RFQ_PRICE_STORED -> recorder.record(Stage.RFQ_HOP, from.getLong(index + 8) - from.getLong(index));
+            case RFQ_ANSWER_SENT -> {
+                long stored = from.getLong(index);
+                long started = from.getLong(index + 8);
+                if (stored != NO_PRICE) {
+                    recorder.record(Stage.RFQ_SHELF, started - stored);
+                }
+                recorder.record(Stage.RFQ_ANSWER, from.getLong(index + 16) - started);
             }
             default -> throw new IllegalStateException("unknown record type: " + type);
         }
