@@ -29,7 +29,8 @@ def phase(rate=10_000, seconds=60, **changed):
         'busy': {'loadThread': 0.1, 'driverThread': 0.9, 'driverThreadWorking': 0.2, 'wholeProcess': 1.2},
         'vendorToClient': {tier: {'wholeNanos': TIMES, 'withoutWaitsNanos': TIMES, 'oneAnswer': JOURNEY} for tier in report.TIERS}
         | {'Unknown': {'wholeNanos': NONE, 'withoutWaitsNanos': NONE, 'oneAnswer': None}},
-        'checks': {'right': 1, 'wrong': 0, 'outdated': 0, 'unknownQuote': 0, 'unknownEngine': 0, 'unknownRecord': 0, 'skipped': 0},
+        'checks': {'right': 1, 'wrong': 0, 'outdated': 0, 'unknownQuote': 0, 'unknownEngine': 0, 'unknownRecord': 0, 'skipped': 0,
+                   'unknown': 0, 'unknownShare': 0.0, 'wanted': True},
         'accountedFor': True, 'right': True, 'gaveWay': 'NOTHING', **changed,
     }
 
@@ -159,6 +160,12 @@ class Report(unittest.TestCase):
         text = report.summary(results, 'Stopped before the end')
         for wanted in ('NOT A MEASUREMENT', 'at least 10,000', 'A lower bound', 'Not quiet:** other programs used up to 3', 'Stopped before the end'):
             self.assertIn(wanted, text)
+
+    def test_says_how_many_prices_could_not_be_checked(self):
+        checks = {**phase()['checks'], 'right': 999, 'unknown': 1, 'unknownQuote': 1, 'unknownShare': 0.001}
+        self.assertIn('1 of 1,000 prices, 0.100%', report.checked(checks))
+        self.assertIn('So not every price', report.checked(checks))
+        self.assertIn('Every price was checked', report.checked(phase()['checks']))
 
     def test_unfinished_search_still_shows_its_steps(self):
         self.assertIn('not finished', report.summary(self.results()[:-1]))

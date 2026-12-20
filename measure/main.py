@@ -208,7 +208,7 @@ class Measurement:
         self.keep(result)
 
     def burst(self):
-        result, loaded = self.plain('burst', 100, 5 if self.quick else 30, scenario='burst')
+        result, loaded = self.plain('burst', 100, 5 if self.quick else 30, scenario='burst', check_one_in=1)
         result['calm'] = loaded['runs'][-2]['phase']
         result['rate'] = result['phase']['requestedPerSecond']
         self.keep(result)
@@ -238,7 +238,7 @@ class Measurement:
         after = self.pipeline.counters_after(time.time() + 0.5)['rfq-1']['clientsForwarded']
         checks = result['phase']['checks']
         result['changes'] = {**changer.result(), 'takenOverByInstance1': after - before}
-        result['everyPriceChecked'] = sum(checks[label] for label in ('unknownQuote', 'unknownEngine', 'unknownRecord', 'skipped')) == 0
+        result['everyPriceChecked'] = checks['unknown'] + checks['skipped'] == 0
         self.keep(result)
         changer.put_back()
 

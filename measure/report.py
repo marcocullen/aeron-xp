@@ -183,7 +183,8 @@ def busiest(result):
 def burst(result):
     calm = percentiles(result['calm']['roundTripFromTimetableNanos'])
     text = (f"{whole(result['phase']['due'])} requests within a second, two from every client, straight out of "
-            f"{whole(result['calm']['requestedPerSecond'])} a second. In the calm: p50 {calm[0]}, p99 {calm[1]}, p99.9 {calm[2]}.")
+            f"{whole(result['calm']['requestedPerSecond'])} a second. In the calm: p50 {calm[0]}, p99 {calm[1]}, p99.9 {calm[2]}.\n\n"
+            f"In the burst: {checked(result['phase']['checks'])}\n\nIn the calm: {checked(result['calm']['checks'])}")
     return run_of('The busiest second as a burst', lambda each: text)(result) \
         + vendor_to_client(result['phase'], '\n**Vendor to client** in the burst:')
 
@@ -194,16 +195,23 @@ def one_client(result):
             f"BUSY for all others together: {whole(result['busyForOthers'])}. \"Held\" is about the others.")
 
 
+def checked(checks):
+    """The limit for prices that could not be checked is the simulator's: above 0.1% the run counts as wrong."""
+    prices = checks['right'] + checks['wrong'] + checks['unknown']
+    text = (f"Prices checked against the tier's quote and the client's record that the answer names: {whole(checks['right'])} right, "
+            f"**{whole(checks['wrong'])} wrong**, of those {whole(checks['outdated'])} because a newer quote had replaced theirs. "
+            f"Could not be checked: {whole(checks['unknown'])} of {whole(prices)} prices, {100 * checks['unknownShare']:.3f}% "
+            f"({checks['unknownQuote']} quote not heard, {checks['unknownRecord']} record not heard, {checks['unknownEngine']} engine unknown), "
+            f"and {whole(checks['skipped'])} answers skipped. ")
+    return text + ('Every price was checked.' if checks['unknown'] + checks['skipped'] == 0 else '**So not every price was checked.**')
+
+
 def overlays(result):
-    changes, checks = result['changes'], result['phase']['checks']
+    changes = result['changes']
     text = (f"{whole(changes['accepted'])} changes accepted, {changes['acceptedPerSecond']} a second, {changes['refused']} refused. Instance 1 "
             f"took over {whole(changes['takenOverByInstance1'])}. The control service answered within {changes['httpMillis']['p50']} ms at p50 "
             f"and {changes['httpMillis']['p99']} ms at p99, saved to disk.\n\n"
-            f"Prices checked against the tier's quote and the client's record that the answer names: {whole(checks['right'])} right, "
-            f"**{whole(checks['wrong'])} wrong**, {whole(checks['outdated'])} made from a quote that a newer one had replaced over 100 ms before. "
-            f"Not checked: {checks['unknownQuote']} quote not heard, {checks['unknownRecord']} record not heard, "
-            f"{checks['unknownEngine']} engine unknown, {checks['skipped']} skipped. "
-            + ('Every price was checked.' if result['everyPriceChecked'] else '**So not every price was checked.**'))
+            + checked(result['phase']['checks']))
     return run_of('100 clients changed a second, under load', lambda each: text)(result)
 
 
