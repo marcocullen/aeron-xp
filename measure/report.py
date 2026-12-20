@@ -265,24 +265,28 @@ def kill(result):
             + f'\nAnswers of both instances: {answers}.\n')
 
 
+def of(held_of_tried):
+    return f'{held_of_tried[0]} of {held_of_tried[1]}'
+
+
 def clients(result, steps):
     if result['sustainedPerSecond'] is None:
         head = '**No rate that was tried held for the whole time.**'
     else:
         least = 'at least ' if result['lowerBound'] else ''
-        head = (f"**One instance sustains {least}{whole(result['sustainedPerSecond'])} requests a second, so it supports "
+        head = (f"**One instance sustains {least}{whole(result['sustainedPerSecond'])} requests a second (held in {of(result['minutesHeldOfTried'])} minutes), so it supports "
                 f"{least}{whole(result['clientsSupported'])} clients.**")
         if result['lowerBound']:
             head += ' A lower bound: it is not known that the service ran out first.'
-        if result['minutesTriedAtThatRate'] > 1:
-            head += f" It held in attempt {result['minutesTriedAtThatRate']} of up to {result['attemptsEach']}, not in the first."
     return ('## How many clients\n\n' + head + f"\n\nFirst to give way: {result['gaveWayFirst']}"
-            + (f", at {whole(result['firstThatFailedPerSecond'])} a second, {result['triesOfTheFirstThatFailed']} attempts"
+            + (f", at {whole(result['firstThatFailedPerSecond'])} a second, held in {of(result['attemptsHeldOfTriedThere'])} attempts"
                if result['firstThatFailedPerSecond'] else '')
             + f". The target of {whole(verdict.BUSIEST_SECOND)} a second is " + ('met' if result['targetMet'] else '**missed**')
-            + f".\n\nSustained means {result['confirmSeconds']} s with every request answered rightly and accounted for, none BUSY, and a round trip "
-            + f"p99 under 1 ms. A rate fails only after {result['attemptsEach']} attempts, all of them in the table. "
-            + f"The steps of {result['searchSeconds']} s only look for where to try that. The load is spread over 5,000 clients, none of which asks "
+            + f" (held in {of(result['targetMinutesHeldOfTried'])} minutes)"
+            + f".\n\nSustained means that {verdict.GOOD_MINUTES} runs of {result['confirmSeconds']} s out of at most {result['attemptsEach']} had every request "
+            + "answered rightly and accounted for, none BUSY, and a round trip p99 under 1 ms. "
+            + f"The steps of {result['searchSeconds']} s only look for where to try that, and there one good attempt of {result['attemptsEach']} is enough. "
+            + "Every attempt is in the table. The load is spread over 5,000 clients, none of which asks "
             + 'more than 80% of what it may, so no allowance is the limit. Shares are of the time that a thread had work.\n\n'
             + table(STEP_HEAD, [step_row(each) for each in steps]))
 

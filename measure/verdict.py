@@ -4,6 +4,8 @@ TARGET_P99_NANOS = 1_000_000
 BUSIEST_SECOND = 10_000
 REQUESTS_OF_A_CLIENT = 2
 SUSTAINED_SECONDS = 60
+#: So many have to hold, or a rate that mostly fails could be the answer by chance.
+GOOD_MINUTES = 2
 #: As in the simulator's own report. Beyond it a thread has no room for what comes unevenly.
 NEAR_LIMIT = 0.85
 MACHINE_NEAR_LIMIT = 0.9
@@ -91,34 +93,38 @@ THE_SERVICE = ('service thread', "service's Media Driver", "service's UDP buffer
 
 
 def blamed(attempts):
-    """What gave way at a rate that failed in each of these attempts. The service only if it was the service each time."""
-    causes = [each['gaveWay'] for each in attempts]
+    """What gave way at a rate that did not hold often enough. The service only if it was the service each time that it failed."""
+    causes = [each['gaveWay'] for each in attempts if not each['held']]
     return next((each for each in causes if each not in THE_SERVICE), causes[0])
 
 
 def capacity(steps, ceiling):
-    """From all steps of the search: the highest rate that held for a minute, and what that makes. A rate that failed and then
-    held has held. One that held for seconds but never for its minute has failed."""
-    def is_minute(each):
-        return each['phase']['seconds'] >= each['sustainedSeconds']
-    confirmed = [each for each in steps if each['held'] and is_minute(each)]
-    best = max((each['rate'] for each in confirmed), default=None)
+    """From all steps of the search: the highest rate that is sustained, which takes two good minutes, and what that makes. For a
+    short run one good attempt is enough."""
     tries = {}
     for each in steps:
-        tries.setdefault((each['rate'], is_minute(each)), []).append(each)
-    above = [key for key, attempts in tries.items() if not any(each['held'] for each in attempts) and key[0] > (best or 0)]
-    first = min(above, default=None)
+        tries.setdefault((each['rate'], each['phase']['seconds'] >= each['sustainedSeconds']), []).append(each)
+
+    def count(key):
+        """How many held, and of how many."""
+        attempts = tries.get(key, [])
+        return [sum(each['held'] for each in attempts), len(attempts)]
+
+    def is_enough(key):
+        return count(key)[0] >= (GOOD_MINUTES if key[1] else 1)
+    best = max((rate for rate, is_minute in tries if is_minute and is_enough((rate, True))), default=None)
+    first = min((key for key in tries if not is_enough(key) and key[0] > (best or 0)), default=None)
     cause = blamed(tries[first]) if first else f'nothing up to {ceiling:,} a second, the most these clients may ask for'
     return {
         'sustainedPerSecond': best,
         'clientsSupported': None if best is None else best // REQUESTS_OF_A_CLIENT,
+        'minutesHeldOfTried': count((best, True)),
         'lowerBound': best is not None and cause not in THE_SERVICE,
         'gaveWayFirst': cause,
         'firstThatFailedPerSecond': first[0] if first else None,
-        'triesOfTheFirstThatFailed': len(tries[first]) if first else 0,
-        # So that nobody takes a rate that held once in three times for one that always does.
-        'minutesTriedAtThatRate': 0 if best is None else len(tries[best, True]),
+        'attemptsHeldOfTriedThere': count(first),
         'targetMet': (best or 0) >= BUSIEST_SECOND,
+        'targetMinutesHeldOfTried': count((BUSIEST_SECOND, True)),
     }
 
 

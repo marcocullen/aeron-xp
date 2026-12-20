@@ -311,7 +311,7 @@ class Measurement:
         pipeline.await_that('rfq-1 to be ready again', lambda: pipeline.is_ready('rfq-1'), 30)
 
     def clients(self):
-        """Doubles the rate until it does not hold, halves the gap, and confirms with a minute. See `search`.
+        """Doubles the rate until it does not hold, halves the gap, and confirms with two minutes. See `search`.
 
         No client's allowance is the limit: the load is spread over 5,000 clients, none of which asks more than 80% of what it
         may, and the simulator refuses a rate at which that would not be so. Each step also counts refusals for a client's rate.

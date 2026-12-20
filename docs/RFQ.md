@@ -224,7 +224,8 @@ a few dozen platforms and gateways. We take:
 **The target:** at 200,000 ticks a second, *one* instance carries the busiest second, 10,000 requests from 5,000 clients, with every request answered and a round trip p99 under 1 ms.
 One and not two, because the other may be down.
 
-**Clients supported = the highest rate one instance sustains, divided by 2.** Sustained means for a minute, with everything answered, no `BUSY` and the p99 above. Give that number, and say
+**Clients supported = the highest rate one instance sustains, divided by 2.** Sustained means for a minute, with everything answered, no `BUSY` and the p99 above, in two minutes out of
+at most three. Give that number, and say
 which part gives way first. If the target is missed, that is a result too: report it and why, do not change the target.
 
 ## Rules for the client

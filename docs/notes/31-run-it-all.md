@@ -32,16 +32,18 @@ flowchart LR
 
 ## How it is measured
 
-- **Sustained** is a minute with every request answered rightly and accounted for on both sides, none `BUSY`, and a round trip p99 under 1 ms, counted from when a request should have gone.
-- **The search.** 10,000 a second gets its minute first, whatever comes of the rest. Then steps of 10 s look for the rate: it doubles until one fails (or halves until one holds), and the gap is halved down to
-  5%. What was found gets its minute, also below 10,000. If that does not hold, the rate goes down by 5%, 10%, 20% and so on until a minute holds, and the gap above is searched again, with minutes.
-- **A rate fails only after three attempts.** One stall that has nothing to do with the rate would otherwise settle it, far too low. The result is the highest rate that held for one full minute. Every attempt
-  is in the table, the failed ones too, and the summary says so if it was not the first that held. So the figure is a little kind: a rate that holds one time in three counts.
+- **Sustained** means two good minutes out of at most three. In a good minute every request is answered rightly and accounted for on both sides, none `BUSY`, with a round trip p99 under 1 ms, counted from when
+  a request should have gone. The target of 10,000 a second has to pass the same. The summary prints the count, such as "held in 2 of 3 minutes".
+- **Why not one, why not all three?** If one bad minute settled it, a stall that has nothing to do with the rate would make the result far too low. If one good minute were enough, a rate that fails two times in
+  three could be the result. Two of three allows for one chance either way.
+- **The search.** 10,000 a second gets its minutes first, whatever comes of the rest. Then steps of 10 s look for the rate: it doubles until one fails (or halves until one holds), and the gap is halved down to
+  5%. A step may be tried three times and needs to hold once, as it only says where to look. What was found gets its minutes, also below 10,000. If it is not sustained, the rate goes down by 5%, 10%, 20% and so
+  on until one is, and the gap above is searched again, with minutes. Every attempt is in the table, the failed ones too.
 - **Clients supported** is that rate divided by 2. All requests go to instance 1, and instance 2 is up but idle.
 - **No allowance is the limit.** The load is spread over 5,000 clients, none of which asks more than 80% of what it may. The simulator refuses a rate at which that cannot be, so the search ends at
   190,000. Each step also counts how many were refused for a client's rate.
 - **What gave way first?** Each step shows the share of the time that the service's thread, its Media Driver and the simulator's two threads had work, how late requests went out, how busy the machine was, and
-  datagrams lost in a full buffer of the service or of the simulator. Those of the feed handler are not on the way of a request. Only if the service was at its limit in each of the three attempts is the result its limit.
+  datagrams lost in a full buffer of the service or of the simulator. Those of the feed handler are not on the way of a request. Only if the service was at its limit in each attempt that failed is the result its limit.
   In every other case, also if nobody knows why a rate failed, the result says "at least".
 - **Accounted for, on both sides.** What the simulator sent must be what the instances received, and what they received must be what they answered, dropped or could not read. If not, the exit code is 2.
 - **What else ran** is written down before and during each run, by kind of program and never by name. With more than one processor in use by others, the summary says "not quiet".

@@ -107,40 +107,56 @@ class GaveWay(unittest.TestCase):
         self.assertIn('no part', verdict.gave_way(run, 'rfq-1'))
 
 
+def twice(rate):
+    """Sustained."""
+    return [step(rate), step(rate)]
+
+
 class Capacity(unittest.TestCase):
-    def test_counts_only_a_whole_minute(self):
-        found = verdict.capacity([step(10_000), step(40_000, 10), step(80_000, 10, thread=0.95, **SLOW), step(40_000)], 190_000)
+    def test_counts_only_whole_minutes(self):
+        found = verdict.capacity([*twice(10_000), step(40_000, 10), step(80_000, 10, thread=0.95, **SLOW), *twice(40_000)], 190_000)
         self.assertEqual((40_000, 20_000, False), (found['sustainedPerSecond'], found['clientsSupported'], found['lowerBound']))
         self.assertEqual(('service thread', 80_000), (found['gaveWayFirst'], found['firstThatFailedPerSecond']))
-        self.assertEqual(10_000, verdict.capacity([step(10_000), step(40_000, 10)], 190_000)['sustainedPerSecond'])
+        self.assertEqual(10_000, verdict.capacity([*twice(10_000), step(40_000, 10), step(40_000, 10)], 190_000)['sustainedPerSecond'])
+
+    def test_one_good_minute_is_not_enough(self):
+        bad = step(20_000, thread=0.95, **SLOW)
+        found = verdict.capacity([*twice(10_000), step(20_000), bad, bad], 190_000)
+        self.assertEqual((10_000, 20_000, [1, 3]),
+                         (found['sustainedPerSecond'], found['firstThatFailedPerSecond'], found['attemptsHeldOfTriedThere']))
+        self.assertEqual((False, 'service thread'), (found['lowerBound'], found['gaveWayFirst']), 'the good one blames nobody')
+        target = verdict.capacity([step(10_000), bad_target := step(10_000, **SLOW), bad_target], 190_000)
+        self.assertEqual((None, False, [1, 3]), (target['sustainedPerSecond'], target['targetMet'], target['targetMinutesHeldOfTried']))
 
     def test_is_a_lower_bound_if_the_service_was_not_the_first(self):
         for limit in ({'gaveWay': 'SIMULATOR'}, {'machine_busy': 0.95}, {'others': 3}):
-            self.assertTrue(verdict.capacity([step(10_000), step(20_000, **limit, **SLOW)], 190_000)['lowerBound'], limit)
-        all_held = verdict.capacity([step(190_000)], 190_000)
+            self.assertTrue(verdict.capacity([*twice(10_000), step(20_000, **limit, **SLOW)], 190_000)['lowerBound'], limit)
+        all_held = verdict.capacity(twice(190_000), 190_000)
         self.assertTrue(all_held['lowerBound'])
         self.assertIn('190,000', all_held['gaveWayFirst'])
-        self.assertTrue(verdict.capacity([step(10_000), step(20_000, **SLOW)], 190_000)['lowerBound'], 'nobody knows why')
+        self.assertTrue(verdict.capacity([*twice(10_000), step(20_000, **SLOW)], 190_000)['lowerBound'], 'nobody knows why')
 
     def test_blames_the_service_only_if_it_was_the_service_each_time(self):
         full = step(20_000, thread=0.95, **SLOW)
-        self.assertFalse(verdict.capacity([step(10_000), full, full], 190_000)['lowerBound'])
-        found = verdict.capacity([step(10_000), full, step(20_000, machine_busy=0.95, **SLOW)], 190_000)
-        self.assertEqual((True, 'machine', 2), (found['lowerBound'], found['gaveWayFirst'], found['triesOfTheFirstThatFailed']))
+        self.assertFalse(verdict.capacity([*twice(10_000), full, full], 190_000)['lowerBound'])
+        found = verdict.capacity([*twice(10_000), full, step(20_000, machine_busy=0.95, **SLOW)], 190_000)
+        self.assertEqual((True, 'machine', [0, 2]), (found['lowerBound'], found['gaveWayFirst'], found['attemptsHeldOfTriedThere']))
 
-    def test_a_rate_that_failed_and_then_held_has_held(self):
-        steps = [step(10_000), step(20_000, **SLOW), step(20_000), step(40_000, 10, thread=0.95, **SLOW)]
+    def test_one_failure_among_three_minutes_is_chance(self):
+        steps = [*twice(10_000), step(20_000), step(20_000, **SLOW), step(20_000), step(40_000, 10, thread=0.95, **SLOW)]
         found = verdict.capacity(steps, 190_000)
-        self.assertEqual((20_000, 40_000, 2), (found['sustainedPerSecond'], found['firstThatFailedPerSecond'], found['minutesTriedAtThatRate']))
+        self.assertEqual((20_000, 40_000, [2, 3]), (found['sustainedPerSecond'], found['firstThatFailedPerSecond'], found['minutesHeldOfTried']))
 
-    def test_seconds_that_held_do_not_hide_a_minute_that_did_not(self):
-        steps = [step(10_000), step(20_000, 10), step(20_000, thread=0.95, **SLOW), step(19_000)]
+    def test_seconds_that_held_do_not_hide_minutes_that_did_not(self):
+        bad = step(20_000, thread=0.95, **SLOW)
+        steps = [*twice(10_000), step(20_000, 10), bad, bad, *twice(19_000)]
         self.assertEqual(20_000, verdict.capacity(steps, 190_000)['firstThatFailedPerSecond'])
 
     def test_says_so_if_the_target_is_missed(self):
-        found = verdict.capacity([step(10_000, thread=0.9, **SLOW), step(5_000)], 190_000)
+        bad = step(10_000, thread=0.9, **SLOW)
+        found = verdict.capacity([bad, bad, *twice(5_000)], 190_000)
         self.assertEqual((5_000, False), (found['sustainedPerSecond'], found['targetMet']))
-        nothing = verdict.capacity([step(10_000, thread=0.9, **SLOW)], 190_000)
+        nothing = verdict.capacity([bad, bad], 190_000)
         self.assertEqual((None, 'service thread'), (nothing['clientsSupported'], nothing['gaveWayFirst']))
 
     def test_the_search_ends_close_to_the_limit(self):
@@ -159,22 +175,29 @@ class Capacity(unittest.TestCase):
 class Service:
     """Stands in for a run of the simulator. What carries so many a second, and which part is at its limit beyond that."""
 
-    def __init__(self, sustains, for_seconds=None, gives_out=None, chance_failures=()):
+    def __init__(self, sustains, for_seconds=None, gives_out=None, chance_failures=(), minute_holds=None):
         self.sustains = sustains
         self.for_seconds = for_seconds or sustains
         self.limit = gives_out or {'thread': 0.95}
         self.chance_failures = chance_failures
+        #: Says of the n-th minute at a rate above what it sustains whether it holds all the same.
+        self.minute_holds = minute_holds or (lambda rate, n: False)
+        self.minutes = {}
         self.steps = []
 
     def attempt(self, rate, seconds, number):
         if len(self.steps) in self.chance_failures:
             found = step(rate, seconds, **SLOW)
-        elif rate > (self.sustains if seconds == 60 else self.for_seconds):
+        elif rate > (self.sustains if seconds == 60 else self.for_seconds) and not (seconds == 60 and self.lucky(rate)):
             found = step(rate, seconds, **self.limit, **SLOW)
         else:
             found = step(rate, seconds)
         self.steps.append({**found, 'attempt': number})
         return found['held']
+
+    def lucky(self, rate):
+        self.minutes[rate] = n = self.minutes.get(rate, 0) + 1
+        return self.minute_holds(rate, n)
 
     def measured(self):
         confirmed = search.highest_rate(self.attempt, 190_000, 60, 10)
@@ -212,14 +235,26 @@ class Search(unittest.TestCase):
             found = service.measured()
             self.assertClose(limit, found)
             self.assertEqual((False, False), (found['targetMet'], found['lowerBound']))
-            self.assertTrue(any(each['held'] and each['rate'] == found['sustainedPerSecond'] and each['phase']['seconds'] == 60
-                                for each in service.steps))
+            self.assertEqual(2, sum(each['held'] and each['rate'] == found['sustainedPerSecond'] and each['phase']['seconds'] == 60
+                                    for each in service.steps))
 
     def test_goes_down_when_the_minute_does_not_hold_and_not_too_far(self):
         for limit in (90_000, 60_000, 12_000, 10_000, 7_000, 2_000):
             service = Service(limit, for_seconds=100_000)
             self.assertClose(limit, service.measured())
             self.assertLess(len(service.steps), 60)
+
+    def test_a_rate_that_holds_only_now_and_then_is_not_sustained(self):
+        for which in (1, 2, 3):
+            service = Service(20_000, for_seconds=100_000, minute_holds=lambda rate, n: n % 3 == which % 3)
+            found = service.measured()
+            self.assertEqual((20_000, 10_000, False), (found['sustainedPerSecond'], found['clientsSupported'], found['lowerBound']), which)
+            self.assertEqual([2, 2], found['minutesHeldOfTried'])
+
+    def test_the_first_minute_at_the_target_may_be_good_by_chance_too(self):
+        found = Service(5_000, for_seconds=100_000, minute_holds=lambda rate, n: n == 1).measured()
+        self.assertClose(5_000, found)
+        self.assertEqual((False, [1, 3]), (found['targetMet'], found['targetMinutesHeldOfTried']))
 
     def test_ends_when_nothing_ever_holds(self):
         service = Service(0)
@@ -265,22 +300,24 @@ class Report(unittest.TestCase):
         bad = step(20_000, 10, thread=0.9, unanswered=3, answered=199_997, **SLOW)
         return [info, {'part': 'busiest', 'before': before, **step()}, {'part': 'step', 'before': before, **step()},
                 {'part': 'step', 'before': before, **bad},
-                {'part': 'clients', 'searchSeconds': 10, 'confirmSeconds': 60, 'attemptsEach': 3, **verdict.capacity([step(), bad], 190_000)}]
+                {'part': 'clients', 'searchSeconds': 10, 'confirmSeconds': 60, 'attemptsEach': 3, **verdict.capacity([step(), step(), bad], 190_000)}]
 
     def test_leaves_no_bad_figure_out(self):
         text = report.summary(self.results())
-        self.assertIn('**One instance sustains 10,000 requests a second, so it supports 5,000 clients.**', text)
+        self.assertIn('**One instance sustains 10,000 requests a second (held in 2 of 2 minutes), so it supports 5,000 clients.**', text)
         self.assertIn('no: 3 without an answer, p99 1.00 ms', text)
-        self.assertIn('service thread, at 20,000 a second, 1 attempts', text)
+        self.assertIn('service thread, at 20,000 a second, held in 0 of 1 attempts', text)
+        self.assertIn('is met (held in 2 of 2 minutes)', text)
+        self.assertIn('Sustained means that 2 runs of 60 s out of at most 3 had every request answered rightly', text)
         self.assertNotIn('TRIAL', text)
 
     def test_says_when_it_is_only_a_lower_bound_or_not_quiet_or_a_trial(self):
         results = copy.deepcopy(self.results())
         results[0]['trial'] = True
-        results[-1].update(lowerBound=True, minutesTriedAtThatRate=2)
+        results[-1].update(lowerBound=True, minutesHeldOfTried=[2, 3])
         results[2]['used']['otherProgramsProcessors'] = 3
         text = report.summary(results, 'Stopped before the end')
-        for wanted in ('NOT A MEASUREMENT', 'at least 10,000', 'A lower bound', 'It held in attempt 2 of up to 3', 'Not quiet:** other programs used up to 3', 'Stopped before the end'):
+        for wanted in ('NOT A MEASUREMENT', 'at least 10,000', 'A lower bound', '(held in 2 of 3 minutes)', 'Not quiet:** other programs used up to 3', 'Stopped before the end'):
             self.assertIn(wanted, text)
 
     def test_says_how_many_prices_could_not_be_checked(self):
