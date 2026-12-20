@@ -7,15 +7,26 @@ const RETRY_MILLIS = 250;
 
 const pause = (millis) => new Promise((resolve) => { setTimeout(resolve, millis); });
 
+/** Sends a body as JSON, for the sender. */
+export const postTo = (url) => async (body, answerMillis) => {
+    const response = await fetch(url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        signal: AbortSignal.timeout(answerMillis),
+    });
+    // A page from a proxy or an empty answer is not JSON. The status still counts.
+    return { status: response.status, body: await response.json().catch(() => null) };
+};
+
 /**
  * Sends changes and tells the desk how it went. A pull does not give up at the first trouble: whatever else the cell was set to
  * in the meantime, off is still what is wanted, and asking twice does no harm. Anything else is tried once and left to the trader.
  */
 export class Sender {
     /**
-     * @param post   sends a body to `/changes`, waits so many milliseconds, and gives `{ status, body }`. Throws if there was no
+     * @param desk   what is edited: a `Desk`, or the `Book` of clients
+     * @param post   sends a body with changes, waits so many milliseconds, and gives `{ status, body }`. Throws if there was no
      *               answer
-     * @param latest gives the newest message
+     * @param latest gives the newest message about these cells
      */
     constructor(desk, post, latest, { now = Date.now, sleep = pause } = {}) {
         Object.assign(this, { desk, post, latest, now, sleep });
@@ -44,7 +55,7 @@ export class Sender {
         const off = this.desk.toResume(asked.filter(({ cell, config }) => cell.config.revision === config.revision)
             .map(({ cell }) => cell));
         if (off.length > 0) {
-            await this.#once(this.desk.begin('resume', off), switched(off, true));
+            await this.#once(this.desk.begin('resume', off), this.#switched(off, true));
         }
         return off.length;
     }
@@ -58,7 +69,7 @@ export class Sender {
         const giveUpAt = this.now() + KEEP_TRYING_MILLIS;
         while (true) {
             // Read again each time: someone may have changed them.
-            const changes = switched(on, false);
+            const changes = this.#switched(on, false);
             const answer = await this.#ask(changes, PULL_ANSWER_MILLIS);
             if (answer.status === 200) {
                 this.desk.accepted(entry, changes, answer.body.revision);
@@ -72,7 +83,7 @@ export class Sender {
             entry.text = answer.status === 409 ? 'Changed meanwhile, trying again' : 'No answer, trying again';
             await this.sleep(RETRY_MILLIS);
             // An answer that came too late may have been a yes.
-            if (await this.#catchUp() && on.every((cell) => !cell.config.enabled && cell.inFlight === 1)) {
+            if (await this.#catchUp(on) && on.every((cell) => this.desk.isOff(cell) && cell.inFlight === 1)) {
                 this.desk.foundOff(entry);
                 return;
             }
@@ -86,19 +97,14 @@ export class Sender {
             return;
         }
         if (answer.status === 409) {
-            await this.#seeConflicts(answer.body.conflicts);
+            await this.#seeConflicts(entry.cells, answer.body.conflicts);
         }
         this.#refuse(entry, answer);
     }
 
     /** Gives `{ status, body }`, with null for no answer, or none that makes sense. */
     async #ask(changes, answerMillis) {
-        const body = {
-            changes: changes.map(({ cell, config }) => {
-                const { revision, ...values } = config;
-                return { pair: cell.pair.symbol, tier: cell.tier, basedOnRevision: revision, config: values };
-            }),
-        };
+        const body = { changes: changes.map((each) => this.desk.toChange(each)) };
         try {
             const answer = await this.post(body, answerMillis);
             const understood = answer.status !== 200 || Number.isSafeInteger(answer.body?.revision);
@@ -110,27 +116,27 @@ export class Sender {
 
     #refuse(entry, { status, body }) {
         const problems = body.problems ?? [];
-        for (const { pair, tier, field, text } of problems) {
-            this.desk.cell(pair, tier)?.refused.push({ field, text });
+        for (const problem of problems) {
+            this.desk.find(problem)?.refused.push(problem);
         }
-        const said = problems.map(({ pair, tier, field, text }) =>
-            [pair, tier === null ? null : this.desk.tierLabel(tier), field].filter(Boolean).concat(text).join(' ')).join('. ');
+        const said = problems.map((problem) => [...this.desk.whatIs(problem), problem.text].join(' ')).join('. ');
+        const { noun } = this.desk;
         const conflicts = body.conflicts?.length ?? 0;
         let text = `Refused (${status}). ${said}`.trim();
         if (status === null || (status >= 500 && problems.length === 0)) {
             text = 'No answer from the control service, so it may or may not have been taken';
         } else if (status === 409) {
-            text = `${conflicts === 1 ? 'A cell was' : `${conflicts} cells were`} changed by someone else first. `
+            text = `${conflicts === 1 ? `A ${noun} was` : `${conflicts} ${noun}s were`} changed by someone else first. `
                 + 'None of it was taken';
         }
         this.desk.failed(entry, text);
     }
 
     /** The stream brings what they changed within a quarter of a second. Ask, so as not to depend on it. */
-    async #seeConflicts(conflicts = []) {
-        const unseen = () => conflicts.some(({ pair, tier, revision }) => this.desk.cell(pair, tier)?.config.revision < revision);
+    async #seeConflicts(cells, conflicts = []) {
+        const unseen = () => conflicts.some((each) => this.desk.find(each)?.config.revision < each.revision);
         for (let i = 0; i < 4 && unseen(); i++) {
-            await this.#catchUp();
+            await this.#catchUp(cells);
             if (unseen()) {
                 await this.sleep(RETRY_MILLIS);
             }
@@ -138,18 +144,17 @@ export class Sender {
     }
 
     /** Returns false if there was no message to be had. */
-    async #catchUp() {
+    async #catchUp(cells) {
         try {
-            const message = await this.latest();
-            if (message.time > this.desk.time) {
-                this.desk.ingest(message);
-            }
+            this.desk.catchUp(await this.latest(cells));
             return true;
         } catch {
             // Then the stream will have to bring it.
             return false;
         }
     }
-}
 
-const switched = (cells, enabled) => cells.map((cell) => ({ cell, config: { ...cell.config, enabled } }));
+    #switched(cells, enabled) {
+        return cells.map((cell) => ({ cell, config: this.desk.switched(cell, enabled) }));
+    }
+}

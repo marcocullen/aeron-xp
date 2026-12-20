@@ -127,11 +127,13 @@
   "time": 1797678001000,
   "clientCount": 5000,
   "digest": "6f1e0c2ab45d9e03",
+  "revision": 1797678000009,
   "instances": [
    {
     "instance": 1,
     "clientCount": 5000,
     "digest": "6f1e0c2ab45d9e03",
+    "revision": 1797678000009,
     "ready": true,
     "live": true,
     "ageMillis": 310
@@ -140,6 +142,7 @@
     "instance": 2,
     "clientCount": 1260,
     "digest": "01c4d97be2200b4f",
+    "revision": null,
     "ready": false,
     "live": false,
     "ageMillis": 120

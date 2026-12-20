@@ -106,12 +106,12 @@ tasks.register('pricingEngine', JavaExec) {
 
 tasks.register('control', JavaExec) {
     group = 'application'
-    description = 'Runs the control service, with its settings in state/control. Optional: --args="<configChannel> <houseChannel> <clientChannel> <listenAddress> <httpPort> <staticDir> <stateDir>"'
+    description = 'Runs the control service, with its settings in state/control. Optional: --args="<configChannel> <houseChannel> <clientChannel> <instancesChannel> <listenAddress> <httpPort> <staticDir> <stateDir>"'
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'org.starquake.control.ControlMain'
     args 'aeron:udp?control=localhost:40020|control-mode=dynamic', 'aeron:udp?endpoint=localhost:40021',
             'aeron:udp?endpoint=localhost:0|control=localhost:40004|control-mode=dynamic',
-            '127.0.0.1', '8081', 'dashboard/public', 'state/control'
+            'aeron:udp?endpoint=localhost:40023', '127.0.0.1', '8081', 'dashboard/public', 'state/control'
     jvmArgs '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED'
 }
 

@@ -1,8 +1,9 @@
 import { $, el } from '../page.js';
 import { Stream } from '../stream.js';
-import { Blotter, write } from './blotter.js';
+import { ask } from './ask.js';
+import { Blotter } from './blotter.js';
 import { Desk, SLOW_MILLIS } from './desk.js';
-import { Sender } from './sender.js';
+import { Sender, postTo } from './sender.js';
 import { Ticket } from './ticket.js';
 import { Tray, listCells, nameCells } from './tray.js';
 import { unusual } from './unusual.js';
@@ -17,14 +18,7 @@ let selected = null;
 let note = null;
 let noteUntil = 0;
 
-const sender = new Sender(desk, async (body, answerMillis) => {
-    const response = await fetch('../changes', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-        signal: AbortSignal.timeout(answerMillis),
-    });
-    // A page from a proxy or an empty answer is not JSON. The status still counts.
-    return { status: response.status, body: await response.json().catch(() => null) };
-}, async () => (await fetch('../snapshot', { signal: AbortSignal.timeout(1000) })).json());
+const sender = new Sender(desk, postTo('../changes'), async () => (await fetch('../snapshot', { signal: AbortSignal.timeout(1000) })).json());
 
 const stream = new Stream('../events', (message) => {
     const isNew = desk.ingest(message);
@@ -42,8 +36,8 @@ const ticket = new Ticket(desk, {
 });
 const tray = new Tray(desk, {
     changed: draw,
-    go: (cell, fieldId) => {
-        ticket.field = fieldId;
+    go: (cell, { field }) => {
+        ticket.field = field.id;
         select(cell.pair.symbol, cell.tier);
         ticket.focus();
     },
@@ -153,20 +147,6 @@ function drawAlarm(since) {
 
 // --- Sending
 
-/** Asks, and does it on yes. */
-function ask(title, lines, yes, className, act, yesFirst) {
-    write($('ask-title'), title);
-    $('ask-list').replaceChildren(...lines.map((line) => el('li', '', line)));
-    write($('ask-yes'), yes);
-    $('ask-yes').className = className;
-    $('ask-yes').onclick = () => {
-        $('ask').close();
-        act();
-    };
-    $('ask').showModal();
-    $(yesFirst ? 'ask-yes' : 'ask-no').focus();
-}
-
 async function run(job) {
     noteUntil = 0;
     draw();
@@ -192,7 +172,7 @@ function send() {
         return;
     }
     ask('This is an unusual change', found.map(({ cells, text }) => (cells.length > 0 ? `${nameCells(desk, cells)}: ${text}` : text)),
-        'Send anyway', 'primary', sendNow, false);
+        'Send anyway', 'primary', sendNow);
 }
 
 async function pull(cells) {
@@ -224,12 +204,11 @@ function resume(cells) {
     const others = desk.notFromLastPull(off);
     ask(`Resume ${nameCells(desk, off)}?`, others.length === 0 ? ['All of them were switched off by the last pull from this page.']
         : ['These were not switched off by the last pull from this page:', ...listCells(desk, others)],
-    'Resume', 'primary', go, false);
+    'Resume', 'primary', go);
 }
 
 $('send').append(el('kbd', '', /Mac/.test(navigator.platform) ? '⌘ Enter' : 'Ctrl Enter'));
 $('send').addEventListener('click', send);
-$('ask-no').addEventListener('click', () => $('ask').close());
 $('pull-all').addEventListener('click', () => ask('Pull every pair on every tier?',
     ['Every client is told to stop. What is staged stays staged.'], 'Pull everything', 'pull', () => pull(desk.cells()), true));
 $('resume-all').addEventListener('click', () => resume(desk.cells()));

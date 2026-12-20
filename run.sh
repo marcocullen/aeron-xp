@@ -71,8 +71,8 @@ check_alive() {
 # The vendor last: prices that wait for a client to arrive would show up as huge latencies.
 start observation org.starquake.observe.ObservationServiceMain "$observation" "$dashboard_port" dashboard/public
 start control org.starquake.control.ControlMain "aeron:udp?control=localhost:40020|$stream" "$house" \
-    "aeron:udp?endpoint=localhost:0|control=localhost:40004|$stream" 127.0.0.1 "$control_port" \
-    dashboard/public state/control
+    "aeron:udp?endpoint=localhost:0|control=localhost:40004|$stream" 'aeron:udp?endpoint=localhost:40023' \
+    127.0.0.1 "$control_port" dashboard/public state/control
 start client org.starquake.client.ClientSimMain "aeron:udp?endpoint=localhost:0|control=localhost:40004|$stream"
 start engine org.starquake.engine.PricingMain 1 "aeron:udp?control=localhost:40004|$stream" 1-28 \
     "aeron:udp?endpoint=localhost:0|control=localhost:40002|$stream" "$observation" \

@@ -16,8 +16,6 @@ import java.util.Map;
  * turned away those that do not come from our own page.
  */
 final class ChangesHandler implements HttpHandler {
-    static final int MAX_BODY_BYTES = 1024 * 1024;
-
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final ConfigStore store;
@@ -30,23 +28,8 @@ final class ChangesHandler implements HttpHandler {
 
     @Override
     public void handle(HttpExchange exchange) throws IOException {
-        if (!exchange.getRequestURI().getPath().equals("/changes")) {
-            refuse(exchange, 404, "No such address");
-            return;
-        }
-        if (!exchange.getRequestMethod().equals("POST")) {
-            exchange.getResponseHeaders().set("Allow", "POST");
-            refuse(exchange, 405, "Only POST");
-            return;
-        }
-        String type = exchange.getRequestHeaders().getFirst("Content-Type");
-        if (type == null || !type.split(";", 2)[0].trim().equalsIgnoreCase("application/json")) {
-            refuse(exchange, 415, "Content-Type must be application/json");
-            return;
-        }
-        byte[] body = exchange.getRequestBody().readNBytes(MAX_BODY_BYTES + 1);
-        if (body.length > MAX_BODY_BYTES) {
-            refuse(exchange, 413, "At most " + MAX_BODY_BYTES + " bytes");
+        byte[] body = JsonPost.read(exchange, "/changes", ChangesHandler::refuse);
+        if (body == null) {
             return;
         }
         CellReader reader = new CellReader(pairs, "changes", "basedOnRevision");

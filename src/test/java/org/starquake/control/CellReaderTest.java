@@ -130,7 +130,7 @@ class CellReaderTest {
             CellReader each = new CellReader(PairRegistry.DEFAULT, "changes", "basedOnRevision");
             each.read(request.getBytes(StandardCharsets.UTF_8));
             assertFalse(each.problems().isEmpty());
-            assertTrue(each.problems().size() <= CellReader.MAX_PROBLEMS);
+            assertTrue(each.problems().size() <= StrictJson.MAX_PROBLEMS);
             int answer = new ObjectMapper().writeValueAsString(each.problems()).length();
             assertTrue(answer < 200_000, "answer of " + answer);
         }
@@ -139,11 +139,11 @@ class CellReaderTest {
     @Test
     void aMistakeAfterTheLastOneListedStillCounts() {
         StringBuilder unknown = new StringBuilder(CONFIG.substring(0, CONFIG.length() - 1));
-        for (int i = 0; i < CellReader.MAX_PROBLEMS - 1; i++) {
+        for (int i = 0; i < StrictJson.MAX_PROBLEMS - 1; i++) {
             unknown.append(",\"").append(i).append("\":1");
         }
         // The list becomes full in the middle of the second cell.
-        assertEquals(CellReader.MAX_PROBLEMS, problems(changes(cell("EURUSD", 1, 1, unknown + "}"),
+        assertEquals(StrictJson.MAX_PROBLEMS, problems(changes(cell("EURUSD", 1, 1, unknown + "}"),
                 cell("EURXXX", 9, 1, "{}"), cell("EURXXX", 9, 1, CONFIG))).size());
     }
 

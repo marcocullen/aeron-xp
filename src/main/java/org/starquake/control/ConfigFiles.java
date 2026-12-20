@@ -25,7 +25,7 @@ import java.util.List;
  */
 final class ConfigFiles {
     /** A revision must survive JavaScript, whose whole numbers are exact up to here. */
-    private static final long MAX_REVISION = 1L << 53;
+    static final long MAX_REVISION = 1L << 53;
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private record Saved(List<SavedCell> cells) {
@@ -102,13 +102,7 @@ final class ConfigFiles {
         try (RandomAccessFile file = new RandomAccessFile(audit.toFile(), "rw")) {
             long end = file.length();
             try {
-                if (end > 0) {
-                    file.seek(end - 1);
-                    if (file.read() != '\n') {
-                        // A crash cut the last line short. It must not spoil the next one too.
-                        file.write('\n');
-                    }
-                }
+                goToNewLine(file);
                 write(file, auditText(before, after, timeMillis));
                 Files.move(unfinished, state, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (IOException e) {
@@ -116,12 +110,12 @@ final class ConfigFiles {
                 throw e;
             }
         }
-        syncDirectory();
+        syncDirectoryOf(state);
     }
 
     /** Without this, a power cut could still bring back the file that was replaced. */
-    private void syncDirectory() {
-        try (FileChannel directory = FileChannel.open(state.toAbsolutePath().getParent(), StandardOpenOption.READ)) {
+    static void syncDirectoryOf(Path file) {
+        try (FileChannel directory = FileChannel.open(file.toAbsolutePath().getParent(), StandardOpenOption.READ)) {
             directory.force(true);
         } catch (IOException e) {
             // Not every system can do this. The new file is in place either way, so the change has been made.
@@ -152,8 +146,20 @@ final class ConfigFiles {
         return lines.toString();
     }
 
+    /** At the end of the file. */
+    static void goToNewLine(RandomAccessFile file) throws IOException {
+        long end = file.length();
+        if (end > 0) {
+            file.seek(end - 1);
+            if (file.read() != '\n') {
+                // A crash cut the last line short. It must not spoil the next one too.
+                file.write('\n');
+            }
+        }
+    }
+
     /** Not with a FileChannel: the web server interrupts its threads when it stops, which would close one half way. */
-    private static void write(RandomAccessFile file, String text) throws IOException {
+    static void write(RandomAccessFile file, String text) throws IOException {
         file.write(text.getBytes(StandardCharsets.UTF_8));
         file.getFD().sync();
     }

@@ -4,6 +4,7 @@ import io.aeron.Aeron;
 import io.aeron.AeronCounters;
 import io.aeron.CommonContext;
 import io.aeron.Publication;
+import io.aeron.Subscription;
 import io.aeron.driver.MediaDriver;
 import io.aeron.driver.ThreadingMode;
 import org.agrona.CloseHelper;
@@ -17,6 +18,12 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.starquake.codec.ClientQuote;
 import org.starquake.codec.ClientQuoteCodec;
+import org.starquake.config.ClientListDigest;
+import org.starquake.config.ClientListState;
+import org.starquake.config.ClientListStateCodec;
+import org.starquake.config.ClientRecord;
+import org.starquake.config.ClientRecordCodec;
+import org.starquake.config.ClientStreams;
 import org.starquake.config.ConfigPath;
 import org.starquake.config.ProductConfigs;
 import org.starquake.config.TierConfig;
@@ -40,6 +47,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.locks.LockSupport;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -63,6 +71,7 @@ class ControlServiceTest {
     private MediaDriver driver;
     private Aeron aeron;
     private ConfigStore store;
+    private ClientStore clients;
     private ControlService service;
 
     @BeforeEach
@@ -77,7 +86,8 @@ class ControlServiceTest {
 
     private void startService(String houseChannel, String clientChannel) throws IOException {
         store = ConfigStore.open(directory, PairRegistry.DEFAULT, SystemEpochClock.INSTANCE);
-        service = new ControlService(aeron, IPC, houseChannel, clientChannel, store, PairRegistry.DEFAULT,
+        clients = ClientStore.open(directory, PairRegistry.DEFAULT, SystemEpochClock.INSTANCE);
+        service = new ControlService(aeron, IPC, houseChannel, clientChannel, IPC, store, clients, PairRegistry.DEFAULT,
                 new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), Path.of("missing"));
     }
 
@@ -193,7 +203,7 @@ class ControlServiceTest {
     @Test
     void refusesWhatIsTooLargeOrNotJson() throws Exception {
         String request = changes(skewed("EURUSD", 1, revision(1, 1), 5));
-        String largest = request + " ".repeat(ChangesHandler.MAX_BODY_BYTES - request.length());
+        String largest = request + " ".repeat(JsonPost.MAX_BODY_BYTES - request.length());
         assertEquals(413, post(largest + " ").statusCode());
         assertEquals(415, send(request, "text/plain").statusCode());
         assertEquals(0, config(1, 1).skewTicks);
@@ -228,6 +238,117 @@ class ControlServiceTest {
         assertEquals(0, config(1, 1).skewTicks);
     }
 
+    @Test
+    void aClientsChangeGetsToAnInstanceWhichThePageIsTold() throws Exception {
+        try (Subscription records = aeron.addSubscription(IPC, ClientStreams.RECORDS_STREAM_ID);
+             Publication reports = aeron.addPublication(IPC, ClientStreams.INSTANCES_STREAM_ID)) {
+            while (!records.isConnected()) {
+                LockSupport.parkNanos(100_000);
+            }
+            HttpResponse<String> response = postClients(ClientRequests.changes(
+                    ClientRequests.skewed(4_999, clients.client(4_999).revision, -12)));
+            assertEquals(200, response.statusCode(), response.body());
+            long revision = clients.client(4_999).revision;
+            assertEquals("{\"revision\":" + revision + "}", response.body());
+
+            ClientRecord heard = new ClientRecord();
+            ClientRecordCodec codec = new ClientRecordCodec();
+            while (heard.revision != revision) {
+                records.poll((buffer, offset, length, header) -> codec.decode(buffer, offset, length, heard), 1);
+            }
+            assertEquals(-12, heard.general.skewTicks);
+            assertEquals(4_999, heard.clientId);
+
+            // What an instance with everything would say, well before the service has sent it all.
+            ClientListDigest digest = new ClientListDigest();
+            for (ClientRecord client : clients.clients()) {
+                digest.onRecord(client.clientId, 0, client.revision);
+            }
+            ClientListState state = new ClientListState();
+            state.instanceId = 7;
+            state.clientCount = digest.clientCount();
+            state.digest = digest.value();
+            UnsafeBuffer buffer = new UnsafeBuffer(new byte[ClientListStateCodec.ENCODED_LENGTH]);
+            new ClientListStateCodec().encode(state, buffer, 0);
+            while (reports.offer(buffer) < 0) {
+                Thread.onSpinWait();
+            }
+            HttpResponse<Stream<String>> events = client.send(HttpRequest.newBuilder(uri("/clients/events")).build(),
+                    BodyHandlers.ofLines());
+            assertEquals("text/event-stream", events.headers().firstValue("Content-Type").orElseThrow());
+            try (Stream<String> lines = events.body()) {
+                String event = lines.filter(line -> line.contains("\"instance\":7")).findFirst().orElseThrow();
+                assertTrue(event.startsWith("data: {") && event.contains("\"live\":true"), event);
+                assertTrue(event.contains("\"revision\":" + revision), event);
+            }
+        }
+    }
+
+    @Test
+    void findsClientsByTextOrByIds() throws Exception {
+        String found = get("/clients?find=platinum%20client%2010").body();
+        assertTrue(found.startsWith("{\"total\":5000,\"matched\":3,"), found);
+        assertTrue(found.contains("{\"id\":101,\"name\":\"Platinum client 101\",\"tier\":1,\"revision\":"), found);
+        assertTrue(get("/clients").body().startsWith("{\"total\":5000,\"matched\":5000,"));
+
+        String some = get("/clients?ids=4999,3,3,6000").body();
+        assertTrue(some.startsWith("{\"total\":5000,\"matched\":2,"), some);
+        assertTrue(some.indexOf("\"id\":3,") > 0 && some.indexOf("\"id\":3,") < some.indexOf("\"id\":4999,"), some);
+        for (String bad : List.of("", "x", "1,", "1,-2", "99999999999", "1" + ",1".repeat(50))) {
+            assertEquals(400, get("/clients?ids=" + bad).statusCode(), bad);
+        }
+        assertEquals(404, get("/clients/1").statusCode());
+        assertEquals(405, postTo("/clients", "{}", "application/json").statusCode());
+        assertEquals(405, get("/clients/changes").statusCode());
+    }
+
+    @Test
+    void acceptsAllChangesToClientsOrNone() throws Exception {
+        long revision = clients.client(1).revision;
+        HttpResponse<String> outOfLimits = postClients(ClientRequests.changes(
+                ClientRequests.skewed(1, revision, 5), ClientRequests.skewed(2, revision, 101)));
+        assertEquals(400, outOfLimits.statusCode());
+        assertEquals("{\"problems\":[{\"client\":2,\"pair\":null,\"field\":\"skewTicks\","
+                + "\"text\":\"Skew must be within 100 ticks either way\"}]}", outOfLimits.body());
+        HttpResponse<String> conflict = postClients(ClientRequests.changes(
+                ClientRequests.skewed(1, revision, 5), ClientRequests.skewed(2, revision - 1, 5)));
+        assertEquals(409, conflict.statusCode());
+        assertEquals("{\"conflicts\":[{\"id\":2,\"revision\":" + revision + "}]}", conflict.body());
+        assertEquals(413, postClients(" ".repeat(JsonPost.MAX_BODY_BYTES + 1)).statusCode());
+        assertEquals(415, postTo("/clients/changes", "{}", "text/plain").statusCode());
+        assertEquals(revision, clients.client(1).revision);
+
+        Path log = directory.resolve("clients-changes.jsonl");
+        Files.delete(log);
+        Files.createDirectories(log.resolve("in the way"));
+        String good = ClientRequests.changes(ClientRequests.skewed(1, revision, 5),
+                ClientRequests.skewed(2, revision, 5));
+        assertEquals(500, postClients(good).statusCode());
+        assertEquals(revision, clients.client(1).revision);
+        Files.delete(log.resolve("in the way"));
+        Files.delete(log);
+
+        assertEquals(200, postClients(good).statusCode());
+        assertEquals(5, clients.client(2).general.skewTicks);
+        assertEquals(clients.client(1).revision, clients.client(2).revision);
+        assertEquals(409, postClients(good).statusCode(), "somebody was faster");
+    }
+
+    @Test
+    void anotherSitesPageCannotSeeOrChangeClients() throws Exception {
+        String own = "localhost:" + service.httpPort();
+        long revision = clients.client(1).revision;
+        String request = ClientRequests.changes(ClientRequests.skewed(1, revision, 5));
+        assertTrue(raw("POST /clients/changes", "evil.example", "http://evil.example", request)
+                .startsWith("HTTP/1.1 403"));
+        assertTrue(raw("POST /clients/changes", own, "http://evil.example", request).startsWith("HTTP/1.1 403"));
+        assertTrue(raw("GET /clients", own, "http://evil.example", "").startsWith("HTTP/1.1 403"));
+        assertTrue(raw("GET /clients/events", "evil.example", "http://evil.example", "")
+                .startsWith("HTTP/1.1 403"));
+        assertEquals(revision, clients.client(1).revision);
+        assertTrue(raw("POST /clients/changes", own, "http://" + own, request).startsWith("HTTP/1.1 200"));
+    }
+
     private static void apply(ProductConfigs configs) {
         if (configs.applyChanges(config -> { }) == 0) {
             LockSupport.parkNanos(100_000);
@@ -259,8 +380,12 @@ class ControlServiceTest {
     }
 
     private String raw(String host, String origin, String body) throws IOException {
+        return raw("POST /changes", host, origin, body);
+    }
+
+    private String raw(String what, String host, String origin, String body) throws IOException {
         try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), service.httpPort())) {
-            socket.getOutputStream().write(("POST /changes HTTP/1.1\r\nHost: " + host + "\r\nOrigin: " + origin
+            socket.getOutputStream().write((what + " HTTP/1.1\r\nHost: " + host + "\r\nOrigin: " + origin
                     + "\r\nContent-Type: application/json\r\nContent-Length: " + body.length()
                     + "\r\nConnection: close\r\n\r\n" + body).getBytes(StandardCharsets.UTF_8));
             return new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
@@ -275,8 +400,20 @@ class ControlServiceTest {
         return send(body, "application/json");
     }
 
+    private HttpResponse<String> postClients(String body) throws Exception {
+        return postTo("/clients/changes", body, "application/json");
+    }
+
+    private HttpResponse<String> get(String path) throws Exception {
+        return client.send(HttpRequest.newBuilder(uri(path)).build(), BodyHandlers.ofString());
+    }
+
     private HttpResponse<String> send(String body, String type) throws Exception {
-        return client.send(HttpRequest.newBuilder(uri("/changes")).header("Content-Type", type)
+        return postTo("/changes", body, type);
+    }
+
+    private HttpResponse<String> postTo(String path, String body, String type) throws Exception {
+        return client.send(HttpRequest.newBuilder(uri(path)).header("Content-Type", type)
                 .POST(BodyPublishers.ofString(body)).build(), BodyHandlers.ofString());
     }
 
