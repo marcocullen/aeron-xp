@@ -8,6 +8,8 @@ import io.aeron.driver.MediaDriver;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.starquake.FreePort;
 import org.starquake.codec.DecodeResult;
+import org.starquake.refdata.CurrencyCode;
+import org.starquake.refdata.PairRegistry;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -58,7 +60,7 @@ public final class FakeRfqService implements AutoCloseable {
 
     public FakeRfqService(int instanceId) {
         this(instanceId, new AeronRfqClient.Instance("aeron:udp?endpoint=localhost:" + FreePort.udp(),
-                "aeron:udp?control-mode=response|control=localhost:" + FreePort.udp()));
+                "aeron:udp?control-mode=response|term-length=512k|control=localhost:" + FreePort.udp()));
     }
 
     public FakeRfqService(int instanceId, AeronRfqClient.Instance at) {
@@ -80,7 +82,7 @@ public final class FakeRfqService implements AutoCloseable {
             }
             requestCount++;
             behaviour.onRequest(request, sessions.get(header.sessionId()));
-        }, 100);
+        }, 50);
     }
 
     /** Whether it can answer as many sessions as this. */
@@ -92,10 +94,14 @@ public final class FakeRfqService implements AutoCloseable {
     public RfqAnswer quoted(RfqRequest request) {
         RfqAnswer answer = answer(request, RfqStatus.QUOTED);
         answer.matchCount = 1;
-        answer.pairIds[0] = request.pairId == RfqRequest.ANY_PAIR ? 1 : request.pairId;
+        answer.pairIds[0] = Math.max(1, request.pairId);
+        while (request.baseCurrency != CurrencyCode.NONE
+                && PairRegistry.DEFAULT.baseCurrency(answer.pairIds[0]) != request.baseCurrency) {
+            answer.pairIds[0]++;
+        }
         answer.volumes[0] = request.amount;
-        answer.bids[0] = 1;
-        answer.asks[0] = 2;
+        answer.bids[0] = 100_000_000;
+        answer.asks[0] = 100_001_000;
         return answer;
     }
 

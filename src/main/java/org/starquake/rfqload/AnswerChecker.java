@@ -5,6 +5,7 @@ import io.aeron.Subscription;
 import io.aeron.logbuffer.FragmentHandler;
 import org.agrona.DirectBuffer;
 import org.agrona.collections.Int2ObjectHashMap;
+import org.agrona.collections.IntHashSet;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.starquake.codec.ClientQuote;
 import org.starquake.codec.ClientQuoteCodec;
@@ -42,21 +43,45 @@ import java.util.concurrent.TimeUnit;
 final class AnswerChecker {
     /** What became of the matches looked at in one phase. */
     static final class Result {
+        /** Whether prices were to be checked at all. */
+        boolean wanted;
         long right;
         long wrong;
         /** The first wrong ones, for people. */
         final List<String> examples = new ArrayList<>();
-        /** Not checked: we have not heard that quote, or that record. */
+
+        // Not checked, because we cannot know.
+        /** We never heard the quote it names: lost on its way to us, or sent before we listened. */
         long unknownQuote;
+        /** We hold another quote of that number, but this tier had several engines, and each counts from 1. */
+        long unknownEngine;
+        /** We never heard that revision of the client's record. */
         long unknownRecord;
-        /** Right, but a newer quote of that pair had been sent long before the service began on the request. */
-        long outdated;
         /** Answers that were due to be checked while too many were waiting already. */
         long skipped;
 
+        /** Right, but a newer quote of that pair had been sent long before the service began on the request. */
+        long outdated;
+
+        long checked() {
+            return right + wrong;
+        }
+
+        long notChecked() {
+            return unknownQuote + unknownEngine + unknownRecord + skipped;
+        }
+
         String toJson() {
-            return "{\"right\":" + right + ",\"wrong\":" + wrong + ",\"unknownQuote\":" + unknownQuote
-                    + ",\"unknownRecord\":" + unknownRecord + ",\"outdated\":" + outdated + ",\"skipped\":" + skipped + "}";
+            return "{\"wanted\":" + wanted + ",\"right\":" + right + ",\"wrong\":" + wrong + ",\"unknownQuote\":"
+                    + unknownQuote + ",\"unknownEngine\":" + unknownEngine + ",\"unknownRecord\":" + unknownRecord
+                    + ",\"skipped\":" + skipped + ",\"outdated\":" + outdated + "}";
+        }
+
+        /** For people. */
+        String summary() {
+            return !wanted ? "prices not checked" : "prices: " + right + " right, " + wrong + " wrong, " + outdated
+                    + " outdated, not checked: " + unknownQuote + " quote not heard, " + unknownEngine
+                    + " several engines, " + unknownRecord + " record not heard, " + skipped + " skipped";
         }
     }
 
@@ -84,6 +109,8 @@ final class AnswerChecker {
 
     /** By tier, then by sequence, so the newest replace the oldest. */
     private final ClientQuote[][] quotes = new ClientQuote[ClientTier.COUNT][QUOTES_KEPT];
+    /** By tier, every engine that has sent a quote, by its stream's session. */
+    private final IntHashSet[] engines = new IntHashSet[ClientTier.COUNT];
     private ClientQuote nextQuote = new ClientQuote();
     /** By client, the newest last. */
     private final Int2ObjectHashMap<ArrayDeque<ClientRecord>> records = new Int2ObjectHashMap<>();
@@ -112,7 +139,8 @@ final class AnswerChecker {
             for (int tierId = ClientTier.PLATINUM.id; tierId < ClientTier.COUNT; tierId++) {
                 int tier = tierId;
                 subscribe(aeron.addSubscription(channel, ClientTier.of(tier).streamId),
-                        (buffer, offset, length, header) -> onQuote(tier, buffer, offset, length));
+                        (buffer, offset, length, header) -> onQuote(tier, header.sessionId(), buffer, offset, length));
+                engines[tier] = new IntHashSet();
             }
         }
         for (int i = 0; i < MAX_WAITING; i++) {
@@ -135,6 +163,7 @@ final class AnswerChecker {
     /** From now on, count here. */
     void countIn(Result newResult) {
         result = newResult;
+        result.wanted = hearsQuotes;
     }
 
     boolean hasWaiting() {
@@ -182,19 +211,31 @@ final class AnswerChecker {
                 continue;
             }
             ClientQuote quote = quoteOf(record.tierId, answer.quoteSequences[match]);
-            // An engine that was started again counts from 1 again. The time it was sent tells the two apart.
-            if (quote == null || answer.quoteSendTimeNanos[match] != RfqAnswer.UNKNOWN_TIME
-                    && answer.quoteSendTimeNanos[match] != quote.sendTimeNanos) {
-                result.unknownQuote++;
-                continue;
+            boolean isThatQuote = quote != null && (answer.quoteSendTimeNanos[match] == RfqAnswer.UNKNOWN_TIME
+                    || answer.quoteSendTimeNanos[match] == quote.sendTimeNanos);
+            String problem;
+            if (isThatQuote) {
+                problem = problemWith(amount, answer, match, record, quote);
+            } else {
+                problem = whereItIsFrom(answer, match, record.tierId);
+                if (problem == null && quote != null && engines[record.tierId].size() == 1) {
+                    problem = "the only engine of that tier sent that quote at another time";
+                }
+                if (problem == null) {
+                    if (quote == null) {
+                        result.unknownQuote++;
+                    } else {
+                        result.unknownEngine++;
+                    }
+                    continue;
+                }
             }
-            String problem = problemWith(amount, answer, match, record, quote);
             if (problem != null) {
                 result.wrong++;
                 if (result.examples.size() < MAX_EXAMPLES) {
                     result.examples.add("client " + answer.clientId + " revision " + answer.clientRevision + " pair "
-                            + answer.pairIds[match] + " size " + answer.volumes[match] + " quote " + quote.sequence + ": "
-                            + problem);
+                            + answer.pairIds[match] + " size " + answer.volumes[match] + " quote "
+                            + answer.quoteSequences[match] + ": " + problem);
                 }
                 continue;
             }
@@ -203,6 +244,30 @@ final class AnswerChecker {
                 result.outdated++;
             }
         }
+    }
+
+    /**
+     * The quote that the answer names is not the one we have under that number. The time it was sent tells which one it
+     * is: no two quotes of a pair are sent at the same time. It looks through all we have, which is slow, but rarely
+     * needed.
+     *
+     * @return what is wrong, or null if we have no such quote
+     */
+    private String whereItIsFrom(RfqAnswer answer, int match, int clientTierId) {
+        long sent = answer.quoteSendTimeNanos[match];
+        if (sent == RfqAnswer.UNKNOWN_TIME) {
+            return null;
+        }
+        for (int tierId = ClientTier.PLATINUM.id; tierId < ClientTier.COUNT; tierId++) {
+            for (ClientQuote quote : quotes[tierId]) {
+                if (quote != null && quote.sendTimeNanos == sent && quote.pairId == answer.pairIds[match]) {
+                    return tierId == clientTierId ? "that is quote " + quote.sequence
+                            : "that is a price for " + ClientTier.of(tierId).label + ", and the client is "
+                            + ClientTier.of(clientTierId).label;
+                }
+            }
+        }
+        return null;
     }
 
     private String problemWith(long amount, RfqAnswer answer, int match, ClientRecord record, ClientQuote quote) {
@@ -287,10 +352,11 @@ final class AnswerChecker {
         return null;
     }
 
-    private void onQuote(int tierId, DirectBuffer buffer, int offset, int length) {
+    private void onQuote(int tierId, int engine, DirectBuffer buffer, int offset, int length) {
         if (quoteCodec.decode(buffer, offset, length, nextQuote) != DecodeResult.OK) {
             return;
         }
+        engines[tierId].add(engine);
         int at = (int) nextQuote.sequence & QUOTES_KEPT - 1;
         ClientQuote old = quotes[tierId][at];
         quotes[tierId][at] = nextQuote;

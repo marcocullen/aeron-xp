@@ -29,7 +29,7 @@ class RealServiceTest {
     /** One instance with a Media Driver of its own, as its process would have. */
     private static final class Instance implements AutoCloseable {
         private final String requests = "aeron:udp?endpoint=localhost:" + FreePort.udp();
-        private final String answers = "aeron:udp?control-mode=response|control=localhost:" + FreePort.udp();
+        private final String answers = "aeron:udp?control-mode=response|term-length=256k|control=localhost:" + FreePort.udp();
         private final MediaDriver driver = MediaDriver.launch(RfqChannels.driverContext());
         private final Aeron aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(driver.aeronDirectoryName()));
         private final RfqService service;

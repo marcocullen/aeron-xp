@@ -4,6 +4,8 @@ import io.aeron.Aeron;
 import org.HdrHistogram.SingleWriterRecorder;
 import org.agrona.collections.Long2ObjectHashMap;
 import org.agrona.concurrent.NanoClock;
+import org.starquake.refdata.CurrencyCode;
+import org.starquake.refdata.PairRegistry;
 import org.starquake.rfq.AeronRfqClient;
 import org.starquake.rfq.PriceJourney;
 import org.starquake.rfq.RfqAnswer;
@@ -12,6 +14,7 @@ import org.starquake.rfq.RfqClientCounters;
 import org.starquake.rfq.RfqRequest;
 import org.starquake.rfq.RfqStatus;
 
+import java.math.BigInteger;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.SplittableRandom;
@@ -149,12 +152,6 @@ final class LoadAgent {
         return true;
     }
 
-    void close() {
-        for (Connection connection : connections) {
-            connection.client.close();
-        }
-    }
-
     private void send(long due, long now) {
         mix.next(request);
         result.due++;
@@ -182,18 +179,36 @@ final class LoadAgent {
     }
 
     /** Whether the answer is about what was asked, as far as that can be seen from the two alone. */
-    private static boolean fits(RfqRequest asked, RfqAnswer answer) {
+    static boolean fits(RfqRequest asked, RfqAnswer answer) {
         if (answer.clientId != asked.clientId || answer.matchCount > asked.maxResults
                 || answer.matchCount > 0 != (answer.status == RfqStatus.QUOTED.id)) {
             return false;
         }
         for (int i = 0; i < answer.matchCount; i++) {
-            if (asked.pairId != RfqRequest.ANY_PAIR && answer.pairIds[i] != asked.pairId
-                    || answer.volumes[i] < asked.amount) {
+            int pairId = answer.pairIds[i];
+            if (pairId < 1 || pairId > PairRegistry.DEFAULT.maxPairId()
+                    || asked.pairId != RfqRequest.ANY_PAIR && pairId != asked.pairId
+                    || asked.baseCurrency != CurrencyCode.NONE
+                    && PairRegistry.DEFAULT.baseCurrency(pairId) != asked.baseCurrency
+                    || answer.volumes[i] < asked.amount
+                    || asked.maxQuoteAgeMillis != 0
+                    && answer.startTimeNanos - answer.storeTimeNanos[i] > asked.maxQuoteAgeMillis * 1_000_000L
+                    || isTooWide(answer.bids[i], answer.asks[i], asked.maxSpreadMilliBps)) {
                 return false;
             }
         }
         return true;
+    }
+
+    /** Thousandths of a basis point of the mid, exactly. Allocates, but only for the few that set a limit. */
+    private static boolean isTooWide(long bid, long ask, int maxSpreadMilliBps) {
+        if (maxSpreadMilliBps == 0) {
+            return false;
+        }
+        BigInteger twiceMid = BigInteger.valueOf(bid).add(BigInteger.valueOf(ask));
+        BigInteger spread = BigInteger.valueOf(ask).subtract(BigInteger.valueOf(bid));
+        return spread.multiply(BigInteger.valueOf(20_000_000))
+                .compareTo(twiceMid.multiply(BigInteger.valueOf(maxSpreadMilliBps))) > 0;
     }
 
     /** What we know of a request that is under way. */

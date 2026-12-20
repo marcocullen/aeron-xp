@@ -112,29 +112,74 @@ class AnswerCheckerTest {
     }
 
     @Test
-    void aPriceOfAnotherQuoteIsWrongAndAnUnknownOneIsCountedApart() {
+    void aPriceThatWasMeantForAnotherTierIsWrong() {
+        ClientRecord record = record(1, 0, 0, 1);
+        ClientQuote platinum = quote(1, 100_001 * TICK, 100_003 * TICK);
+        platinum.tierId = ClientTier.PLATINUM.id;
+        ClientQuote gold = quote(1, 100_000 * TICK, 100_004 * TICK);
+        gold.sendTimeNanos += 200;
+        send(record);
+        send(platinum);
+        send(gold);
+        RfqAnswer answer = answer(record, gold);
+        answer.bids[0] = platinum.bids[0];
+        answer.asks[0] = platinum.asks[0];
+        answer.quoteSendTimeNanos[0] = platinum.sendTimeNanos;
+        checker.onAnswer(request, answer, now);
+        // Also if Gold has had no quote of that number.
+        answer.quoteSequences[0] = 2;
+        checker.onAnswer(request, answer, now);
+        drain();
+        assertEquals(2, result.wrong, result.toJson());
+        assertEquals(0, result.notChecked());
+        assertTrue(result.examples.getFirst().contains("a price for Platinum, and the client is Gold"),
+                result.examples.toString());
+    }
+
+    @Test
+    void theNumberOfAnotherQuoteIsWrong() {
         ClientRecord record = record(1, 0, 0, 1);
         ClientQuote first = quote(1, 100_000 * TICK, 100_004 * TICK);
-        ClientQuote second = quote(2, 100_001 * TICK, 100_005 * TICK);
+        ClientQuote second = quote(2, 100_000 * TICK, 100_004 * TICK);
         send(record);
         send(first);
         send(second);
+        // Both as they were sent, and even at the same price.
         RfqAnswer swapped = answer(record, first);
         swapped.quoteSequences[0] = 2;
         checker.onAnswer(request, swapped, now);
-        // Another engine's quote with the same number.
-        RfqAnswer otherEngine = answer(record, first);
-        otherEngine.quoteSendTimeNanos[0] -= 5;
-        checker.onAnswer(request, otherEngine, now);
-        ClientQuote neverSent = quote(3, 100_000 * TICK, 100_004 * TICK);
-        checker.onAnswer(request, answer(record, neverSent), now);
-        ClientRecord neverSentEither = record(9, 0, 0, 1);
-        checker.onAnswer(request, answer(neverSentEither, first), now);
+        // A time at which the only engine there has been sent nothing.
+        RfqAnswer noSuchTime = answer(record, first);
+        noSuchTime.quoteSendTimeNanos[0] -= 5;
+        checker.onAnswer(request, noSuchTime, now);
         drain();
-        assertEquals(1, result.wrong);
-        assertEquals(2, result.unknownQuote);
+        assertEquals(2, result.wrong, result.toJson());
+        assertTrue(result.examples.getFirst().contains("that is quote 1"), result.examples.toString());
+    }
+
+    @Test
+    void whatItHasNotHeardOfItCannotJudge() {
+        ClientRecord record = record(1, 0, 0, 1);
+        ClientQuote first = quote(1, 100_000 * TICK, 100_004 * TICK);
+        send(record);
+        send(first);
+        checker.onAnswer(request, answer(record, quote(3, 100_000 * TICK, 100_004 * TICK)), now);
+        checker.onAnswer(request, answer(record(9, 0, 0, 1), first), now);
+        drain();
+        assertEquals(1, result.unknownQuote);
         assertEquals(1, result.unknownRecord);
-        assertEquals(0, result.right);
+
+        // After the engine was started again, its first quote replaces the old first one. That one may still be in an answer.
+        ExclusivePublication secondEngine = aeron.addExclusivePublication("aeron:ipc", ClientTier.of(GOLD).streamId);
+        ClientQuote again = quote(1, 100_007 * TICK, 100_009 * TICK);
+        again.sendTimeNanos += 50;
+        offer(secondEngine, new ClientQuoteCodec().encode(again, buffer, 0));
+        // Its stream may take a moment to reach us.
+        while (result.unknownEngine == 0) {
+            checker.onAnswer(request, answer(record, first), now);
+            drain();
+            assertEquals(0, result.wrong, result.examples.toString());
+        }
     }
 
     @Test
@@ -219,7 +264,7 @@ class AnswerCheckerTest {
         quote.sequence = sequence;
         quote.tierId = GOLD;
         quote.pairId = 1;
-        quote.sendTimeNanos = now - 100;
+        quote.sendTimeNanos = now - 10_000 + sequence;
         quote.bandCount = 1;
         quote.volumes[0] = 5_000_000;
         quote.bids[0] = bid;
@@ -251,7 +296,7 @@ class AnswerCheckerTest {
     }
 
     private void send(ClientQuote quote) {
-        offer(tiers[GOLD], new ClientQuoteCodec().encode(quote, buffer, 0));
+        offer(tiers[quote.tierId], new ClientQuoteCodec().encode(quote, buffer, 0));
     }
 
     private void send(ClientRecord record) {

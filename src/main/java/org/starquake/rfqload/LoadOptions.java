@@ -7,6 +7,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.SplittableRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 
@@ -67,9 +68,14 @@ record LoadOptions(List<AeronRfqClient.Instance> instances, int echoes, List<Pha
         if (options.quotesFrom != null && options.clientsFrom == null) {
             throw new IllegalArgumentException("prices can be checked only with clientsFrom too");
         }
-        if (options.connections < 1 || options.checkOneIn < 1 || echoes < 0) {
-            throw new IllegalArgumentException("connections and checkOneIn must be at least 1, echo at least 0");
+        if (options.connections < 1 || options.checkOneIn < 1 || echoes < 0 || options.timeoutNanos < 1
+                || options.maxInFlight < 1 || options.maxInFlight > AeronRfqClient.MAX_IN_FLIGHT) {
+            throw new IllegalArgumentException("connections, checkOneIn and timeoutMillis must be at least 1, echo at least "
+                    + "0, and maxInFlight 1 to " + AeronRfqClient.MAX_IN_FLIGHT);
         }
+        // Refuses a load that these clients may not be asked for, before anything is started.
+        RequestMix mix = new RequestMix(new SplittableRandom(options.seed), clients, options.heavyClient);
+        options.phases.forEach(mix::start);
         return options;
     }
 

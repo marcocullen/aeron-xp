@@ -35,6 +35,8 @@ public final class RfqLoadMain {
         try (PrintStream file = options.out() == null ? null
                 : new PrintStream(Files.newOutputStream(Path.of(options.out())), true, StandardCharsets.UTF_8);
              RfqLoad load = new RfqLoad(options)) {
+            // On Ctrl-C or SIGTERM the JVM ends without leaving this block. What is open takes a lot of shared memory.
+            Runtime.getRuntime().addShutdownHook(new Thread(load::close, "rfq-load-stop"));
             boolean right = load.run(result -> {
                 System.out.println(result.summary());
                 if (file != null) {

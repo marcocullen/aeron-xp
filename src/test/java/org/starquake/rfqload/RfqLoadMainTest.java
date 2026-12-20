@@ -9,10 +9,13 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 @Timeout(30)
 class RfqLoadMainTest {
@@ -37,9 +40,33 @@ class RfqLoadMainTest {
     }
 
     @Test
+    void stoppedBySigtermItLeavesNoSharedMemoryBehind() throws Exception {
+        Path proc = Path.of("/proc/self/maps");
+        assumeTrue(Files.exists(proc), "needs Linux");
+        Process child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-Xmx256m", "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED", "-cp", System.getProperty("java.class.path"),
+                RfqLoadMain.class.getName(), "echo=1", "rate=500", "connections=2", "clients=500", "warmup=20")
+                .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        try {
+            // Its first line comes after a second of load.
+            assertTrue(child.inputReader().readLine().startsWith("warmup"));
+            Set<Path> directories = Files.readAllLines(Path.of("/proc/" + child.pid() + "/maps")).stream()
+                    .filter(line -> line.contains("/aeron-") && line.contains("/cnc.dat"))
+                    .map(line -> Path.of(line.substring(line.indexOf('/'))).getParent()).collect(Collectors.toSet());
+            assertEquals(2, directories.size(), "its own driver and the echo's");
+            child.destroy();
+            child.waitFor();
+            assertTrue(directories.stream().noneMatch(Files::exists), "left behind: " + directories);
+        } finally {
+            child.destroyForcibly();
+        }
+    }
+
+    @Test
     void argumentsThatMakeNoSenseAreRefused() throws Exception {
         for (String wrong : new String[]{"rate", "rat=5", "scenario=chaos", "seconds=0", "requests=a", "quotesFrom=x",
-                "rate=many", "warmup=-1", "connections=0"}) {
+                "rate=many", "warmup=-1", "connections=0", "clients=4", "maxInFlight=0", "timeoutMillis=0", "heavyClient=5001",
+                "rate=250000"}) {
             assertThrows(IllegalArgumentException.class, () -> LoadOptions.parse(wrong), wrong);
         }
         assertThrows(IllegalArgumentException.class, () -> LoadOptions.parse("rate=1", "rate=2"));

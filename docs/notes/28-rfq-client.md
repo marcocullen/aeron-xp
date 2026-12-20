@@ -27,11 +27,14 @@ flowchart LR
 
 - **An instance that was started again was never heard from.** Aeron ties a subscription for answers to the first service that answers on it. Requests reached the new one, and its answers
   went nowhere, for good. So the client opens both streams anew once a connection is lost, without waiting for the driver.
-- **When is an instance good again?** No timer. A failed one is tried only for second attempts, and if it answers one in time it is trusted. If both look bad, each request
-  tries both, so the first to recover is found by the next request.
+- **When is an instance good again?** No timer. It must answer something that it was asked *after* it failed. One that loses some answers still sends the others, so an answer to
+  an older request says nothing. If both look bad, each request tries both, so the first to recover is found by the next request. A session moves at most once for each failure.
 - **A request id is a number and a slot.** The lowest bits say where the request is kept, so nothing is looked up and nothing allocated. The rest counts attempts, so an old answer
   for a slot used again does not fit.
-- **Late or just not read?** After a pause of our own thread the answers may be here, waiting. So nothing is given up on until the stream has been read empty.
+- **Late or just not read?** After a pause of our own thread the answers may be here, waiting. So when the oldest request is overdue, all that is here is read first, and then it is
+  given up on, in the same turn. That look costs nothing as long as nothing is overdue, because the oldest is always first.
+- **Unknown must not look like right.** The checker finds a price of another tier by the time it was sent. It says "unknown" only if it never heard the quote or the record, or if two
+  engines used the same number. The summary counts each of these, and a run in which nothing could be checked fails.
 - **From when it should have gone.** A simulator that waits for answers before it asks again sends less when the service is slow, and so hides it. Here 1,000 requests were due
   in a stall of a second whether or not anyone answered, and each has waited since it was due.
 - **How far is a thread from its limit?** Processor time does not say. The Media Driver looks at 32 sockets again and again, and is at 98% long before it is at its limit. So `WatchedIdle`
@@ -39,18 +42,20 @@ flowchart LR
 
 ## How fast the simulator is
 
-It talks to `EchoService`, which answers at once, over the same path: `echo=1 scenario=step`. 5 s for each rate. One shared Linux desktop (9800X3D, 8 cores), others at work on it, load 1.9
-before and 2.1 after.
+It talks to `EchoService`, which answers at once, over the same path: `echo=1 scenario=step`. 5 s for each rate. One shared Linux desktop (9800X3D, 8 cores), load 2.7
+before and 2.2 after.
 
 | Requests a second | Answered | p50 | p99 | p99.9 | Sent late, p99 | Load thread | Driver: processor, with work |
 |---|---|---|---|---|---|---|---|
-| 100 | all | 368 µs | 589 µs | 689 µs | 58 µs | 1% | 8%, 0% |
-| 10,000 | all | 157 µs | 370 µs | 553 µs | 54 µs | 5% | 55%, 5% |
-| 50,000 | all | 115 µs | 231 µs | 507 µs | 53 µs | 9% | 90%, 20% |
-| 100,000 | all | 106 µs | 199 µs | 389 µs | 53 µs | 13% | 98%, 37% |
-| 190,000 | all | 114 µs | 207 µs | 740 µs | 52 µs | 17% | 100%, 60% |
+| 10,000 | all | 158 µs | 409 µs | 532 µs | 53 µs | 5% | 57%, 5% |
+| 50,000 | all | 119 µs | 285 µs | 340 µs | 53 µs | 8% | 88%, 20% |
+| 100,000 | all | 106 µs | 237 µs | 1,138 µs | 52 µs | 11% | 98%, 36% |
+| 190,000 | all | 112 µs | 195 µs | 299 µs | 52 µs | 15% | 100%, 59% |
 
 So it is not what limits a measurement up to 190,000 a second, near the most that 5,000 clients may ask for. Its limit was not found.
+
+**Shared memory:** some 260 MB at 32 connections with one echo and 510 MB with two, both ends counted. Request streams have terms of 256 KB, so 1,300 requests can wait in each, and more wait
+in the client. A real service maps its answers with terms of 4 MB, which its own `term-length` can change.
 
 **The precision:** its threads sleep instead of spinning, and Linux wakes them some 50 µs late. A request goes out up to about 60 µs late, and an answer may lie there for 100 µs. Both
 are in the figures. So the round trip of a fast service is mostly our sleeping, and at low rates more than at high ones.
@@ -64,16 +69,16 @@ pipeline.**
 |---|---|
 | One instance, 10,000 / 50,000 / 100,000 a second, 6 s each | All answered, none `BUSY`. p99 260 / 212 / 196 µs |
 | Burst of 10,000 in a second out of a calm | All answered, p99 228 µs |
-| `kill -9` of one of two at 10,000 a second | All answered, 1,466 by the other one at the second attempt. **The slowest after 250.3 ms** |
+| `kill -9` of one of two at 10,000 a second | All answered, 1,223 by the other one at the second attempt. **The slowest after 251.5 ms** |
 | Nine in ten requests from one client | 31,543 `BUSY`, all of them for that client |
-| Checked against the quotes and records, with 100 clients changed a second | 57,859 prices, none wrong |
+| Checked against the quotes and records, with 100 clients changed a second | 58,105 prices, none wrong, none unknown |
 
 ## Trade-offs
 
 | Choice | Gain | Cost |
 |---|---|---|
 | Those in flight wait out their own 250 ms | A single lost answer does not double the load | Up to 250 ms for each when an instance dies without a word |
-| One answer that does not come moves the whole session | New requests are safe at once | One dropped answer is enough |
+| One answer that does not come moves the whole session | New requests are safe at once, and one that loses answers is left | One dropped answer is enough |
 | One thread for 32 connections | The second busy thread is the driver, and that is all | One stall delays all, and shows as lateness |
 | The checker runs on that thread, on a sample | No handover | Processor time, so it can be left out |
 | The checker has its own arithmetic | A mistake in the service's is not in both | The overlay is written down twice |

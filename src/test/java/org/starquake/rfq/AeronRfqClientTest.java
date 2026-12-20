@@ -128,6 +128,100 @@ class AeronRfqClientTest {
     }
 
     @Test
+    void aRequestTimesOutAlsoWhileOthersAreAnsweredInEveryTurn() throws InterruptedException {
+        List<FakeRfqService> both = start(2, 1_024);
+        FakeRfqService inUse = both.get(client.currentInstance());
+        inUse.behaviour = (asked, session) -> {
+            if (asked.amount != 13) {
+                session.send(inUse.quoted(asked));
+            }
+        };
+        long silent = ask(1, 13);
+        for (int milli = 1; milli <= 250; milli++) {
+            now += TimeUnit.MILLISECONDS.toNanos(1);
+            long before = inUse.requestCount;
+            ask(1, 1);
+            while (inUse.requestCount == before) {
+                inUse.serve();
+                Thread.onSpinWait();
+            }
+            // So that the answer is there when we look.
+            Thread.sleep(1);
+            assertEquals(0, counters.timeouts.get());
+            if (milli < 250) {
+                client.doWork();
+            }
+        }
+        client.doWork();
+        assertEquals(1, counters.timeouts.get(), "at 250 ms, though there was an answer to read");
+        await(() -> heard.containsKey(silent));
+        assertEquals(2, heard.get(silent).attempts);
+        assertEquals(1, counters.timeouts.get(), "and nothing else");
+    }
+
+    @Test
+    void oneThatLosesSomeAnswersIsLeftThoughItSendsTheOthers() {
+        List<FakeRfqService> both = start(2, 64);
+        FakeRfqService losing = both.get(client.currentInstance());
+        FakeRfqService good = both.get(1 - client.currentInstance());
+        List<Runnable> held = new ArrayList<>();
+        losing.behaviour = (asked, session) -> held.add(() -> session.send(losing.quoted(asked)));
+
+        long lost = ask(1, 1);
+        now += TIMEOUT / 2;
+        long slow = ask(1, 2);
+        await(() -> held.size() == 2);
+        now += TIMEOUT / 2;
+        await(() -> heard.containsKey(lost));
+        // An answer in time, to something asked before it failed.
+        held.getLast().run();
+        await(() -> heard.containsKey(slow));
+        assertEquals(1, heard.get(slow).attempts);
+
+        long next = ask(1, 3);
+        await(() -> heard.containsKey(next));
+        assertEquals(2, good.requestCount, "the second attempt and the next one");
+        assertEquals(1, heard.get(next).attempts);
+        assertEquals(1, counters.moves.get());
+
+        // And it does not go back for anything the first one still says.
+        for (int i = 0; i < 10; i++) {
+            int count = heard.size();
+            ask(1, 4);
+            await(() -> heard.size() > count);
+        }
+        assertEquals(2, losing.requestCount);
+        assertEquals(1, counters.moves.get());
+    }
+
+    @Test
+    void ifBothLoseAnswersItMovesAtMostOnceForEach() {
+        List<FakeRfqService> both = start(2, 64);
+        // Each loses every third request that it is sent first, and answers second attempts.
+        both.forEach(service -> service.behaviour = (asked, session) -> {
+            if (service.requestCount % 3 != 0) {
+                session.send(service.quoted(asked));
+            }
+        });
+        for (int i = 1; i <= 60; i++) {
+            int all = i;
+            ask(1, i);
+            long lostBefore = both.getFirst().requestCount + both.getLast().requestCount;
+            await(() -> {
+                // Time moves only when there is nothing to come but a timeout.
+                if (both.getFirst().requestCount + both.getLast().requestCount > lostBefore
+                        && System.nanoTime() % 64 == 0) {
+                    now += TIMEOUT / 1_000;
+                }
+                return heard.size() == all;
+            });
+        }
+        assertTrue(counters.timeouts.get() > 5, counters.toString());
+        assertTrue(counters.moves.get() <= counters.timeouts.get(), counters.toString());
+        assertAllAccountedFor();
+    }
+
+    @Test
     void whenTheInstanceIsKilledUnderLoadEverythingIsAnsweredByTheOtherWithinASecond() {
         List<FakeRfqService> both = startWith(System::nanoTime, 2, 4_096);
         FakeRfqService inUse = both.get(client.currentInstance());
