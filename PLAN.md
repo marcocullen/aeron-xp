@@ -172,7 +172,7 @@ The design, the contract and what done means for each feature are in [docs/RFQ.m
 | 26 | Last quotes and matching | done (GitHub #37) |
 | 27 | RFQ service | done (GitHub #39) |
 | 28 | RFQ client with failover, and a simulation of 5,000 clients | done (GitHub #40) |
-| 29 | RFQ page, with the live age of a price and the round trip | done (GitHub #PRNUM) |
+| 29 | RFQ page, with the live age of a price and the round trip | done (GitHub #41) |
 | 30 | Client overlays: set by the desk, for one named client | done (GitHub #38) |
 | 31 | Run it all with two instances, and show how many clients it carries and the time from vendor to client | pending |
 
