@@ -47,6 +47,13 @@ Pricing delivers fresh tier prices. RFQ owns everything from the client's reques
 - **Who does the final price check?** RFQ needs the current price for it.
 - **Who owns the whole journey?** Each side can hit its target while the client still waits too long.
 
+## A price for one client
+
+Ask: **who can change a client's price today, is it by hand or from a risk engine, and can we explain each change afterwards?**
+
+A safe order to build it: a trader changes it on a screen, then a risk engine suggests and the trader approves, then it is automatic within limits
+the desk sets, with an off switch. Keep two things apart: a **client's margin** (who is asking) and **skew** (what we hold and want to reduce).
+
 ## Price rates in this project
 
 All 28 pairs, four tiers.
